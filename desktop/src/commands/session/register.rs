@@ -225,6 +225,9 @@ pub(super) async fn register_opened(args: RegisterArgs) -> Result<String, String
     );
     // PTY 尺寸变更挂起槽（缺陷 34）：命令面 resize_session 投槽，转发循环取用。
     let resize = Arc::new(crate::commands::state::SessionResizeSlot::new());
+    // 输出暂停门（2026-11-27 内存溢出修复）：webview 隐藏期间转发循环停读
+    // PTY（端到端背压），见 state.rs SessionOutputGate。
+    let output_gate = Arc::new(crate::commands::state::SessionOutputGate::new());
     // session 进 Arc（Task 10）：会话表项持一份（SFTP/传输按 rustId 复用同一
     // 连接），转发循环任务持另一份（退出统一断开）。任一行先消亡，
     // 连接关闭会连带终止另一侧的操作（传输失败报协议错，journal 可续传）。
@@ -250,6 +253,7 @@ pub(super) async fn register_opened(args: RegisterArgs) -> Result<String, String
             cols: cols.min(u16::MAX as u32) as u16,
             rows: rows.min(u16::MAX as u32) as u16,
             resize: Arc::clone(&resize),
+            output_gate: Arc::clone(&output_gate),
         },
     );
 
@@ -291,6 +295,7 @@ pub(super) async fn register_opened(args: RegisterArgs) -> Result<String, String
             &session_id,
             &cancel,
             &resize,
+            &output_gate,
         )
         .await;
         finalize_forward_exit(

@@ -114,7 +114,7 @@
     "ottyMoments": "Otty 情感時刻",
     "ottyMomentsHint": "連接成功、傳輸完成、解鎖、更新就緒時的小動畫（預設開；關掉即迴歸純工具介面）。",
     "askOttrOrb": "Ask Ottr 懸浮球",
-    "askOttrOrbHint": "在終端頁常駐一顆可拖曳的懸浮球，點擊即向目前連線提問（預設開；面板開啟時自動收起）。",
+    "askOttrOrbHint": "在終端檢視且有已連線工作階段時顯示一顆可拖曳的懸浮球，點擊即向目前連線提問（預設開；面板開啟或有彈窗時自動收起）。",
     "orbResetPosition": "重設懸浮球位置",
     "orbResetPositionHint": "把懸浮球放回預設位置（位置只儲存在本機，不隨同步走）。",
     "askOttrOrbSaveFailed": "設定已生效，但儲存失敗",
@@ -457,6 +457,8 @@
   },
   "ai": {
     "orbLabel": "向 Ottr 提問",
+    "orbHide": "隱藏懸浮球",
+    "orbHiddenToast": "懸浮球已隱藏；可在 設定 → 外觀 → Ask Ottr 懸浮球 重新打開。",
     "title": "AI 助手",
     "inputPlaceholder": "向 AI 描述你要做的事…",
     "send": "發送",
@@ -610,7 +612,7 @@
     },
     "settings": {
       "title": "AI 設定",
-      "general": "通用",
+      "behavior": "對話與執行",
       "autoDiagnose": "命令失敗自動診斷",
       "autoDiagnoseHint": "關閉後命令失敗不再自動打開診斷面板；右鍵「解釋」仍然可用。",
       "summaryEnabled": "會話紀要自動生成",

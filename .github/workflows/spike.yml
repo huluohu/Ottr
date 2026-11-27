@@ -165,6 +165,14 @@ jobs:
           node scripts/prepare-mcp-sidecar.mjs
           cargo test -p ottr --test mcp_pipe_fixture
 
+      # 托盘菜单构建回归（2026-11-27「Windows 右键空菜单」）：muda 菜单
+      # 构建类单测只在 Windows 可执行（macOS 主线程限制/Linux gtk 未 init），
+      # ubuntu 的 clippy 门只编译不运行——借 Windows 构建任务跑一把。
+      - name: Run menu unit tests (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: cargo test -p ottr --lib menu::
+
       - name: Install frontend dependencies
         run: npm ci
 

@@ -39,7 +39,7 @@ async function awaitSettled(calls: number): Promise<void> {
 
 beforeEach(() => {
   localStorage.clear();
-  useOrbStore.setState({ enabled: null, position: null });
+  useOrbStore.setState({ enabled: null, position: null, dismissed: false });
   vi.clearAllMocks();
   h.settingsGet.mockResolvedValue(null);
   h.settingsSet.mockResolvedValue(undefined);
@@ -186,6 +186,18 @@ describe("orbStore（Ask Ottr 悬浮球状态）", () => {
     useOrbStore.getState().resetPosition();
     expect(useOrbStore.getState().position).toBeNull();
     expect(localStorage.getItem(ORB_POSITION_KEY)).toBeNull();
+  });
+
+  it("setDismissed：只改会话级镜像——不落 vault、不写 localStorage（重启即恢复，持久开关只有设置页）", () => {
+    useOrbStore.getState().setDismissed(true);
+    expect(useOrbStore.getState().dismissed).toBe(true);
+    // 「不入持久面」钉住：dismissed 的写入不得触碰 vault settings 或
+    // localStorage——否则就是「关闭后再也回不来」事故的重演。
+    expect(h.settingsSet).not.toHaveBeenCalled();
+    expect(localStorage.getItem(ORB_SETTING_KEY)).toBeNull();
+    useOrbStore.getState().setDismissed(false);
+    expect(useOrbStore.getState().dismissed).toBe(false);
+    expect(h.settingsSet).not.toHaveBeenCalled();
   });
 
   it("normalizePosition：非法形状弃用、越界 fraction 钳制（读档防线）", () => {

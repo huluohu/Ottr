@@ -34,7 +34,9 @@ pub(crate) use kbdint::{
 #[cfg(test)]
 pub(crate) use register::open_and_register;
 pub use relay::{SessionCloseReason, forward_pty_loop};
-pub(crate) use relay::{resize_session, session_stats, session_tail, write_session};
+pub(crate) use relay::{
+    resize_session, session_stats, session_tail, set_output_paused, write_session,
+};
 pub use shell_integration::{ShellIntegrationOutcome, inject_shell_integration};
 
 // Tauri 命令宏（#[tauri::command] 生成的隐藏 __cmd__ 项）定义在各子模块，
@@ -62,8 +64,10 @@ pub(crate) use kbdint::__tauri_command_name_kbd_interactive_answer;
 pub(crate) use relay::__cmd__resize_session;
 pub(crate) use relay::__cmd__session_stats;
 pub(crate) use relay::__cmd__session_tail;
+pub(crate) use relay::__cmd__set_output_paused;
 pub(crate) use relay::__cmd__write_session;
 pub(crate) use relay::__tauri_command_name_resize_session;
 pub(crate) use relay::__tauri_command_name_session_stats;
 pub(crate) use relay::__tauri_command_name_session_tail;
+pub(crate) use relay::__tauri_command_name_set_output_paused;
 pub(crate) use relay::__tauri_command_name_write_session;

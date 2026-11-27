@@ -172,6 +172,7 @@ pub async fn forward_pty_loop(
     session_id: &str,
     cancel: &Notify,
     resize: &crate::commands::state::SessionResizeSlot,
+    output_gate: &crate::commands::state::SessionOutputGate,
 ) -> SessionCloseReason {
     // 通道消息经 ottr_ssh::pty 收口层（PtyChannel/PtyEvent）：russh 类型不再
     // 直接进入本 crate（russh 已从 [dependencies] 移入 dev-dependencies，仅
@@ -212,6 +213,17 @@ pub async fn forward_pty_loop(
     // send 失败 = 前端通道不可达（M-2 失败策略，见 flush_batch）：终止循环。
     let mut shell_exited = false;
     loop {
+        // 输出暂停门（2026-11-27 内存溢出修复）：webview 隐藏期间停读 PTY——
+        // 不读 = russh 不再消费流控窗口 → sshd 端写入阻塞 → 端到端背压，
+        // 数据不丢、内存有界。批内残余留在 buf（≤256KB），恢复后随 deadline
+        // flush。取消在等待中同样可达（关标签不被暂停卡死）。
+        if output_gate.load() {
+            if output_gate.paused_wait(cancel).await {
+                eprintln!("[batcher:{session_id}] session dropped");
+                return SessionCloseReason::Cancelled;
+            }
+            continue;
+        }
         let msg = match deadline {
             Some(d) => {
                 let remaining = d.saturating_duration_since(Instant::now());
@@ -418,6 +430,42 @@ pub(crate) fn resize_session(
             }
         }
     }
+}
+
+/// 会话输出暂停门（2026-11-27 内存溢出修复，机制见 state.rs
+/// [`crate::commands::state::SessionOutputGate`]）：前端 visibilitychange
+/// hidden → paused=true（转发循环/本地批量线程停读源，端到端背压），
+/// visible → false 续流。会话不存在（刚断开/本地表无）= 静默忽略（暂停是
+/// 视觉层语义，竞态下失败不打扰）。双表分派同 [`resize_session`]。
+#[tauri::command]
+pub(crate) fn set_output_paused(
+    state: State<'_, AppState>,
+    id: String,
+    paused: bool,
+) -> Result<(), String> {
+    let gate = state
+        .sessions
+        .lock()
+        .unwrap()
+        .get(&id)
+        .map(|e| Arc::clone(&e.output_gate));
+    let gate = match gate {
+        Some(g) => g,
+        None => {
+            let local = state
+                .local_sessions
+                .lock()
+                .unwrap()
+                .get(&id)
+                .map(|e| Arc::clone(&e.output_gate));
+            match local {
+                Some(g) => g,
+                None => return Ok(()), // 无此会话：静默（见上）
+            }
+        }
+    };
+    gate.set(paused);
+    Ok(())
 }
 
 #[cfg(test)]

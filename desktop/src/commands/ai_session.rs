@@ -2172,6 +2172,7 @@ mod tests {
                     cols: 80,
                     rows: 24,
                     cancel: Arc::new(AtomicBool::new(false)),
+                    output_gate: Arc::new(crate::commands::state::SessionOutputGate::new()),
                 },
             );
             bytes

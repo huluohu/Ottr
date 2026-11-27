@@ -74,8 +74,15 @@ interface OrbStore {
   enabled: boolean | null;
   /** 边缘锚定位置；null = 未定制（用 ORB_DEFAULT_POSITION）。 */
   position: OrbPosition | null;
+  /** 本会话级隐藏旗标（球上 ✕ 写入）：**不入 vault、不持久化**——用户
+   * 「主动收起」是会话内意图，重启即恢复出现；持久开关只有设置页一个入口
+   * （2026-11-27 用户报障「主动关闭后就没了」：此前球没有关闭交互，
+   * 「收起」与「开关」语义混在一个持久标志上）。 */
+  dismissed: boolean;
   /** 设置页开关写入：乐观镜像 + vault 落库（代数计数防迟到旧保存搅局）。 */
   setEnabled: (v: boolean) => void;
+  /** 球上隐藏入口写入（会话级，见 dismissed 注释）。 */
+  setDismissed: (v: boolean) => void;
   /** 拖拽落点：钳制 + localStorage 持久化（仅本机）。 */
   setPosition: (p: OrbPosition) => void;
   /** 重置位置（设置页「重置悬浮球位置」）：清存档即回默认位。 */
@@ -113,11 +120,13 @@ function enqueueSave(gen: number): void {
 export const useOrbStore = create<OrbStore>()((set) => ({
   enabled: null,
   position: readStoredPosition(),
+  dismissed: false,
   setEnabled: (v) => {
     set({ enabled: v });
     const gen = ++saveGeneration;
     enqueueSave(gen);
   },
+  setDismissed: (v) => set({ dismissed: v }),
   setPosition: (p) => {
     const pos = normalizePosition(p) ?? ORB_DEFAULT_POSITION;
     try {

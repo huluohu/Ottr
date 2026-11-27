@@ -147,6 +147,95 @@ pub(crate) struct SessionEntry {
     /// russh `Channel::window_change` 需要 `&mut Channel`，而 channel 由转发
     /// 循环任务独占持有——命令面只能投槽 + Notify 唤醒，循环就地取用。
     pub(crate) resize: Arc<SessionResizeSlot>,
+    /// 输出暂停门（2026-11-27 内存溢出修复）：webview 隐藏期间转发循环
+    /// 停读 PTY，见 [`SessionOutputGate`]。
+    pub(crate) output_gate: Arc<SessionOutputGate>,
+}
+
+/// 会话级输出暂停门（2026-11-27 用户报障「Windows 长挂机内存涨到 2GB+」）：
+///
+/// 【问题机制】窗口最小化/被遮挡时 WebView2 节流 JS（setTimeout ≥1s 甚至挂起），
+/// xterm 的消化循环停滞，而 Tauri `Channel::send` 是同步投递即返回——输出仍以
+/// 产出速率灌进 webview 的 IPC 队列与 writeBuffer，无任何一层背压能阻止积压
+/// （1MB/s 输出 ≈ 3.6GB/h，与报障画像吻合）。SSH 流控窗口（8MB）只约束
+/// sshd→Rust 段，Rust→webview 段此前无流控。
+///
+/// 【修法】前端 `visibilitychange` hidden → `set_output_paused(id, true)`；
+/// 转发循环见 paused 即停读 PTY——SSH 侧 russh 不再消费窗口 → sshd 端写入
+/// 阻塞 → 端到端背压（`flush_min_interval` 同款机制，2026-10-29 落地的先例）；
+/// 本地终端侧 bounded mpsc（64×64KB）填满 → 读线程阻塞 → 子进程 stdout 阻塞。
+/// 内存有界（SSH 窗口 + mpsc 容量 + 批缓冲），**数据不丢**（对端被限速而非被
+/// 丢弃），恢复可见后 `paused=false` 续流。模式与 [`SessionResizeSlot`] 同构：
+/// 命令面 set + 唤醒，循环就地取用。
+#[derive(Default)]
+pub struct SessionOutputGate {
+    state: Mutex<bool>,
+    /// std 侧唤醒（本地终端批量线程，非 tokio 上下文）。
+    cv: std::sync::Condvar,
+    /// tokio 侧唤醒（SSH 转发循环 select）。
+    notify: Notify,
+}
+
+impl SessionOutputGate {
+    /// 夹具/驱动面（examples、tests）跨 crate 构造用：字段全部 pub(crate)，
+    /// 唯一跨 crate 可见面就是构造 + set/load/wait。
+    pub fn new() -> Self {
+        Self {
+            state: Mutex::new(false),
+            cv: std::sync::Condvar::new(),
+            notify: Notify::new(),
+        }
+    }
+
+    pub(crate) fn set(&self, paused: bool) {
+        *self.state.lock().unwrap() = paused;
+        self.cv.notify_all();
+        // notify_one（单许可）：set 可能发生在循环尚未 registered 等待之前——
+        // 许可存下待循环下一次 notified() 消费，唤醒不丢。
+        self.notify.notify_one();
+    }
+
+    pub(crate) fn load(&self) -> bool {
+        *self.state.lock().unwrap()
+    }
+
+    /// SSH 转发循环等待恢复。返回 true = 等待期间会话被取消（循环须就地退出）。
+    /// 100ms 定时复查兜底：cancel 的 notify_waiters 不留许可，若恰好落在
+    /// 「等待注册」前后的缝里会错过唤醒——定时复查保证取消/恢复的等待
+    /// **有界**（暂停态每会话 10 次/秒的空转，藏在 hidden 窗口里可忽略）。
+    pub(crate) async fn paused_wait(&self, cancel: &Notify) -> bool {
+        loop {
+            if !self.load() {
+                return false;
+            }
+            tokio::select! {
+                _ = self.notify.notified() => {}
+                _ = cancel.notified() => return true,
+                _ = tokio::time::sleep(std::time::Duration::from_millis(100)) => {}
+            }
+        }
+    }
+
+    /// 本地终端批量线程等待恢复（std 上下文）。返回 true = 会话被取消。
+    /// wait_timeout_while：cancel 置位不经 set()，靠 100ms 定时复查兜底
+    /// （drop_session 置 cancel + kill 后批量线程必须能自行退出，不依赖
+    /// 有人再碰这个门）。
+    pub(crate) fn paused_wait_std(&self, cancel: &AtomicBool) -> bool {
+        let mut g = self.state.lock().unwrap();
+        loop {
+            if !*g {
+                return false;
+            }
+            if cancel.load(Ordering::Relaxed) {
+                return true;
+            }
+            let (next, _timeout) = self
+                .cv
+                .wait_timeout(g, std::time::Duration::from_millis(100))
+                .unwrap();
+            g = next;
+        }
+    }
 }
 
 /// PTY 尺寸变更挂起槽（缺陷 34）：**锁存最新值**（连续 resize 只保留末值——
@@ -474,6 +563,9 @@ mod tests {
     use super::{
         CONNECT_BUDGET_PER_HOP, HOST_KEY_ASK_TIMEOUT, PROMPT_ASK_TIMEOUT, SessionResizeSlot,
     };
+    use std::sync::Arc;
+    use std::sync::atomic::Ordering;
+    use tokio::sync::Notify;
 
     #[test]
     fn resize_slot_latches_latest_and_take_clears() {
@@ -521,5 +613,89 @@ mod tests {
             PROMPT_ASK_TIMEOUT < CONNECT_BUDGET_PER_HOP,
             "问询超时必须小于 connect 预算"
         );
+    }
+
+    /// 输出暂停门（2026-11-27 内存溢出修复）std 侧语义：暂停 → 阻塞直至
+    /// set(false) 放行；cancel 预置 → 即使仍 paused 也放行（返回 true 让
+    /// 循环退出——drop_session 不能被暂停卡死）。
+    #[test]
+    fn output_gate_std_pause_resume_and_cancel() {
+        use super::SessionOutputGate;
+        use std::sync::atomic::AtomicBool;
+        let gate = SessionOutputGate::new();
+        assert!(!gate.load(), "默认不暂停");
+        gate.set(true);
+        assert!(gate.load());
+        // 另线程恢复 → 等待者放行（阻塞等待有界：100ms 复查兜底也在）
+        let g2 = Arc::new(SessionOutputGate::new());
+        g2.set(true);
+        let cancel = Arc::new(AtomicBool::new(false));
+        let c2 = Arc::clone(&cancel);
+        let g2_in_thread = Arc::clone(&g2);
+        let handle = std::thread::spawn(move || g2_in_thread.paused_wait_std(&c2));
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        g2.set(false);
+        assert!(!handle.join().unwrap(), "恢复后放行且不算取消");
+        // cancel 预置：不再有 set() 唤醒，100ms 复查兜底也要放行
+        gate.set(true);
+        cancel.store(true, Ordering::Relaxed);
+        assert!(gate.paused_wait_std(&cancel), "取消优先于暂停");
+    }
+
+    /// tokio 侧语义：notify_one 单许可预存——set(true) 发生在等待者注册
+    /// 之前也不丢唤醒；恢复后放行且不算取消。
+    #[test]
+    fn output_gate_async_pause_resume() {
+        use super::SessionOutputGate;
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .expect("tokio rt");
+        // 先 set(true) 再进等待（许可预存路径）
+        let gate = Arc::new(SessionOutputGate::new());
+        gate.set(true);
+        let cancel = Notify::new();
+        let handle = rt.spawn({
+            let gate = Arc::clone(&gate);
+            async move { gate.paused_wait(&cancel).await }
+        });
+        // 给等待者时间进入等待态（暂停下会一直挂），再恢复
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        gate.set(false);
+        let released = rt.block_on(async {
+            tokio::time::timeout(std::time::Duration::from_secs(2), handle)
+                .await
+                .expect("等待不悬挂")
+                .expect("join")
+        });
+        assert!(!released, "恢复后放行且不算取消");
+    }
+
+    /// tokio 侧取消路径：cancel 通知在等待中可达（drop_session 不被暂停卡死）。
+    #[test]
+    fn output_gate_async_cancel_wins() {
+        use super::SessionOutputGate;
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .expect("tokio rt");
+        let gate = Arc::new(SessionOutputGate::new());
+        gate.set(true);
+        let cancel = Arc::new(Notify::new());
+        let handle = rt.spawn({
+            let gate = Arc::clone(&gate);
+            let cancel = Arc::clone(&cancel);
+            async move { gate.paused_wait(&cancel).await }
+        });
+        let released = rt.block_on(async {
+            // 运行时先驱动起来（等待者注册 notified），再发 cancel
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            cancel.notify_waiters();
+            tokio::time::timeout(std::time::Duration::from_secs(2), handle)
+                .await
+                .expect("等待不悬挂")
+                .expect("join")
+        });
+        assert!(released, "取消优先于暂停");
     }
 }

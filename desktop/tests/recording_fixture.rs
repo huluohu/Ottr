@@ -186,6 +186,7 @@ async fn recording_full_chain_fixture() {
             "rec-fixture",
             &cancel_loop,
             &ottr_lib::SessionResizeSlot::default(),
+            &ottr_lib::SessionOutputGate::new(),
         )
         .await
     });

@@ -114,7 +114,7 @@
     "ottyMoments": "Momenti Otty",
     "ottyMomentsHint": "Piccole animazioni quando una connessione riesce, un trasferimento termina, il vault si sblocca o un aggiornamento è pronto (attive per impostazione predefinita; disattivale per un'interfaccia solo funzionale).",
     "askOttrOrb": "Sfera Ask Ottr",
-    "askOttrOrbHint": "Mantiene una sfera Ask Ottr nella vista terminale; cliccala per chiedere informazioni sulla connessione corrente (attiva per impostazione predefinita; si nasconde mentre il pannello è aperto).",
+    "askOttrOrbHint": "Mostra una sfera Ask Ottr nella vista terminale mentre è collegata una sessione; cliccala per chiedere informazioni sulla connessione corrente (attiva per impostazione predefinita; si nasconde mentre il pannello è aperto o è presente una finestra di dialogo).",
     "orbResetPosition": "Ripristina posizione sfera",
     "orbResetPositionHint": "Riporta la sfera alla posizione predefinita (la posizione viene salvata solo su questo dispositivo e non viene mai sincronizzata).",
     "askOttrOrbSaveFailed": "Impostazione applicata, ma salvataggio non riuscito",
@@ -458,6 +458,8 @@
   },
   "ai": {
     "orbLabel": "Chiedi a Ottr",
+    "orbHide": "Nascondi la sfera",
+    "orbHiddenToast": "Sfera nascosta; puoi riattivarla in Impostazioni → Aspetto → Sfera Ask Ottr.",
     "title": "Assistente AI",
     "inputPlaceholder": "Descrivi cosa vuoi fare…",
     "send": "Invia",
@@ -611,7 +613,7 @@
     },
     "settings": {
       "title": "Impostazioni AI",
-      "general": "Generale",
+      "behavior": "Conversazione ed esecuzione",
       "autoDiagnose": "Diagnosi automatica dei comandi falliti",
       "autoDiagnoseHint": "Se disattivata, i comandi falliti non aprono più il pannello automaticamente; il clic destro su Spiega continua a funzionare.",
       "summaryEnabled": "Riepiloghi di sessione",

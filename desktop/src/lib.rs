@@ -48,7 +48,9 @@ pub use commands::session::{
     SessionCloseReason, ShellIntegrationOutcome, forward_pty_loop, inject_shell_integration,
 };
 pub(crate) use commands::state::AppState;
-pub use commands::state::{SessionCounters, SessionResizeSlot, SessionStats, TextTail, snapshot};
+pub use commands::state::{
+    SessionCounters, SessionOutputGate, SessionResizeSlot, SessionStats, TextTail, snapshot,
+};
 // Phase 3 Task 6（B9）：指纹巡检面公开给夹具集成测试（tests/hostkey_fixture.rs：
 // 真 ssh-keyscan 探测 → classify → mark_changed 全链）。
 pub use hostkey_audit::{AuditOutcome, audit_once, keyscan_line_fingerprint, probe_endpoint};
@@ -583,7 +585,10 @@ pub fn run() {
             commands::window_state::window_state_set_remember,
             // MCP 深化（2026-10-13 用户目标）：审批超时可配（改配重启 listener）。
             commands::mcp::mcp_set_approval_timeout,
-            commands::session::resize_session
+            commands::session::resize_session,
+            // 会话输出暂停门（2026-11-27 内存溢出修复）：webview 隐藏时前端
+            // 置 paused，转发循环停读源（端到端背压），可见后恢复。
+            commands::session::set_output_paused
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

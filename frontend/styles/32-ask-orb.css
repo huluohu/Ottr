@@ -4,15 +4,21 @@
  * 按压走 --dur-fast 微反馈。几何常量（44/32/8/48）与 ai/AskOttrOrb.tsx 的
  * ORB_SIZE/ORB_MARGIN/ORB_BOTTOM_RESERVE 同值，改两处同步。
  * 品牌色板直引（brand.md 品牌资产豁免，31-otty.css 同纪律）：
- * 底盘品牌 teal 恒色 + Otty 在场必有 Amber（问号徽标）。 */
+ * 底盘品牌 teal 恒色 + Otty 在场必有 Amber（问号徽标）。
+ * 2026-11-27：定位与 z 层上移到 .ask-orb-wrap（隐藏 ✕ 是 wrap 里第二个
+ * 真按钮——嵌套 button 非法 HTML，故分层；球本体几何/命中面不变）。 */
 
-.ask-orb {
+.ask-orb-wrap {
   /* z 层裁定：--z-overlay(50) 之下 10 档 = 40。球是**功能性控件**（不是
    * 对话框也不是 toast），必须盖过终端内容、又永压在弹窗/锁屏/初始化门
    * （≥ --z-overlay 50 / --z-toast 150 / --z-lock 200）之下——锁屏/弹窗在
    * 场时组件已卸载（可见性门），z 层只兜转场瞬间的时序缝。 */
   z-index: calc(var(--z-overlay) - 10);
   position: fixed;
+}
+
+.ask-orb {
+  position: relative; /* 问号徽标（absolute）的包含块；固定定位上移到 wrap */
   width: 44px;
   height: 44px;
   padding: 0;
@@ -24,6 +30,50 @@
   cursor: grab;
   touch-action: none; /* 拖拽面：指针位移归球，不许页面滚动劫持 */
   transition: transform var(--dur-fast) var(--ease-out);
+}
+
+/* 隐藏入口（2026-11-27「主动关闭后就没了」修复）：hover/focus 可见的小 ✕
+ * 压在球右上角。会话级隐藏（重启恢复；持久开关在设置页）。拖拽中不出现
+ * （手势语义单一：拖 = 移动，不误触隐藏）。 */
+.ask-orb-close {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 1px solid var(--border-subtle);
+  border-radius: 50%;
+  background: var(--color-bg);
+  color: var(--fg-muted);
+  font-size: var(--text-2xs);
+  line-height: 16px;
+  text-align: center;
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--dur-fast) var(--ease-out);
+}
+
+.ask-orb-wrap:hover .ask-orb-close,
+.ask-orb-wrap:focus-within .ask-orb-close {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.ask-orb-wrap.dragging .ask-orb-close {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.ask-orb-close:hover {
+  color: var(--color-fg);
+  border-color: var(--color-fg);
+}
+
+.ask-orb-close:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 1px;
 }
 
 .ask-orb:hover {

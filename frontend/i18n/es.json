@@ -114,7 +114,7 @@
     "ottyMoments": "Momentos Otty",
     "ottyMomentsHint": "Pequeñas animaciones cuando una conexión se establece, una transferencia termina, la bóveda se desbloquea o hay una actualización lista (activadas por defecto; desactívalas para una interfaz puramente funcional).",
     "askOttrOrb": "Bola Ask Ottr",
-    "askOttrOrbHint": "Mantiene una bola Ask Ottr en la vista de terminal; haz clic para preguntar sobre la conexión actual (activada por defecto; se oculta mientras el panel está abierto).",
+    "askOttrOrbHint": "Muestra una bola Ask Ottr en la vista de terminal mientras haya una sesión conectada; haz clic para preguntar sobre la conexión actual (activada por defecto; se oculta mientras el panel está abierto o hay un diálogo).",
     "orbResetPosition": "Restablecer posición de la bola",
     "orbResetPositionHint": "Devuelve la bola a su posición predeterminada (la posición solo se guarda en este equipo y nunca se sincroniza).",
     "askOttrOrbSaveFailed": "Se aplicó el ajuste, pero no se pudo guardar",
@@ -458,6 +458,8 @@
   },
   "ai": {
     "orbLabel": "Preguntar a Ottr",
+    "orbHide": "Ocultar la bola",
+    "orbHiddenToast": "Bola ocultada; puedes reactivarla en Ajustes → Apariencia → Bola Ask Ottr.",
     "title": "Asistente AI",
     "inputPlaceholder": "Describe lo que quieres hacer…",
     "send": "Enviar",
@@ -611,7 +613,7 @@
     },
     "settings": {
       "title": "Ajustes de AI",
-      "general": "Generales",
+      "behavior": "Conversación y ejecución",
       "autoDiagnose": "Diagnosticar automáticamente los comandos fallidos",
       "autoDiagnoseHint": "Si está desactivado, los comandos fallidos ya no abren el panel automáticamente; el clic derecho en Explicar sigue funcionando.",
       "summaryEnabled": "Resúmenes de sesión",

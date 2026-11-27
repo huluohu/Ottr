@@ -311,6 +311,7 @@ async fn run() -> Result<(), String> {
             "history-fixture",
             &cancel_handle,
             &ottr_lib::SessionResizeSlot::default(),
+            &ottr_lib::SessionOutputGate::new(),
         )
         .await;
     });

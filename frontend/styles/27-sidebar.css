@@ -10,40 +10,8 @@
   overflow: hidden;
 }
 
-/* ① 快捷连接：搜索输入框形（放大镜 + 文字 + ⌘K 右嵌），全宽单控件。 */
-.sidebar-quick {
-  flex: none;
-  margin: 0 0 10px;
-}
-.sidebar-search {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  width: 100%;
-  padding: 5px 8px;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-md);
-  background: var(--btn-bg);
-  color: var(--fg-muted);
-  font-size: var(--text-sm);
-}
-.sidebar-search:hover {
-  border-color: var(--color-accent-border);
-  color: var(--color-fg);
-}
-.sidebar-search-text {
-  flex: 1;
-  text-align: left;
-}
-.sidebar-kbd {
-  flex: none;
-  font: inherit;
-  font-size: var(--text-2xs);
-  padding: 0 4px;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-sm);
-  color: var(--fg-muted);
-}
+/* ① 快捷连接（搜索行 2026-11-27 移除：与顶栏 ⌘K 胶囊是同一命令面板的双
+ * 入口，⌘K 收口到顶栏；折叠胶囊的小搜索圆钮样式见 .capsule-search）。 */
 
 /* ①′ 主机区头部：区段标签（小、弱化）+ 右侧安静图标钮（新建主机/分组）。 */
 .sidebar-section-head {

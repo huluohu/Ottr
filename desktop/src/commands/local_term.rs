@@ -38,10 +38,17 @@ use tauri::{AppHandle, Emitter, State};
 use ottr_term::encoding::StreamDecoder;
 
 use crate::commands::session::SessionCloseReason;
-use crate::commands::state::{AppState, SessionCounters, TextTail, batch_limit, batch_window};
+use crate::commands::state::{
+    AppState, SessionCounters, SessionOutputGate, TextTail, batch_limit, batch_window,
+};
 
 /// 本地终端会话表（id → 表项；`drop_session` / 循环收尾统一清收）。
 pub(crate) type LocalTermMap = Arc<Mutex<HashMap<String, LocalSessionEntry>>>;
+
+/// 读线程 → 批量线程的有界 mpsc 容量（64×64KB ≈ 4MB 在途上限；2026-11-27
+/// 内存溢出修复：无界版在 webview 停滞时以产出速率无限积压，1MB/s ≈
+/// 3.6GB/h。满即阻塞读线程 → 子进程 stdout 阻塞 = 标准管道背压）。
+const LOCAL_PTY_CHANNEL_CAP: usize = 64;
 
 /// 本地终端会话表项（与 SSH [`crate::commands::state::SessionEntry`] 的共享面
 /// 一一对应：writer/counters/decoder/text_tail/resize 供同名单命令双表回退；
@@ -65,6 +72,10 @@ pub(crate) struct LocalSessionEntry {
     /// 取消标志：`drop_session` 置位 + kill；批量线程每次收尾按它分派
     /// Cancelled（主动关）vs ShellExit（用户敲 exit）。
     pub(crate) cancel: Arc<AtomicBool>,
+    /// 输出暂停门（2026-11-27 内存溢出修复，见 state.rs
+    /// [`SessionOutputGate`]）：webview 隐藏期间批量线程停排水（不 recv），
+    /// mpsc 填满后读线程阻塞 → 子进程 stdout 阻塞（端到端背压）。
+    pub(crate) output_gate: Arc<SessionOutputGate>,
 }
 
 /// 登录参数（`-l`）白名单：bash/zsh/sh 系读 profile；其余（含测试假身
@@ -360,6 +371,7 @@ pub(crate) fn local_term_open_with(
     let cancel = Arc::new(AtomicBool::new(false));
     let recorder_slot: crate::commands::recording::RecorderSlot = Arc::new(Mutex::new(None));
     let runtime_id = Arc::new(());
+    let output_gate = Arc::new(SessionOutputGate::new());
     local_sessions.lock().unwrap().insert(
         id.clone(),
         LocalSessionEntry {
@@ -374,12 +386,17 @@ pub(crate) fn local_term_open_with(
             cols,
             rows,
             cancel: Arc::clone(&cancel),
+            output_gate: Arc::clone(&output_gate),
         },
     );
-    // 读取线程（阻塞 64KB 块）→ mpsc；批量线程 recv_timeout 复刻 SSH 合批。
-    // 线程边界理由：portable-pty 的 reader 是阻塞 std Read，无法 select；
+    // 读取线程（阻塞 64KB 块）→ **有界** mpsc；批量线程 recv_timeout 复刻 SSH
+    // 合批。线程边界理由：portable-pty 的 reader 是阻塞 std Read，无法 select；
     // recv_timeout 提供合批窗口需要的超时语义（std-only，不借 tokio）。
-    let (tx, rx) = std::sync::mpsc::channel::<Vec<u8>>();
+    // 【有界是 2026-11-27 内存溢出修复的一半】：无界 mpsc 在 webview 停滞时
+    // 以产出速率无限积压（1MB/s ≈ 3.6GB/h）；有界 + 阻塞 send = 天然背压
+    // ——通道满 → 读线程阻塞 → PTY 缓冲填满 → 子进程 stdout 阻塞（标准
+    // 管道语义，数据不丢、产出被限速）。批量线程收尾后 send Err 断开退出。
+    let (tx, rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(LOCAL_PTY_CHANNEL_CAP);
     let read_id = id.clone();
     std::thread::spawn(move || {
         let mut reader = reader;
@@ -408,6 +425,7 @@ pub(crate) fn local_term_open_with(
     // 绝不二次 panic。
     let loop_id = id.clone();
     let recorder_slot = Arc::clone(&recorder_slot);
+    let loop_gate = Arc::clone(&output_gate);
     std::thread::spawn(move || {
         let reason = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             local_forward_loop(
@@ -419,6 +437,7 @@ pub(crate) fn local_term_open_with(
                 &loop_id,
                 &cancel,
                 &recorder_slot,
+                &loop_gate,
             )
         })) {
             Ok(reason) => reason,
@@ -518,6 +537,7 @@ fn local_forward_loop(
     session_id: &str,
     cancel: &AtomicBool,
     recorder_slot: &crate::commands::recording::RecorderSlot,
+    output_gate: &SessionOutputGate,
 ) -> SessionCloseReason {
     let limit = batch_limit();
     let window = batch_window();
@@ -555,6 +575,16 @@ fn local_forward_loop(
         if cancel.load(Ordering::Relaxed) {
             eprintln!("[local-term:{session_id}] session dropped");
             return SessionCloseReason::Cancelled;
+        }
+        // 输出暂停门（2026-11-27 内存溢出修复）：webview 隐藏期间不 recv——
+        // mpsc 填满 → 读线程阻塞 → 子进程 stdout 阻塞（端到端背压）。批内
+        // 残余留在 buf，恢复后随 deadline flush。
+        if output_gate.load() {
+            if output_gate.paused_wait_std(cancel) {
+                eprintln!("[local-term:{session_id}] session dropped");
+                return SessionCloseReason::Cancelled;
+            }
+            continue;
         }
         // 空批阻塞等首块；非空批按合批窗口限时（窗口到点即刷，平滑小读）
         let chunk = match &deadline {

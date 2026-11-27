@@ -63,11 +63,16 @@ async function measure(mode, viewport) {
       toolbarRow: r(".term-toolbar-row"),
       badge: r('[data-testid="ai-exit-code"]'),
       panelHead: r(".ai-panel-head"),
+      request: r('[data-testid="ai-request"]'),
       thread: r(".ai-thread"),
       usage: r('[data-testid="ai-usage"]'),
       followup: r(".ai-followup-row"),
       threadOverflowY: (() => {
         const el = document.querySelector(".ai-thread");
+        return el ? getComputedStyle(el).overflowY : null;
+      })(),
+      panelOverflowY: (() => {
+        const el = document.querySelector('[data-testid="ai-panel"]');
         return el ? getComputedStyle(el).overflowY : null;
       })(),
       bubbles,
@@ -80,6 +85,10 @@ async function measure(mode, viewport) {
 const withPanel = await measure("ai-panel", { width: 1440, height: 860 });
 const withoutPanel = await measure("terminal", { width: 1440, height: 860 });
 const narrow = await measure("ai-panel", { width: 1024, height: 860 });
+// 超长诊断命令卡（2026-11-27 用户报障「title 跟随滚动」的触发条件）：
+// 固定行合计被 300 行命令撑过面板高——头部/底部行必须结构性钉死，
+// 命令卡内部滚动兜底。
+const tall = await measure("ai-panel-tall", { width: 1440, height: 860 });
 
 await browser.close();
 await server.close();
@@ -159,6 +168,37 @@ const checks = [
     "追问输入条在面板内（贴底不越界）",
     withPanel.followup != null &&
       withPanel.followup.bottom <= withPanel.panel.bottom + EPS,
+  ],
+  // --- 面板滚动收口（2026-11-27「title 跟随滚动」修复）：滚动只属于
+  //     消息区与命令卡内部，面板本体不再是滚动容器 ---
+  [
+    "面板本体不是滚动容器（overflow-y=hidden）",
+    withPanel.panelOverflowY === "hidden",
+  ],
+  [
+    "长命令卡：面板滚动仍收口（结构不随内容翻转）",
+    tall.panelOverflowY === "hidden",
+  ],
+  [
+    "长命令卡：标题仍钉在面板内（top/底都不出面板可视区）",
+    tall.panelHead != null &&
+      tall.panelHead.top >= tall.panel.top - EPS &&
+      tall.panelHead.bottom <= tall.panel.bottom + EPS,
+  ],
+  [
+    "长命令卡：命令卡被 max-height 钳制（≤ 面板高 40% + 盒模型余量）",
+    // 40% 按盒模型作用于内容盒（padding 6+6 / border 1+1 在外），放 16px 余量。
+    tall.request != null &&
+      tall.request.height <= tall.panel.height * 0.4 + 16 + EPS,
+  ],
+  [
+    "长命令卡：消息区仍可用（高度 > 0）",
+    tall.thread != null && tall.thread.height > 0,
+  ],
+  [
+    "长命令卡：追问输入条仍贴底可达",
+    tall.followup != null &&
+      tall.followup.bottom <= tall.panel.bottom + EPS,
   ],
 ];
 

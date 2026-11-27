@@ -42,6 +42,7 @@ import {
   useSessionStore,
 } from "./session/SessionStore";
 import { initSessionEvents } from "./session/events";
+import { initOutputGate } from "./session/outputGate";
 import { initTransferEvents } from "./files/events";
 import { initNotifyEvents } from "./notify/core";
 import { resolveDoubleClickZoom } from "./titlebar/zoomIntent";
@@ -357,6 +358,7 @@ function HomeLayout() {
       // 记 console，其余照常生效。
       const initResults = await Promise.allSettled([
         initSessionEvents(),
+        initOutputGate(),
         initShortcutOverrides(),
         initTransferEvents(),
         initNotifyEvents(),

@@ -41,7 +41,13 @@
   width: min(400px, 38%);
   min-width: min(280px, 38%);
   border-left: 1px solid var(--border-subtle);
-  overflow-y: auto;
+  /* overflow 收口（2026-11-27 用户报障「顶部 title 跟随滚动」）：面板此前
+     是单一滚动容器——头部/底部行的固定只是 .ai-thread-wrap flex:1 吃满
+     剩余空间的**涌现效果**，诊断命令卡超高/追问框长/矮窗口任一触发条件
+     把固定行合计撑过面板高，外层滚动一激活整个面板（含标题）一起滚。
+     改为 overflow:hidden：滚动严格收进 .ai-thread（消息区）与 .ai-request
+     （命令卡内部），头部与底部行靠 flex:none 结构性钉死。 */
+  overflow: hidden;
   padding: 10px 12px;
   display: flex;
   flex-direction: column;
@@ -52,6 +58,11 @@
   display: flex;
   align-items: baseline;
   gap: 8px;
+  /* 头部固定（2026-11-27「title 跟随滚动」修复）：不许 flex 收缩挤压。 */
+  flex: none;
+}
+.ai-readonly-notice {
+  flex: none;
 }
 .ai-panel-title {
   font-weight: 600;
@@ -75,6 +86,12 @@
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
   padding: 6px 8px;
+  /* 固定行超高兜底（2026-11-27「title 跟随滚动」同族）：诊断命令可以是
+     数百行的长输出——面板 overflow:hidden 后没有外层滚动兜底，命令卡
+     必须自带上限与内部滚动，否则整卡被裁、对话区被挤没。 */
+  flex: none;
+  max-height: 40%;
+  overflow-y: auto;
 }
 .ai-exit-code {
   display: inline-block;
@@ -96,6 +113,8 @@
   display: flex;
   align-items: center;
   gap: 8px;
+  /* 固定行不参与 flex 收缩（同上「title 跟随滚动」修复）。 */
+  flex: none;
 }
 /* 活的状态带（2026-11-12 用户报障「消息显示逻辑一会上面一会下面」）：
    停止 / 思考中 / 已中止 / 错误固定在**对话流下方、输入框上方**——
@@ -156,6 +175,8 @@
   margin-top: var(--space-2);
   padding-top: var(--space-2);
   border-top: 1px solid var(--border-subtle);
+  /* 固定行不参与 flex 收缩（同上「title 跟随滚动」修复）。 */
+  flex: none;
   font-size: var(--text-2xs);
   /* 实色 + 单层 opacity（同文件 .ai-redactions / .ai-panel-meta 的做法）。
      叠两层（实色 fg-muted 又加 opacity 0.85）会把对比度压到 AA 以下
@@ -259,6 +280,9 @@
   gap: var(--space-2);
   padding-top: var(--space-2);
   border-top: 1px solid var(--border-subtle);
+  /* 固定行不参与 flex 收缩（同上「title 跟随滚动」修复）——执行模式行
+     被挤压/推走时用户切不了档。 */
+  flex: none;
 }
 .ai-input-mode-row .ai-mode-hint {
   flex: 1;
@@ -281,6 +305,9 @@
   align-items: center;
   padding-top: var(--space-2);
   border-top: 1px solid var(--border-subtle);
+  /* 固定行不参与 flex 收缩（同上「title 跟随滚动」修复）——输入条
+     必须永远贴底可达。 */
+  flex: none;
 }
 .ai-followup-input {
   flex: 1;

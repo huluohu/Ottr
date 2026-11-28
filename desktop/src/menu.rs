@@ -1320,11 +1320,14 @@ pub fn dispatch_of(id: &str) -> Option<Dispatch> {
 }
 
 // ---------------------------------------------------------------------------
-// 构建（薄：把 MenuNode 走成 muda 菜单；构建需 AppHandle，不做运行时单测）
+// 构建（薄：把 MenuNode 走成 muda 菜单；构建需 AppHandle，运行时回归走
+// tests/menu_fixture.rs——lib 单测二进制在 Windows runner 起不来，见该文件头）
 // ---------------------------------------------------------------------------
 
+/// 托盘菜单构建（tray_tree → muda Menu）。pub 供集成测试 tests/menu_fixture.rs
+/// 跨 crate 回归（lib 单测二进制在 Windows runner 无法启动，见上）。
 #[allow(dead_code)] // 同 menu_tree：win/linux 构建仅测试消费
-fn build_menu<R: Runtime>(
+pub fn build_menu<R: Runtime>(
     app: &AppHandle<R>,
     tree: &[MenuNode],
 ) -> tauri::Result<tauri::menu::Menu<R>> {
@@ -2073,33 +2076,6 @@ mod tests {
         assert!(ids.contains(&"tray.show"));
         assert!(ids.contains(&"hosts.new"));
         assert!(ids.contains(&"tray.quit"));
-    }
-
-    /// 托盘菜单构建回归（2026-11-27「Windows 右键没有退出菜单」实锤根因）：
-    /// build_menu 旧实现只认顶层 Sub 包裹节点，tray_tree 的平铺 Item/Sep 被
-    /// 静默丢弃 = 0 项空菜单——数据/分派两层测试全绿而空菜单并存。钉住：
-    /// 平铺树构建出的菜单项数 == 树节点数，且退出/显示主窗两项在。
-    /// 平台门控：真实 muda 菜单构建只在 Windows 可跑（macOS muda 强制主线程
-    /// panic；Linux gtk 未 init 会 abort）——Windows CI 构建任务里加了
-    /// cargo test 步骤（见 spike.yml），本机 Windows 开发者随手可跑。
-    #[cfg(target_os = "windows")]
-    #[test]
-    fn tray_menu_renders_flat_items() {
-        let app = tauri::test::mock_app();
-        let tree = tray_tree(Lang::En, 0);
-        let menu = build_menu(app.app_handle(), &tree).expect("build tray menu");
-        let items = menu.items().expect("list menu items");
-        assert_eq!(
-            items.len(),
-            tree.len(),
-            "顶层平铺节点被静默丢弃（空菜单回归）"
-        );
-        let ids: Vec<String> = items.iter().map(|kind| kind.id().0.clone()).collect();
-        assert!(ids.iter().any(|i| i == "tray.quit"), "退出项缺失: {ids:?}");
-        assert!(
-            ids.iter().any(|i| i == "tray.show"),
-            "显示主窗项缺失: {ids:?}"
-        );
     }
 
     /// 快捷键改键（2026-10-21）：覆盖表写进镜像动作加速器；未知 id 不产生

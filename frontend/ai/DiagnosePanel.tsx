@@ -19,6 +19,7 @@ import i18n from "../i18n";
 import { useAiStore, useSessionAi } from "./aiStore";
 import { activeProvider } from "./settings";
 import { CodeBlockRow, defaultInserter, type InsertTarget, type TerminalInserter } from "./InsertRow";
+import { CopyButton } from "./CopyButton";
 import { MarkdownText } from "./Markdown";
 import { isAiTargetLive } from "../session/aiTarget";
 import { useSessionStore } from "../session/SessionStore";
@@ -458,11 +459,13 @@ export function DiagnosePanel({
       )}
 
       {request.kind === "diagnose" && (
-        <div className="ai-request" data-testid="ai-request">
+        // ai-copyable（2026-11-28 用户反馈）：代码块右上 hover 出复制钮。
+        <div className="ai-request ai-copyable" data-testid="ai-request">
           <span className="ai-exit-code" data-testid="ai-exit-code">
             {t("ai.exitCodeBadge", { code: request.exitCode ?? "?" })}
           </span>
           <pre className="ai-request-cmd" data-testid="ai-request-cmd">{request.command}</pre>
+          <CopyButton float text={request.command} testid="ai-request-copy" />
         </div>
       )}
 
@@ -539,12 +542,13 @@ export function DiagnosePanel({
                       })}
                 </div>
                 <div
-                  className="ai-bubble ai-bubble-assistant"
+                  className="ai-bubble ai-bubble-assistant ai-copyable"
                   data-testid="ai-msg-tool-result"
                 >
                   <pre className="ai-tool-result" data-testid="ai-tool-result-text">
                     {truncateToolResult(m.content)}
                   </pre>
+                  <CopyButton float text={m.content} testid={`ai-tool-result-copy-${i}`} />
                 </div>
               </Fragment>
             );
@@ -602,9 +606,12 @@ export function DiagnosePanel({
                       {p.tool}
                     </span>
                   </div>
-                  <pre className="ai-tool-args" data-testid={`ai-tool-args-${p.id}`}>
-                    {p.args}
-                  </pre>
+                  <div className="ai-tool-args-wrap ai-copyable">
+                    <pre className="ai-tool-args" data-testid={`ai-tool-args-${p.id}`}>
+                      {p.args}
+                    </pre>
+                    <CopyButton float text={p.args} testid={`ai-tool-args-copy-${p.id}`} />
+                  </div>
                   <div className="ai-tool-card-actions">
                     <button
                       type="button"
@@ -759,20 +766,34 @@ export function DiagnosePanel({
                           </span>
                         )}
                         {s.result.stdout && (
-                          <pre
-                            className="ai-plan-output"
-                            data-testid={`ai-plan-output-${s.id}`}
-                          >
-                            {s.result.stdout}
-                          </pre>
+                          <div className="ai-copyable">
+                            <pre
+                              className="ai-plan-output"
+                              data-testid={`ai-plan-output-${s.id}`}
+                            >
+                              {s.result.stdout}
+                            </pre>
+                            <CopyButton
+                              float
+                              text={s.result.stdout}
+                              testid={`ai-plan-output-copy-${s.id}`}
+                            />
+                          </div>
                         )}
                         {s.result.stderr && (
-                          <pre
-                            className="ai-plan-output"
-                            data-testid={`ai-plan-stderr-${s.id}`}
-                          >
-                            {s.result.stderr}
-                          </pre>
+                          <div className="ai-copyable">
+                            <pre
+                              className="ai-plan-output"
+                              data-testid={`ai-plan-stderr-${s.id}`}
+                            >
+                              {s.result.stderr}
+                            </pre>
+                            <CopyButton
+                              float
+                              text={s.result.stderr}
+                              testid={`ai-plan-stderr-copy-${s.id}`}
+                            />
+                          </div>
                         )}
                         {s.result.truncated && (
                           <span
@@ -896,18 +917,13 @@ export function DiagnosePanel({
         >
           <option value="manual">{t("ai.mode.confirm")}</option>
           {/* 自动档的前提是主机被授权（授权表默认全拒）——未授权时该选项
-              禁用：模型提的命令会降级成逐条确认，用户会以为它在自动跑。 */}
+              禁用：模型提的命令会降级成逐条确认，用户会以为它在自动跑。
+              常显的「未授权」说明行已删（2026-11-28 用户裁定「多此一举」）：
+              禁用态本身可见，选了自动档没授权也会降级成逐条确认。 */}
           <option value="auto" disabled={autoAuthorized === false}>
             {t("ai.mode.auto")}
           </option>
         </select>
-        {autoAuthorized === false && (
-          // 未授权（或本地会话）：说清楚为什么「自动执行」置灰 + 去哪开。
-          // 下拉里该选项常驻可见，禁用原因必须常显（role=status 读屏播报）。
-          <span className="ai-mode-hint" data-testid="ai-mode-auto-hint" role="status">
-            {isLocal ? t("ai.mode.autoLocalDenied") : t("ai.mode.autoNotAuthorized")}
-          </span>
-        )}
       </div>
 
       {/* 追问输入条（多轮追问会话，2026-11-02 批次二 C 项）：

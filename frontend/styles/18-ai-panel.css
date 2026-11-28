@@ -1124,3 +1124,47 @@
   font-size: var(--text-2xs);
   color: var(--fg-muted);
 }
+
+/* 复制按钮（2026-11-28 用户反馈「对话输出的各类代码块加复制 icon」）：
+ * 行内形态（CodeBlockRow 头部）与浮动形态（ai-copyable 容器右上 hover
+ * 显现）共用。复制走 ui/clipboard copyText（全局自动清空语义适用）。 */
+.ai-copyable {
+  position: relative;
+}
+.ai-copy-btn {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  color: var(--fg-muted);
+  font-size: var(--text-xs);
+  line-height: 1;
+  text-align: center;
+  cursor: pointer;
+}
+.ai-copy-btn:hover {
+  color: var(--color-fg);
+  border-color: var(--color-accent-border);
+}
+.ai-copy-btn.copied {
+  color: var(--color-accent-text);
+  border-color: var(--color-accent-border);
+}
+.ai-copy-float {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--dur-fast) var(--ease-out);
+}
+.ai-copyable:hover .ai-copy-float,
+.ai-copyable:focus-within .ai-copy-float,
+.ai-copy-float:focus-visible,
+.ai-copy-float.copied {
+  opacity: 1;
+  pointer-events: auto;
+}

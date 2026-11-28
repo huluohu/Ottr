@@ -559,9 +559,7 @@
     "mode": {
       "label": "执行方式",
       "auto": "自动执行",
-      "confirm": "逐条确认",
-      "autoNotAuthorized": "该主机未授权自动执行（设置 → AI → 允许自动执行的主机）",
-      "autoLocalDenied": "本地终端会话不给 AI 执行权（只给只读上下文）"
+      "confirm": "逐条确认"
     },
     "plan": {
       "title": "计划步骤",
@@ -708,7 +706,9 @@
       "stepLimitReached": "已到单轮命令上限（{{count}} 条），本轮不再执行更多命令。",
       "durationLimitReached": "已到单轮时长上限（{{seconds}} 秒），本轮不再执行更多命令。"
     },
-    "interruptPlaceholder": "正在回答——输入内容点发送即打断并插话"
+    "interruptPlaceholder": "正在回答——输入内容点发送即打断并插话",
+    "copy": "复制",
+    "copied": "已复制"
   },
   "tabs": {
     "duplicate": "复制页签",

@@ -71,6 +71,8 @@ describe("面板渲染", () => {
     expect(screen.getByTestId("ai-request-cmd").textContent).toContain("df -h");
     expect(screen.getByTestId("ai-thinking")).toBeTruthy();
     expect(screen.getByTestId("ai-stop")).toBeTruthy();
+    // 复制钮（2026-11-28 用户反馈）：命令卡右上浮动复制
+    expect(screen.getByTestId("ai-request-copy")).toBeTruthy();
   });
 
   it("脱敏计数展示", () => {
@@ -97,6 +99,8 @@ describe("面板渲染", () => {
     );
     expect(screen.getByTestId("ai-code-text").textContent).toBe("df -h");
     expect(screen.getByTestId("ai-insert")).toBeTruthy();
+    // 复制钮（2026-11-28 用户反馈）：代码块头部复制 icon
+    expect(screen.getByTestId("ai-code-copy")).toBeTruthy();
   });
 
   it("abort 态显示已取消；无请求返回 null", () => {

@@ -560,9 +560,7 @@
     "mode": {
       "label": "실행 모드",
       "auto": "자동 실행",
-      "confirm": "하나씩 확인",
-      "autoNotAuthorized": "이 호스트는 자동 실행이 허용되지 않았습니다(설정 → AI → 자동 실행을 허용할 호스트)",
-      "autoLocalDenied": "로컬 터미널 세션은 AI에게 실행 권한을 부여하지 않습니다(읽기 전용 컨텍스트만)"
+      "confirm": "하나씩 확인"
     },
     "plan": {
       "title": "계획 단계",
@@ -709,7 +707,9 @@
       "stepLimitReached": "한 라운드의 명령 한도({{count}}개)에 도달하여 이번 라운드에서는 추가 명령을 실행하지 않습니다.",
       "durationLimitReached": "한 라운드의 시간 한도({{seconds}}초)에 도달하여 이번 라운드에서는 추가 명령을 실행하지 않습니다."
     },
-    "interruptPlaceholder": "답변 중입니다. 입력하고 보내면 끼어들어 보냅니다"
+    "interruptPlaceholder": "답변 중입니다. 입력하고 보내면 끼어들어 보냅니다",
+    "copy": "복사",
+    "copied": "복사됨"
   },
   "tabs": {
     "duplicate": "탭 복제",

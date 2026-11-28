@@ -560,9 +560,7 @@
     "mode": {
       "label": "実行モード",
       "auto": "自動実行",
-      "confirm": "逐次確認",
-      "autoNotAuthorized": "このホストは自動実行が許可されていません（設定 → AI → 自動実行を許可するホスト）",
-      "autoLocalDenied": "ローカル端末セッションは AI に実行権限を与えません（読み取り専用のコンテキストのみ）"
+      "confirm": "逐次確認"
     },
     "plan": {
       "title": "計画ステップ",
@@ -709,7 +707,9 @@
       "stepLimitReached": "1 ラウンドのコマンド上限（{{count}} 件）に達したため、このラウンドでは追加のコマンドを実行しません。",
       "durationLimitReached": "1 ラウンドの時間上限（{{seconds}} 秒）に達したため、このラウンドでは追加のコマンドを実行しません。"
     },
-    "interruptPlaceholder": "回答中です。入力して送信すると割り込みます"
+    "interruptPlaceholder": "回答中です。入力して送信すると割り込みます",
+    "copy": "コピー",
+    "copied": "コピーしました"
   },
   "tabs": {
     "duplicate": "タブを複製",

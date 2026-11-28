@@ -107,6 +107,7 @@ async fn run(user: &str, pass: &str, shell: &str, inject: bool) -> Result<(), St
             "sudo-prompt-probe",
             &cancel_handle,
             &loop_slot,
+            &ottr_lib::SessionOutputGate::new(),
         )
         .await;
     });

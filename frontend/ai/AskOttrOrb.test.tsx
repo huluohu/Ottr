@@ -17,7 +17,7 @@ vi.mock("@tauri-apps/api/event", () => ({
   listen: vi.fn(async () => () => {}),
 }));
 
-import "../i18n";
+import i18n from "../i18n";
 import { AskOttrOrb, ORB_BOTTOM_RESERVE, ORB_MARGIN, ORB_SIZE } from "./AskOttrOrb";
 import { ORB_POSITION_KEY, useOrbStore } from "./orbStore";
 import { useAiStore } from "./aiStore";
@@ -108,7 +108,7 @@ function seedAllGatesOpen(over?: {
   activePane?: Record<string, string>;
 }) {
   useWorkspaceStore.setState({ mainView: "terminal", overviewOpen: false });
-  useOrbStore.setState({ enabled: true, position: null });
+  useOrbStore.setState({ enabled: true, position: null, dismissed: false });
   useModalStore.setState({ active: null });
   useVaultLockStore.setState({ phase: "unlocked", mode: "password" });
   useVaultInitGate.setState({ phase: "ready", error: null });
@@ -171,6 +171,34 @@ describe("AskOttrOrb（可见性门——隐藏即卸载，不可聚焦）", () 
       activePane: { "tab-a": "tab-a", "tab-b": "tab-b" },
     });
     renderOrb();
+    expect(screen.queryByTestId("ask-ottr-orb")).toBeNull();
+  });
+
+  it("会话级隐藏门：dismissed=true 隐藏（球上 ✕ 写入；重启清零即恢复——不入持久面）", () => {
+    seedAllGatesOpen();
+    useOrbStore.setState({ dismissed: true });
+    renderOrb();
+    expect(screen.queryByTestId("ask-ottr-orb")).toBeNull();
+    cleanup();
+    useOrbStore.setState({ dismissed: false });
+    renderOrb();
+    expect(screen.getByTestId("ask-ottr-orb")).toBeTruthy();
+  });
+
+  it("球上隐藏 ✕：点击置会话级 dismissed + 引导 toast（再打开路径），不触发 onAsk、不写 vault 开关", () => {
+    const onAsk = vi.fn();
+    seedAllGatesOpen();
+    renderOrb(onAsk);
+    const hide = screen.getByTestId("ask-ottr-orb-hide");
+    expect(hide.tagName).toBe("BUTTON");
+    fireEvent.click(hide);
+    expect(useOrbStore.getState().dismissed).toBe(true);
+    expect(onAsk).not.toHaveBeenCalled();
+    // 隐藏 = 会话级：持久开关（vault 真源）不被触碰——「关闭」语义与设置开关分离
+    expect(useOrbStore.getState().enabled).toBe(true);
+    // 引导 toast：告诉用户去设置页重开（关闭后「回不来」的感知对策）
+    expect(useToastStore.getState().toasts.length).toBe(1);
+    expect(useToastStore.getState().toasts[0].message).toBe(i18n.t("ai.orbHiddenToast"));
     expect(screen.queryByTestId("ask-ottr-orb")).toBeNull();
   });
 
@@ -278,10 +306,12 @@ describe("AskOttrOrb（拖拽 vs 点击）", () => {
     const onAsk = vi.fn();
     renderOrb(onAsk);
     const btn = screen.getByTestId("ask-ottr-orb");
+    // 2026-11-27 分层：拖拽态 class 与定位 style 都在包裹层（球本体/隐藏 ✕ 的父级）
+    const wrap = btn.closest(".ask-orb-wrap") as HTMLElement;
     // 默认位 right/0.5 → 起点 (748, 254)（800x600 几何）
     fireEvent.pointerDown(btn, { pointerId: 1, button: 0, clientX: 748, clientY: 254 });
     fireEvent.pointerMove(btn, { pointerId: 1, clientX: 100, clientY: 100 });
-    expect(btn.className).toContain("dragging"); // 拖拽态 class（cursor/scale）
+    expect(wrap.className).toContain("dragging"); // 拖拽态 class（cursor/scale）
     fireEvent.pointerUp(btn, { pointerId: 1, clientX: 100, clientY: 100 });
     // 拖过的抬起必须吞掉 click（真浏览器 pointerup 后原生跟发 click）
     fireEvent.click(btn);
@@ -296,7 +326,7 @@ describe("AskOttrOrb（拖拽 vs 点击）", () => {
     expect(stored!.fraction).toBeLessThanOrEqual(1);
     expect(useOrbStore.getState().position).toEqual(stored);
     // 拖拽态随抬起解除
-    expect(btn.className).not.toContain("dragging");
+    expect(wrap.className).not.toContain("dragging");
   });
 
   it("位移 <6px：视为点击（不进拖拽态、不写存档），click 正常开启", () => {
@@ -318,11 +348,12 @@ describe("AskOttrOrb（拖拽 vs 点击）", () => {
     const onAsk = vi.fn();
     renderOrb(onAsk);
     const btn = screen.getByTestId("ask-ottr-orb");
+    const wrap = btn.closest(".ask-orb-wrap") as HTMLElement;
     fireEvent.pointerDown(btn, { pointerId: 1, button: 0, clientX: 748, clientY: 254 });
     fireEvent.pointerMove(btn, { pointerId: 1, clientX: 120, clientY: 120 });
-    expect(btn.className).toContain("dragging");
+    expect(wrap.className).toContain("dragging");
     fireEvent.pointerCancel(btn, { pointerId: 1 });
-    expect(btn.className).not.toContain("dragging");
+    expect(wrap.className).not.toContain("dragging");
     // 某些内核取消后仍补发 click——必须吞咽
     fireEvent.click(btn);
     expect(onAsk).not.toHaveBeenCalled();
@@ -352,8 +383,10 @@ describe("AskOttrOrb（几何钳制）", () => {
     useOrbStore.setState({ position: { edge: "bottom", fraction: 1 } });
     renderOrb();
     const btn = screen.getByTestId("ask-ottr-orb") as HTMLElement;
-    const x = parseFloat(btn.style.left);
-    const y = parseFloat(btn.style.top);
+    // 定位 style 在包裹层（2026-11-27 分层）
+    const wrap = btn.closest(".ask-orb-wrap") as HTMLElement;
+    const x = parseFloat(wrap.style.left);
+    const y = parseFloat(wrap.style.top);
     expect(x).toBeGreaterThanOrEqual(shellRect.left + ORB_MARGIN);
     expect(x + ORB_SIZE).toBeLessThanOrEqual(shellRect.left + shellRect.width);
     expect(y).toBeGreaterThanOrEqual(shellRect.top + ORB_MARGIN);
@@ -367,11 +400,12 @@ describe("AskOttrOrb（几何钳制）", () => {
     useOrbStore.setState({ position: { edge: "bottom", fraction: 0.5 } });
     renderOrb();
     const btn = screen.getByTestId("ask-ottr-orb") as HTMLElement;
-    const y = parseFloat(btn.style.top);
+    const wrap = btn.closest(".ask-orb-wrap") as HTMLElement;
+    const y = parseFloat(wrap.style.top);
     expect(y).toBeCloseTo(600 - ORB_SIZE - ORB_MARGIN - ORB_BOTTOM_RESERVE, 0);
     // 侧缘吸附同理避开底部保留区（fraction=0 贴顶、=1 贴保留区上沿）
     useOrbStore.setState({ position: { edge: "left", fraction: 1 } });
-    const y2 = parseFloat(btn.style.top);
+    const y2 = parseFloat(wrap.style.top);
     expect(y2 + ORB_SIZE).toBeLessThanOrEqual(600 - ORB_BOTTOM_RESERVE + ORB_MARGIN);
   });
 
@@ -380,10 +414,11 @@ describe("AskOttrOrb（几何钳制）", () => {
     useOrbStore.setState({ position: { edge: "right", fraction: 1 } });
     renderOrb();
     const btn = screen.getByTestId("ask-ottr-orb") as HTMLElement;
-    const before = parseFloat(btn.style.top);
+    const wrap = btn.closest(".ask-orb-wrap") as HTMLElement;
+    const before = parseFloat(wrap.style.top);
     shellRect.height = 300;
     fireEvent(window, new Event("resize"));
-    const after = parseFloat(btn.style.top);
+    const after = parseFloat(wrap.style.top);
     expect(after).toBeLessThan(before);
     expect(after + ORB_SIZE).toBeLessThanOrEqual(300);
   });

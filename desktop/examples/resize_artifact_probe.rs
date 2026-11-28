@@ -118,6 +118,7 @@ async fn run(user: &str, pass: &str, kind: &str) -> Result<(), String> {
             "resize-artifact-probe",
             &cancel_handle,
             &loop_slot,
+            &ottr_lib::SessionOutputGate::new(),
         )
         .await;
     });

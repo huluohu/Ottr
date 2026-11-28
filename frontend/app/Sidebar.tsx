@@ -1,11 +1,11 @@
 // 应用级侧栏（2026-10-10 壳层重构；2026-10-16 视觉重设计 M3 瘦身）：
-// 快捷连接（⌘K 搜索行）+ 主机区（HostTree 原样嵌入：分组树/导入/分组悬停
-// 加主机）。原功能导航与底部快捷菜单已迁 app/IconRail（48px 图标轨 + Otty 球
-// 设置入口，入口从「藏」变「露」）；主机面板宽度仍由 App 侧 resizer 持有。
+// 主机区（HostTree 原样嵌入：分组树/导入/分组悬停加主机）。原功能导航与
+// 底部快捷菜单已迁 app/IconRail（48px 图标轨 + Otty 球设置入口，入口从
+// 「藏」变「露」）；主机面板宽度仍由 App 侧 resizer 持有。展开态搜索行
+// 2026-11-27 移除（与顶栏 ⌘K 胶囊是同一命令面板双入口，⌘K 收口到顶栏）。
 // 折叠胶囊（⌘\，2026-10-16 M3）：整列折叠成 64px 悬浮胶囊——只显示搜索圆钮 +
 // 分组圆点（组色）+ 未读徽标；折叠态不渲染 HostTree（树交互全收起）。
 import { type CSSProperties } from "react";
-import { platform, shortcutLabel } from "../shortcuts/registry";
 import { useTranslation } from "react-i18next";
 import { HostTree, type HostTreeProps } from "../hosts/HostTree";
 import { useVaultStore } from "../vault/store";
@@ -167,21 +167,9 @@ export function Sidebar({
       {titlebarInset && (
         <div className="titlebar-inset" data-tauri-drag-region aria-hidden="true" />
       )}
-      {/* 搜索 = 标准输入框形（放大镜 + ⌘K 右嵌）；点击呼出 ⌘K 面板。 */}
-      <div className="sidebar-quick">
-        <button
-          type="button"
-          className="sidebar-search"
-          data-testid="sidebar-search"
-          onClick={onQuickConnect}
-        >
-          <SearchIcon />
-          <span className="sidebar-search-text">{t("sidebar.search")}</span>
-          <kbd className="sidebar-kbd">
-            {shortcutLabel("palette.toggle", platform()) ?? "⌘K"}
-          </kbd>
-        </button>
-      </div>
+      {/* 搜索行已移除（2026-11-27 用户反馈「顶栏与侧栏搜索重复」）：侧栏
+          搜索行与顶栏 ⌘K 胶囊是同一命令面板的双入口，⌘K 收口到顶栏。
+          折叠胶囊保留一枚小搜索圆钮（图标钮形态，窄栏可用）。 */}
       {/* 主机区头部：区段标签 + 安静图标钮（新建入口，2026-10-10 深夜布局
           裁定——描边盒三连改区段头图标；分组点击展开树内 inline 输入）。 */}
       <div className="sidebar-section-head">

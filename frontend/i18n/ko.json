@@ -114,7 +114,7 @@
     "ottyMoments": "Otty 모먼트",
     "ottyMomentsHint": "연결 성공, 전송 완료, 금고 잠금 해제, 업데이트 준비 완료 시 작은 애니메이션이 재생됩니다(기본 켜짐. 순수하게 실용적인 인터페이스를 원하면 끄세요).",
     "askOttrOrb": "Ask Ottr 오브",
-    "askOttrOrbHint": "터미널 화면에 Ask Ottr 오브를 상주시킵니다. 클릭하면 현재 연결에 대해 질문할 수 있습니다(기본 켜짐. 패널이 열려 있는 동안에는 자동으로 숨습니다).",
+    "askOttrOrbHint": "터미널 뷰에서 세션이 연결되어 있을 때 Ask Ottr 오브를 표시합니다. 클릭하면 현재 연결에 대해 질문할 수 있습니다(기본 켜짐. 패널이 열려 있거나 대화 상자가 있는 동안에는 자동으로 숨습니다).",
     "orbResetPosition": "오브 위치 초기화",
     "orbResetPositionHint": "오브를 기본 위치로 되돌립니다(위치는 이 기기에만 저장되며 동기화되지 않습니다).",
     "askOttrOrbSaveFailed": "설정은 적용되었지만 저장에 실패했습니다",
@@ -458,6 +458,8 @@
   },
   "ai": {
     "orbLabel": "Ottr에게 질문",
+    "orbHide": "오브 숨기기",
+    "orbHiddenToast": "오브를 숨겼습니다. 설정 → 외관 → Ask Ottr 오브에서 다시 표시할 수 있습니다.",
     "title": "AI 어시스턴트",
     "inputPlaceholder": "무엇을 하고 싶은지 설명하세요…",
     "send": "보내기",
@@ -611,7 +613,7 @@
     },
     "settings": {
       "title": "AI 설정",
-      "general": "일반",
+      "behavior": "대화와 실행",
       "autoDiagnose": "실패한 명령 자동 진단",
       "autoDiagnoseHint": "끄면 실패한 명령이 패널을 자동으로 열지 않습니다. 우클릭 설명은 계속 사용할 수 있습니다.",
       "summaryEnabled": "세션 요약",

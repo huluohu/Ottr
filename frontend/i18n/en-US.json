@@ -114,7 +114,7 @@
     "ottyMoments": "Otty moments",
     "ottyMomentsHint": "Small animations when a connection succeeds, a transfer finishes, the vault unlocks, or an update is ready (on by default; turn off for a purely utilitarian interface).",
     "askOttrOrb": "Ask Ottr orb",
-    "askOttrOrbHint": "Keeps an Ask Ottr orb in the terminal view; click it to ask about the current connection (on by default; it tucks away while the panel is open).",
+    "askOttrOrbHint": "Shows a draggable Ask Ottr orb in the terminal view while a session is connected; click it to ask about the current connection (on by default; it tucks away while the panel is open or a dialog is up).",
     "orbResetPosition": "Reset orb position",
     "orbResetPositionHint": "Returns the orb to its default spot (the position is stored on this device only and never syncs).",
     "askOttrOrbSaveFailed": "Applied, but saving failed",
@@ -458,6 +458,8 @@
   },
   "ai": {
     "orbLabel": "Ask Ottr",
+    "orbHide": "Hide the orb",
+    "orbHiddenToast": "Orb hidden; re-enable it in Settings → Appearance → Ask Ottr orb.",
     "title": "AI Assistant",
     "inputPlaceholder": "Describe what you want to do…",
     "send": "Send",
@@ -611,7 +613,7 @@
     },
     "settings": {
       "title": "AI settings",
-      "general": "General",
+      "behavior": "Conversation & execution",
       "autoDiagnose": "Auto-diagnose failed commands",
       "autoDiagnoseHint": "When off, failed commands no longer open the panel automatically; right-click Explain still works.",
       "summaryEnabled": "Session summaries",

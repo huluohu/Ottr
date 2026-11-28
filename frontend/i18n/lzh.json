@@ -114,7 +114,7 @@
     "ottyMoments": "Otty 情感時刻",
     "ottyMomentsHint": "連成、傳輸畢、解鎖、更新就緒時的小動畫（預設開；關掉即迴歸純工具介面）。",
     "askOttrOrb": "Ask Ottr 浮珠",
-    "askOttrOrbHint": "終端之頁常懸浮珠一顆，可曳可移，按之即問於當前所連之機（預設開；面板既啟則自隱）。",
+    "askOttrOrbHint": "終端之頁且有既連之席，則懸浮珠一顆，可曳可移，按之即問於當前所連之機（預設開；面板既啟或彈窗在場則自隱）。",
     "orbResetPosition": "浮珠復位",
     "orbResetPositionHint": "使浮珠復歸故位（其位惟誌於本機，不與同步相涉）。",
     "askOttrOrbSaveFailed": "命已行，惟存錄未成",
@@ -457,6 +457,8 @@
   },
   "ai": {
     "orbLabel": "問於 Ottr",
+    "orbHide": "隱浮珠",
+    "orbHiddenToast": "浮珠已隱；可於 設 → 觀 → Ask Ottr 浮珠 復現。",
     "title": "智",
     "inputPlaceholder": "向 AI 描述汝要做的事…",
     "send": "發送",
@@ -610,7 +612,7 @@
     },
     "settings": {
       "title": "AI 設",
-      "general": "通用",
+      "behavior": "對話與執行",
       "autoDiagnose": "令敗自診斷",
       "autoDiagnoseHint": "闔後令敗不再自啟診斷面板；右鍵「解釋」仍然可用。",
       "summaryEnabled": "席紀要自生成",

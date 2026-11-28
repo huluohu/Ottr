@@ -1320,21 +1320,96 @@ pub fn dispatch_of(id: &str) -> Option<Dispatch> {
 }
 
 // ---------------------------------------------------------------------------
-// 构建（薄：把 MenuNode 走成 muda 菜单；构建需 AppHandle，不做运行时单测）
+// 构建（薄：把 MenuNode 走成 muda 菜单；构建需 AppHandle）
+// 【回归测试的现状（2026-11-28 实证）】构建层的「平铺项不得被丢」回归**没有
+// 可执行的 CI 落点**——三平台各有一道墙：macOS muda 菜单强制主线程（cargo
+// test 子线程 panic）、Linux gtk 未 init abort、Windows 上游已知缺陷（引用
+// tauri 界面层的测试二进制 STATUS_ENTRYPOINT_NOT_FOUND 起不来，tauri#14580 /
+// #13419 / #11028）。曾落成集成测试（tests/menu_fixture.rs）三轮 CI 实证
+// Windows 依旧起不来，已撤。现行防线 = ①下方 match 对 MenuNode **穷尽**
+// （无兜底臂，新增变体强制决策）②tray_tree/dispatch 数据层测试 ③托盘
+// 行为以 Windows 真机走查为验收。改本函数时请按 2026-11-27 事故注释自查。
 // ---------------------------------------------------------------------------
 
+/// 托盘菜单构建（tray_tree → muda Menu）。
 #[allow(dead_code)] // 同 menu_tree：win/linux 构建仅测试消费
 fn build_menu<R: Runtime>(
     app: &AppHandle<R>,
     tree: &[MenuNode],
 ) -> tauri::Result<tauri::menu::Menu<R>> {
+    // 顶层平铺渲染（2026-11-27 修复）：托盘树顶层是平铺 Item/Sep——旧实现
+    // 只认 Sub 包裹节点，平铺项被静默丢弃，Windows/Linux 托盘右键弹的一直
+    // 是 0 项空菜单（用户报障「右键没有退出菜单」的根因；macOS 走 dock_menu
+    // 原生旁路把这个 bug 掩盖了三轮修复）。主菜单树（menu_tree）顶层仍是
+    // Sub 包裹，走 build_menu_with_checks。
     let mut mb = MenuBuilder::new(app);
     for node in tree {
-        if let MenuNode::Sub { label, items } = node {
-            mb = mb.item(&build_submenu(app, label, items)?);
-        }
+        mb = match node {
+            MenuNode::Sep => mb.separator(),
+            MenuNode::Item {
+                id,
+                label,
+                accelerator,
+            } => mb.item(&MenuItem::with_id(app, *id, *label, true, *accelerator)?),
+            MenuNode::Check { id, label } => mb.item(&CheckMenuItem::with_id(
+                app,
+                *id,
+                *label,
+                true,
+                false,
+                None::<&str>,
+            )?),
+            MenuNode::Predef(p) => add_predef_mb(mb, app, *p)?,
+            MenuNode::Sub { label, items } => mb.item(&build_submenu(app, label, items)?),
+        };
     }
     mb.build()
+}
+
+/// [`add_predef`] 的 MenuBuilder 版（托盘顶层平铺预定义项用；变体映射与
+/// add_predef 一一对应——两处需同改，tauri 两类 builder 类型不同无法共用）。
+#[allow(dead_code)] // 同 build_menu
+fn add_predef_mb<'m, R: Runtime>(
+    mb: MenuBuilder<'m, R, AppHandle<R>>,
+    app: &AppHandle<R>,
+    p: Predef,
+) -> tauri::Result<MenuBuilder<'m, R, AppHandle<R>>> {
+    Ok(match p {
+        Predef::About => mb.about(Some(about_metadata(app))),
+        Predef::Services => mb.services(),
+        Predef::Hide => mb.hide(),
+        Predef::HideOthers => mb.hide_others(),
+        Predef::Quit => mb.quit(),
+        Predef::CloseWindow => mb.close_window(),
+        Predef::Undo => mb.undo(),
+        Predef::Redo => mb.redo(),
+        Predef::Cut => mb.cut(),
+        Predef::Copy => mb.copy(),
+        Predef::Paste => mb.paste(),
+        Predef::SelectAll => mb.select_all(),
+        Predef::Minimize => mb.minimize(),
+        Predef::Zoom => mb.maximize(),
+        Predef::Fullscreen => mb.fullscreen(),
+        Predef::BringAllToFront => mb.bring_all_to_front(),
+    })
+}
+
+/// 「关于」预定义项的元数据（add_predef / add_predef_mb 共用）。
+fn about_metadata<R: Runtime>(app: &AppHandle<R>) -> AboutMetadata<'_> {
+    AboutMetadata {
+        name: Some(
+            app.config()
+                .product_name
+                .clone()
+                .unwrap_or_else(|| "Ottr".into()),
+        ),
+        version: Some(app.package_info().version.to_string()),
+        authors: Some(vec!["@huluohu".into()]),
+        website: Some(REPO_URL.into()),
+        website_label: Some("github.com/huluohu/Ottr".into()),
+        credits: Some(format!("By @huluohu\n{REPO_URL}")),
+        ..Default::default()
+    }
 }
 
 /// 构建菜单并收集全部 Check 项（主题勾选状态管理的注册面）。
@@ -1411,20 +1486,7 @@ fn add_predef<'m, R: Runtime>(
     p: Predef,
 ) -> tauri::Result<SubmenuBuilder<'m, R, AppHandle<R>>> {
     Ok(match p {
-        Predef::About => sb.about(Some(AboutMetadata {
-            name: Some(
-                app.config()
-                    .product_name
-                    .clone()
-                    .unwrap_or_else(|| "Ottr".into()),
-            ),
-            version: Some(app.package_info().version.to_string()),
-            authors: Some(vec!["@huluohu".into()]),
-            website: Some(REPO_URL.into()),
-            website_label: Some("github.com/huluohu/Ottr".into()),
-            credits: Some(format!("By @huluohu\n{REPO_URL}")),
-            ..Default::default()
-        })),
+        Predef::About => sb.about(Some(about_metadata(app))),
         Predef::Services => sb.services(),
         Predef::Hide => sb.hide(),
         Predef::HideOthers => sb.hide_others(),
@@ -1568,10 +1630,9 @@ pub(crate) fn show_main_window<R: Runtime>(app: &AppHandle<R>) {
 /// 托盘左键：主窗显示/隐藏切换。已显示 → 隐藏；否则显示+聚焦。
 /// 仅 Win/Linux（mac 左键 2026-10-14 起改弹与右键相同的菜单，本函数随之
 /// 不再参与 mac 构建——差异显式声明于 on_tray_icon_event 注释）。
-/// Windows：左/右键均走内建菜单（vanilla 修复裁定），本函数仅 Linux 参与
-/// （Windows 构建下 dead_code，cfg_attr 压告警保 CI clippy -D warnings）。
+/// Windows：2026-11-27 起左键也切换主窗（此前无 Click 处理臂，
+/// cfg_attr dead_code 压告警随之移除）。
 #[cfg(not(target_os = "macos"))]
-#[cfg_attr(target_os = "windows", allow(dead_code))]
 fn toggle_main_window<R: Runtime>(app: &AppHandle<R>) {
     if let Some(w) = app.get_webview_window("main") {
         if w.is_visible().unwrap_or(false) {
@@ -1736,34 +1797,36 @@ pub fn setup(app: &AppHandle<Wry>) -> tauri::Result<()> {
     app.manage(ZoomState::default());
     app.on_menu_event(on_app_menu_event);
 
-    // 托盘（三端）：模板图标 + 菜单。**Windows 走最平庸的社区验证配置**
-    // （2026-10-20 第二次修复裁定）：不设 show_menu_on_left_click(false)、
-    // 不注册任何 Click 处理器——左/右键的菜单弹出完全交给 tray-icon 内建
-    // 路径（v1.4.10 的显式 show_menu + 内建关闭两路都实测不弹，说明该机
-    // 环境下自定义路径不可信；vanilla 配置是万千 tauri 应用验证过的）。
-    // 窗口恢复改走菜单「显示主窗」（菜单项本就在）。Linux：左键切换主窗
-    // （show_menu_on_left_click 在 Linux 无实现，不干扰）+ 菜单经
-    // AppIndicator 由桌面环境弹出。macOS：原生 NSMenu 弹窗（见 dock_menu）。
+    // 托盘（三端）：模板图标 + 菜单。菜单弹出分工（2026-11-27 第三次修复）：
+    // 菜单内容此前一直是空的——build_menu 只认 Sub 包裹节点，托盘树的平铺
+    // Item/Sep 被静默丢弃，Windows 右键弹的「空菜单」被三轮误诊为「不弹」。
+    // 菜单修好后：右键 = tray-icon 内建弹菜单（SetForegroundWindow +
+    // TrackPopupMenu，社区标准路径）；show_menu_on_left_click(false) 三端统一
+    // 关闭左键弹菜单，左键让给「切换主窗」（Linux 原有；Windows 本次补齐——
+    // 此前 Windows 无任何 Click 处理臂，注释与实现不符）。macOS 两键仍走
+    // dock_menu 原生 NSMenu 旁路（muda setMenu+performClick 在 macOS 静默
+    // 失效的历史裁定不变）。Linux：show_menu_on_left_click 无实现，菜单经
+    // AppIndicator 由桌面环境弹出。
     let lang = menu_lang(app);
     let tray_menu = build_menu(app, &tray_tree(lang, 0))?;
     let icon = tauri::image::Image::from_bytes(TRAY_ICON_BYTES)?;
-    let mut builder = TrayIconBuilder::with_id(TRAY_ID)
+    let builder = TrayIconBuilder::with_id(TRAY_ID)
         .icon(icon)
         .icon_as_template(false)
         .tooltip("Ottr")
-        .menu(&tray_menu);
-    #[cfg(not(target_os = "windows"))]
-    {
-        builder = builder.show_menu_on_left_click(false);
-    }
+        .menu(&tray_menu)
+        .show_menu_on_left_click(false);
     #[cfg(target_os = "windows")]
     {
         // 诊断面（OTTR_TRAY_DEBUG=1 落盘 data_root/tray-debug.log）：托盘
-        // 构建与菜单替换全链留痕——「菜单不弹」的环境层定位面。
+        // 构建与菜单替换全链留痕——菜单内容问题的定位面。
         if std::env::var_os("OTTR_TRAY_DEBUG").is_some() {
             tray_debug(
                 app,
-                &format!("setup: menu built ({} items), vanilla mode", 1),
+                &format!(
+                    "setup: menu built ({} nodes), flat rendering",
+                    tray_tree(lang, 0).len()
+                ),
             );
         }
     }
@@ -1800,12 +1863,10 @@ pub fn setup(app: &AppHandle<Wry>) -> tauri::Result<()> {
             // dock_menu.rs popup_tray_menu），两键都走原生弹出；弹出位置 =
             // 当前光标位置（popup_tray_menu 内读 NSEvent::mouseLocation——
             // 状态栏图标可能被重排/折叠，事件坐标不可信，光标必然在图标上）。
-            // Win/Linux：左键维持切换主窗（平台差异显式声明，见 PR 审计表）；
-            // **右键改走显式弹菜单**（2026-10-20 Windows 用户实测：内建右键
-            // 路径不弹）。tray-icon 的 `show_menu()` 在光标处弹当前菜单，不
-            // 依赖 `menu_on_right_click` 内建路径（builder 侧已把内建右键关
-            // 掉，防双弹）。Linux：`show_menu` 无实现（no-op），菜单经
-            // AppIndicator 由桌面环境自行弹出，不受影响。
+            // Win/Linux：左键切换主窗（2026-11-27 Windows 补齐处理臂——
+            // 此前落 `_ => {}` 空转，左键无反应）；右键 = 内建弹菜单（菜单
+            // 内容修复后可用，不再走显式 show_menu）。Linux：菜单经
+            // AppIndicator 由桌面环境自行弹出。
             #[cfg(target_os = "macos")]
             TrayIconEvent::Click {
                 button: MouseButton::Left | MouseButton::Right,
@@ -1819,7 +1880,7 @@ pub fn setup(app: &AppHandle<Wry>) -> tauri::Result<()> {
                     tray_menu_action(app),
                 );
             }
-            #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
+            #[cfg(not(target_os = "macos"))]
             TrayIconEvent::Click {
                 button: MouseButton::Left,
                 button_state: MouseButtonState::Up,

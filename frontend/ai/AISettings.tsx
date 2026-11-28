@@ -360,9 +360,9 @@ export function AISettings({ open, onClose, embedded = false }: AISettingsProps)
   const body = (
     <>
 
-        {/* --- 通用 --- */}
-        <section aria-label={t("ai.settings.general")} data-testid="ai-general-section">
-          <h3>{t("ai.settings.general")}</h3>
+        {/* --- 对话与执行（原键名 general「通用」与左侧导航分区撞名，2026-11-27 用户反馈后改名）--- */}
+        <section aria-label={t("ai.settings.behavior")} data-testid="ai-general-section">
+          <h3>{t("ai.settings.behavior")}</h3>
           <label className="settings-row">
             <span className="settings-label">{t("ai.settings.autoDiagnose")}</span>
             <InfoHint text={t("ai.settings.autoDiagnoseHint")} />

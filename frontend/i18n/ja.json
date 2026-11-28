@@ -114,7 +114,7 @@
     "ottyMoments": "Otty モーメント",
     "ottyMomentsHint": "接続に成功した、転送が終わった、保管庫のロックが外れた、更新の準備ができたときなどの小さなアニメーション（デフォルトで有効。実用重視のインターフェースにする場合はオフにしてください）。",
     "askOttrOrb": "Ask Ottr オーブ",
-    "askOttrOrbHint": "ターミナル画面に Ask Ottr オーブを常駐させます。クリックすると現在の接続について質問できます（デフォルトで有効。パネルを開いている間は自動的に隠れます）。",
+    "askOttrOrbHint": "ターミナルビューでセッションが接続済みのときに Ask Ottr オーブを表示します。クリックすると現在の接続について質問できます（デフォルトで有効。パネルを開いている間やダイアログ表示中は自動的に隠れます）。",
     "orbResetPosition": "オーブの位置をリセット",
     "orbResetPositionHint": "オーブを既定の位置に戻します（位置はこの端末にのみ保存され、同期されません）。",
     "askOttrOrbSaveFailed": "設定は反映されましたが、保存に失敗しました",
@@ -458,6 +458,8 @@
   },
   "ai": {
     "orbLabel": "Ottr に質問",
+    "orbHide": "オーブを隠す",
+    "orbHiddenToast": "オーブを非表示にしました。設定 → 外観 → Ask Ottr オーブ で再度表示できます。",
     "title": "AI アシスタント",
     "inputPlaceholder": "やりたいことを記述…",
     "send": "送信",
@@ -611,7 +613,7 @@
     },
     "settings": {
       "title": "AI 設定",
-      "general": "一般",
+      "behavior": "会話と実行",
       "autoDiagnose": "失敗したコマンドを自動診断",
       "autoDiagnoseHint": "オフの場合、失敗したコマンドはパネルを自動的に開かなくなります。右クリックの「説明」は引き続き利用できます。",
       "summaryEnabled": "セッション要約",

@@ -525,6 +525,7 @@ async function renderShot(): Promise<void> {
     shotMode === "terminal" ||
     shotMode === "ai-panel" ||
     shotMode === "ai-panel-running" ||
+    shotMode === "ai-panel-tall" ||
     shotMode === "ai-ask" ||
     shotMode === "prompt-dialog" ||
     shotMode === "ask-orb" ||
@@ -713,12 +714,22 @@ async function renderShot(): Promise<void> {
       },
     });
   }
-  if (shotMode === "ai-panel" || shotMode === "ai-panel-running") {
+  if (
+    shotMode === "ai-panel" ||
+    shotMode === "ai-panel-running" ||
+    shotMode === "ai-panel-tall"
+  ) {
     const { useAiStore } = await import("./../ai/aiStore");
     // 「正在回答」形态（2026-11-12 用户报障的现场）：对话已有一串往返，模型
     // 正在思考下一句——此时「思考中/停止」必须排在对话流**下方**（旧版钉在
     // 面板顶部 → 指示在顶部、正文在底部）。
     const aiRunning = shotMode === "ai-panel-running";
+    // 超长诊断命令卡（2026-11-27 用户报障「title 跟随滚动」的触发条件）：
+    // 数百行命令把固定行合计撑过面板高——头部必须结构性钉死，命令卡内部
+    // 滚动兜底（scripts/measure-ai-panel.mjs 有对位断言）。
+    const tallCommand = shotMode === "ai-panel-tall"
+      ? Array.from({ length: 300 }, (_, i) => `line ${i + 1}: some long diagnostic output`).join("\n")
+      : "check disk usage";
     useAiStore.setState({
       sessions: {
         "shot-tab": {
@@ -729,7 +740,7 @@ async function renderShot(): Promise<void> {
             hostId: 1,
             hostName: "fixture",
             exitCode: 127,
-            command: "check disk usage",
+            command: tallCommand,
           },
           status: aiRunning ? "running" : "done",
           answer: aiRunning

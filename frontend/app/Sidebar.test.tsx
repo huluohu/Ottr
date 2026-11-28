@@ -66,17 +66,17 @@ afterEach(() => {
 });
 
 describe("Sidebar", () => {
-  it("两段式渲染：搜索/主机区（新建主机入口）；功能导航已迁图标轨（不再有快捷菜单按钮）", () => {
+  it("两段式渲染：主机区（新建主机入口）；展开态搜索行已移除（⌘K 收口顶栏，2026-11-27）", () => {
     renderSidebar();
-    expect(screen.getByTestId("sidebar-search")).toBeTruthy();
+    expect(screen.queryByTestId("sidebar-search")).toBeNull(); // 展开态无搜索行
     expect(screen.getByTestId("sidebar-add-host")).toBeTruthy(); // 主机区 = HostTree 原样嵌入
     expect(screen.getByTestId("sidebar-add-group")).toBeTruthy();
     expect(screen.queryByTestId("sidebar-quickmenu")).toBeNull();
   });
 
-  it("壳层动作：搜索回调接线（⌓K 面板呼出）", () => {
+  it("壳层动作：折叠胶囊搜索圆钮回调接线（⌘K 面板呼出；展开态收口顶栏后仅折叠态保留）", () => {
     const shell = shellProps({ onQuickConnect: vi.fn() });
-    renderSidebar(shell);
+    renderSidebar({ ...shell, collapsed: true });
     fireEvent.click(screen.getByTestId("sidebar-search"));
     expect(shell.onQuickConnect).toHaveBeenCalledTimes(1);
   });

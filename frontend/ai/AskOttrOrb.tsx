@@ -26,7 +26,7 @@ import { useTranslation } from "react-i18next";
 import { useWorkspaceStore } from "../workspace/workspaceStore";
 import { useModalStore } from "../ui/modalStore";
 import { useOttyStore } from "../ui/otty/ottyStore";
-import { useToastStore } from "../ui/toastStore";
+import { showToast, useToastStore } from "../ui/toastStore";
 import { useVaultLockStore } from "../security/VaultLockStore";
 import { useVaultInitGate } from "../security/VaultInitGate";
 import { useSessionStore } from "../session/SessionStore";
@@ -136,6 +136,7 @@ export function AskOttrOrb({ onAsk }: { onAsk: () => void }) {
   // --- 可见性门（各 store 独立订阅；App 同款读法） ---
   const mainView = useWorkspaceStore((s) => s.mainView);
   const orbEnabled = useOrbStore((s) => s.enabled);
+  const orbDismissed = useOrbStore((s) => s.dismissed);
   const orbPosition = useOrbStore((s) => s.position);
   const activeModal = useModalStore((s) => s.active);
   const lockPhase = useVaultLockStore((s) => s.phase);
@@ -239,6 +240,7 @@ export function AskOttrOrb({ onAsk }: { onAsk: () => void }) {
   if (
     mainView !== "terminal" ||
     orbEnabled !== true ||
+    orbDismissed ||
     !target ||
     !targetLive ||
     panelOpen ||
@@ -256,52 +258,75 @@ export function AskOttrOrb({ onAsk }: { onAsk: () => void }) {
   const label = t("ai.orbLabel");
 
   return (
-    <button
-      type="button"
-      className={dragging ? "ask-orb dragging" : "ask-orb"}
-      data-testid="ask-ottr-orb"
+    // 包裹层（2026-11-27「主动关闭后就没了」修复）：定位（left/top）与 z 层
+    // 上移到 wrap，球本体收进层内；隐藏 ✕ 是 wrap 里的第二个真按钮（嵌套
+    // button 非法 HTML，故分层）——hover/focus 显示，隐藏 = 会话级 dismissed
+    // （重启恢复；持久开关仍只有设置页）。位置数学（orbPointFor/钳制）不变。
+    <div
+      className={dragging ? "ask-orb-wrap dragging" : "ask-orb-wrap"}
       style={{ left: x, top: y }}
-      aria-label={label}
-      title={label}
-      onPointerDown={(e) => {
-        if (e.pointerType === "mouse" && e.button !== 0) return;
-        const rect = measureShell();
-        const base = orbPointFor(dragPos ?? orbPosition ?? ORB_DEFAULT_POSITION, rect);
-        gestureRef.current = {
-          startX: e.clientX,
-          startY: e.clientY,
-          baseX: base.x,
-          baseY: base.y,
-          rect,
-        };
-        suppressedRef.current = false; // 新手势重置吞咽旗标（键盘点击不受上次取消拖累）
-        // 捕获 + window 双保险：真内核指针滑出仍归球管；jsdom 走冒泡路径。
-        try {
-          e.currentTarget.setPointerCapture(e.pointerId);
-        } catch {
-          // 捕获不可用（旧内核）：window 监听已覆盖
-        }
-        window.addEventListener("pointermove", onWindowMove);
-        window.addEventListener("pointerup", onWindowUp);
-        window.addEventListener("pointercancel", onWindowCancel);
-        window.addEventListener("lostpointercapture", onWindowCancel);
-      }}
-      onClick={() => {
-        if (suppressedRef.current) {
-          suppressedRef.current = false;
-          return; // 拖拽/取消后的 click 一律吞咽
-        }
-        onAsk();
-      }}
-      onKeyDown={(e) => {
-        // 键盘激活不受上一手势吞咽旗标拖累
-        if (e.key === "Enter" || e.key === " ") suppressedRef.current = false;
-      }}
     >
-      <OttyMark size={32} />
-      <span className="ask-orb-badge" aria-hidden="true">
-        ?
-      </span>
-    </button>
+      <button
+        type="button"
+        className="ask-orb"
+        data-testid="ask-ottr-orb"
+        aria-label={label}
+        title={label}
+        onPointerDown={(e) => {
+          if (e.pointerType === "mouse" && e.button !== 0) return;
+          const rect = measureShell();
+          const base = orbPointFor(dragPos ?? orbPosition ?? ORB_DEFAULT_POSITION, rect);
+          gestureRef.current = {
+            startX: e.clientX,
+            startY: e.clientY,
+            baseX: base.x,
+            baseY: base.y,
+            rect,
+          };
+          suppressedRef.current = false; // 新手势重置吞咽旗标（键盘点击不受上次取消拖累）
+          // 捕获 + window 双保险：真内核指针滑出仍归球管；jsdom 走冒泡路径。
+          try {
+            e.currentTarget.setPointerCapture(e.pointerId);
+          } catch {
+            // 捕获不可用（旧内核）：window 监听已覆盖
+          }
+          window.addEventListener("pointermove", onWindowMove);
+          window.addEventListener("pointerup", onWindowUp);
+          window.addEventListener("pointercancel", onWindowCancel);
+          window.addEventListener("lostpointercapture", onWindowCancel);
+        }}
+        onClick={() => {
+          if (suppressedRef.current) {
+            suppressedRef.current = false;
+            return; // 拖拽/取消后的 click 一律吞咽
+          }
+          onAsk();
+        }}
+        onKeyDown={(e) => {
+          // 键盘激活不受上一手势吞咽旗标拖累
+          if (e.key === "Enter" || e.key === " ") suppressedRef.current = false;
+        }}
+      >
+        <OttyMark size={32} />
+        <span className="ask-orb-badge" aria-hidden="true">
+          ?
+        </span>
+      </button>
+      <button
+        type="button"
+        className="ask-orb-close"
+        data-testid="ask-ottr-orb-hide"
+        aria-label={t("ai.orbHide")}
+        title={t("ai.orbHide")}
+        onClick={() => {
+          // 会话级隐藏 + 一条引导 toast（「怎么再打开」的可发现性答案）；
+          // 持久开关不被触碰（vault 真源不动）。
+          useOrbStore.getState().setDismissed(true);
+          showToast(t("ai.orbHiddenToast"));
+        }}
+      >
+        <span aria-hidden="true">✕</span>
+      </button>
+    </div>
   );
 }

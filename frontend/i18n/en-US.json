@@ -460,6 +460,7 @@
     "orbLabel": "Ask Ottr",
     "orbHide": "Hide the orb",
     "orbHiddenToast": "Orb hidden; re-enable it in Settings → Appearance → Ask Ottr orb.",
+    "orbSaveMismatchHint": "The toggle shows ON but the saved setting is OFF (last save did not persist) — toggle it off and back on to fix the save; the orb follows the setting.",
     "orbLoadingHint": "Reading settings… (the toggle currently shows the default value)",
     "orbHiddenNowHint": "The orb was hidden for this run (the ✕ on it) — it returns after restarting the app, or toggle the switch off and on.",
     "orbViewHint": "The orb shows only in the terminal view — switch back to the terminal to see it.",

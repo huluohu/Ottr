@@ -460,6 +460,7 @@
     "orbLabel": "Preguntar a Ottr",
     "orbHide": "Ocultar la bola",
     "orbHiddenToast": "Bola ocultada; puedes reactivarla en Ajustes → Apariencia → Bola Ask Ottr.",
+    "orbSaveMismatchHint": "El interruptor muestra ENCENDIDO pero el ajuste guardado es APAGADO (el último guardado no persistió): apágalo y enciéndelo para corregir el guardado; la bola sigue el ajuste.",
     "orbLoadingHint": "Leyendo ajustes… (el interruptor muestra el valor por defecto)",
     "orbHiddenNowHint": "La bola está ocultada en esta ejecución (la ✕ sobre ella): vuelve al reiniciar la app, o apaga y enciende el interruptor.",
     "orbViewHint": "La bola solo se muestra en la vista de terminal — vuelve a la vista de terminal para verla.",

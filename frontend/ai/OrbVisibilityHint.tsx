@@ -7,7 +7,7 @@
 //
 // 与 AskOttrOrb 的可见性门保持同一读法与同一顺序（两处需同改——门列表
 // 见 AskOttrOrb.tsx 文件头注释）。
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useWorkspaceStore } from "../workspace/workspaceStore";
 import { useModalStore } from "../ui/modalStore";
@@ -19,6 +19,11 @@ import { useSessionStore } from "../session/SessionStore";
 import { captureAiTarget, isAiTargetLive, resolveFocusedTerminal } from "../session/aiTarget";
 import { useAiStore } from "./aiStore";
 import { useOrbStore } from "./orbStore";
+import { vaultApi } from "../vault/api";
+
+/** vault settings 键（单一来源 = orbStore ORB_SETTING_KEY；本地字面量避免
+ * 消费侧被部分 mock 时连带炸——SecuritySettings.test 只 mock setEnabled 面）。 */
+const ORB_SETTING_KEY_LOCAL = "ui.askOttrOrb";
 
 export function OrbVisibilityHint() {
   const { t } = useTranslation();
@@ -37,6 +42,25 @@ export function OrbVisibilityHint() {
   );
   const ottyMomentActive = useOttyStore((s) => s.current !== null);
   const toastVisible = useToastStore((s) => s.toasts.length > 0);
+  // 设置真源对比（2026-11-28「更新后球哪去了」排障）：镜像显示开 ≠ 落库开
+  // ——落库失败时镜像不回滚（体验裁定），重启后以 vault 为准，「开关显示开
+  // + 球不在」的分裂由此而来。诊断行挂载即读一次真值。
+  const [savedValue, setSavedValue] = useState<boolean | null>(null);
+  useEffect(() => {
+    let alive = true;
+    // Promise.resolve 归一化：消费侧 mock/非 Tauri 环境下 get 可能返回非
+    // Promise（orbStore enqueueSave 同款纪律），不归一化会炸整个设置页挂载。
+    void Promise.resolve(vaultApi.settings.get<boolean>(ORB_SETTING_KEY_LOCAL))
+      .then((v) => {
+        if (alive) setSavedValue(typeof v === "boolean" ? v : null);
+      })
+      .catch(() => {
+        if (alive) setSavedValue(null);
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   // 设置未加载完成（null）：开关显示的是默认值占位——如实告知。
   if (orbEnabled === null) {
@@ -46,8 +70,18 @@ export function OrbVisibilityHint() {
       </p>
     );
   }
-  // 开关关着：开关本身就是解释，不占诊断行。
-  if (orbEnabled === false) return null;
+  // 开关关着：开关本身就是解释，不占诊断行——但若镜像开而真源关（保存
+  // 失败/时序分裂），这正是「显示开 + 球不在」的元凶，必须显式揭示。
+  if (orbEnabled === false) {
+    if (savedValue === true) {
+      return (
+        <p className="settings-hint" data-testid="orb-visibility-reason">
+          {t("ai.orbSaveMismatchHint")}
+        </p>
+      );
+    }
+    return null;
+  }
 
   // 逐门找第一扇关着的门（顺序与 AskOttrOrb 可见性门一致）。
   let reason: string | null = null;
@@ -68,7 +102,17 @@ export function OrbVisibilityHint() {
   } else if (ottyMomentActive || toastVisible) {
     reason = t("ai.orbTransientHint");
   }
-  if (reason === null) return null; // 全过 = 球本应在场，不占行
+  if (reason === null) {
+    // 十门全过 = 球本应在场——若仍不可见，真源分裂是最可能的元凶。
+    if (savedValue === false) {
+      return (
+        <p className="settings-hint" data-testid="orb-visibility-reason">
+          {t("ai.orbSaveMismatchHint")}
+        </p>
+      );
+    }
+    return null;
+  }
   return (
     <p className="settings-hint" data-testid="orb-visibility-reason">
       {reason}

@@ -459,6 +459,7 @@
     "orbLabel": "向 Ottr 提問",
     "orbHide": "隱藏懸浮球",
     "orbHiddenToast": "懸浮球已隱藏；可在 設定 → 外觀 → Ask Ottr 懸浮球 重新打開。",
+    "orbSaveMismatchHint": "開關顯示為開，但已儲存的設定是關（上次儲存未成功）——把開關關一下再打開即可修復儲存，懸浮球隨設定恢復。",
     "orbLoadingHint": "正在讀取設定…（開關目前顯示的是預設值）",
     "orbHiddenNowHint": "懸浮球本次執行已被隱藏（球上的 ✕）——重啟應用即恢復，或把上面的開關關一下再打開。",
     "orbViewHint": "懸浮球只在終端檢視顯示——切回終端檢視即可見。",

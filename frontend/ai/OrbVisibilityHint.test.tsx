@@ -1,10 +1,15 @@
 // 可见性诊断行单测（2026-11-28「更新后悬浮球哪去了」）：开关开着但球被某扇
 // 门挡住时，显示**第一扇**关着的门；开关关着/球本应在场时不占行。
 // 门顺序与 AskOttrOrb 可见性门一致（两处需同改）。
-import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import "../i18n";
+vi.mock("../vault/api", () => ({
+  vaultApi: { settings: { get: vi.fn() } },
+}));
+
+import { vaultApi } from "../vault/api";
+import { ORB_SETTING_KEY } from "./orbStore";
 import { OrbVisibilityHint } from "./OrbVisibilityHint";
 import { useOrbStore } from "./orbStore";
 import { useAiStore } from "./aiStore";
@@ -15,6 +20,8 @@ import { useSessionStore, type Session } from "../session/SessionStore";
 import { useWorkspaceStore } from "../workspace/workspaceStore";
 import { useOttyStore } from "../ui/otty/ottyStore";
 import { useToastStore } from "../ui/toastStore";
+
+const mockedGet = vi.mocked(vaultApi.settings.get);
 
 function sess(over: Partial<Session>): Session {
   return {
@@ -56,6 +63,7 @@ function seedAllGatesOpen() {
 }
 
 beforeEach(() => {
+  vi.mocked(vaultApi.settings.get).mockResolvedValue(null);
   seedAllGatesOpen();
 });
 
@@ -64,8 +72,9 @@ afterEach(() => {
 });
 
 describe("OrbVisibilityHint（可见性诊断行）", () => {
-  it("全门通过：不占行（球本应在场）", () => {
+  it("全门通过：不占行（球本应在场）", async () => {
     render(<OrbVisibilityHint />);
+    await waitFor(() => expect(mockedGet).toHaveBeenCalledWith(ORB_SETTING_KEY));
     expect(screen.queryByTestId("orb-visibility-reason")).toBeNull();
   });
 
@@ -79,6 +88,28 @@ describe("OrbVisibilityHint（可见性诊断行）", () => {
     useOrbStore.setState({ enabled: null });
     render(<OrbVisibilityHint />);
     expect(screen.getByTestId("orb-visibility-reason").textContent).toBeTruthy();
+  });
+
+  it("镜像开但真源关（保存失败分裂）：十门全过也显示修复指引——「显示开 + 球不在」的元凶揭示", async () => {
+    useOrbStore.setState({ enabled: true });
+    vi.mocked(vaultApi.settings.get).mockResolvedValue(false);
+    render(<OrbVisibilityHint />);
+    await waitFor(() =>
+      expect(screen.getByTestId("orb-visibility-reason").textContent).toContain(
+        i18nText("ai.orbSaveMismatchHint"),
+      ),
+    );
+  });
+
+  it("镜像关但真源开（反向分裂）：同样揭示", async () => {
+    useOrbStore.setState({ enabled: false });
+    vi.mocked(vaultApi.settings.get).mockResolvedValue(true);
+    render(<OrbVisibilityHint />);
+    await waitFor(() =>
+      expect(screen.getByTestId("orb-visibility-reason").textContent).toContain(
+        i18nText("ai.orbSaveMismatchHint"),
+      ),
+    );
   });
 
   it("本次运行已隐藏（球上 ✕）：显示隐藏原因与恢复路径", () => {
@@ -123,3 +154,9 @@ describe("OrbVisibilityHint（可见性诊断行）", () => {
     expect(screen.getByTestId("orb-visibility-reason").textContent).toBeTruthy();
   });
 });
+
+import i18n from "../i18n";
+/** 经 i18n 实际解析取文案（键名漂移即红）。 */
+function i18nText(key: string): string {
+  return i18n.t(key);
+}

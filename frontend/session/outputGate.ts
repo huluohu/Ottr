@@ -20,8 +20,8 @@ let hiddenSweep: ReturnType<typeof setInterval> | null = null;
 function connectedIds(): string[] {
   return useSessionStore
     .getState()
-    .sessions.filter((s) => s.status === "connected" && s.rustId)
-    .map((s) => s.rustId);
+    .sessions.filter((s) => s.status === "connected" && s.rustId != null)
+    .map((s) => s.rustId as string);
 }
 
 function applyPause(paused: boolean): void {

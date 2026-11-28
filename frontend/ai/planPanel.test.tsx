@@ -3,7 +3,7 @@
 //     tabindex——**不裸写 checkbox**，全仓守卫 ui-no-native-controls.test.ts）；
 //   * auto 档的「尚未启用」提示（本步不假装能用）；
 //   * 计划清单渲染：命令 + 危险徽章 + 状态点。
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
@@ -82,33 +82,31 @@ describe("执行方式下拉（2026-11-07 用户反馈：tabs 改选择框，不
     expect(setModeSpy).toHaveBeenCalledWith("pane-a", "auto");
   });
 
-  it("auto 档且该主机未授权 → 提示未授权（不假装能自动跑）", async () => {
-    // 第三步：自动档的前提是主机被授权（授权表默认全拒）——未授权时选项
-    // 禁用。常显说明行删除后禁用态本身即解释（选了自动档也会降级成逐条确认）。
+  it("自动执行选项不再有授权前置（2026-11-29 用户裁定授权机制移除）：恒可选、无说明行", async () => {
+    // 2026-11-07 档位改下拉；2026-11-28 删常显说明行；2026-11-29 授权表机制
+    // 整体移除——「自动执行」对所有远端主机直接可选（分级闸在后端：
+    // red 拒 / 逃逸降级），本地会话由后端拒绝。
     seed({ mode: "auto" });
     render(<DiagnosePanel sessionId="pane-a" onOpenSettings={() => {}} />);
-    await waitFor(() =>
-      expect(
-        (
-          screen.getByTestId("ai-mode-switch").querySelector('option[value="auto"]') as HTMLOptionElement
-        ).disabled,
-      ).toBe(true),
-    );
+    const opt = screen
+      .getByTestId("ai-mode-switch")
+      .querySelector('option[value="auto"]') as HTMLOptionElement;
+    expect(opt.disabled).toBe(false);
     expect(screen.queryByTestId("ai-mode-auto-hint")).toBeNull();
+    expect((screen.getByTestId("ai-mode-switch") as HTMLSelectElement).value).toBe("auto");
+    expect((screen.getByTestId("ai-mode-switch") as HTMLSelectElement).textContent).toContain(
+      "自动执行",
+    );
   });
 
-  it("未授权主机上逐条确认档：下拉里「自动执行」仍置灰（不再显示常显说明行）", async () => {
-    // 2026-11-07 档位改下拉：自动执行选项常驻可见，未授权时置灰。
-    // 2026-11-28 用户裁定删掉常显原因行——置灰本身承担解释。
+  it("逐条确认档正常显示（授权机制移除后无置灰、无说明行）", async () => {
     seed({ mode: "manual" });
     render(<DiagnosePanel sessionId="pane-a" onOpenSettings={() => {}} />);
-    await waitFor(() =>
-      expect(
-        (
-          screen.getByTestId("ai-mode-switch").querySelector('option[value="auto"]') as HTMLOptionElement
-        ).disabled,
-      ).toBe(true),
-    );
+    expect(
+      (
+        screen.getByTestId("ai-mode-switch").querySelector('option[value="auto"]') as HTMLOptionElement
+      ).disabled,
+    ).toBe(false);
     expect(screen.queryByTestId("ai-mode-auto-hint")).toBeNull();
     expect((screen.getByTestId("ai-mode-switch") as HTMLSelectElement).value).toBe("manual");
   });

@@ -26,12 +26,8 @@
 
 use std::sync::LazyLock;
 
-use ottr_vault::{AiHostPolicies, AiHostPolicy, AiHostPolicyInput, AiWriteCategory};
+use ottr_vault::AiWriteCategory;
 use regex::Regex;
-use serde::{Deserialize, Serialize};
-use tauri::State;
-
-use crate::vault::{CmdResult, VaultState, ensure_unlocked};
 
 /// 命令分级（自动档的判定结果）。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -559,114 +555,6 @@ pub fn classify_command(cmd: &str) -> AiCommandVerdict {
         AiCommandClass::Unknown,
         format!("unrecognized command {base}"),
     )
-}
-
-// ---------------------------------------------------------------------------
-// 主机授权面（Tauri 命令）
-// ---------------------------------------------------------------------------
-
-/// 主机授权行（前端消费面；serde camelCase）。
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AiHostPolicyView {
-    pub host_id: i64,
-    /// 自动档总闸。
-    pub auto_enabled: bool,
-    /// 自动档允许直接执行的写操作类别（线面字符串数组）。
-    pub write_categories: Vec<String>,
-}
-
-fn to_view(p: &AiHostPolicy) -> AiHostPolicyView {
-    AiHostPolicyView {
-        host_id: p.host_id,
-        auto_enabled: p.auto_enabled,
-        write_categories: p
-            .write_categories
-            .iter()
-            .map(|c| c.as_str().to_string())
-            .collect(),
-    }
-}
-
-/// 取某主机的自动执行授权（无行 = 默认拒：自动档不可用）。
-#[tauri::command]
-pub(crate) fn ai_policy_get(
-    state: State<'_, VaultState>,
-    host_id: i64,
-) -> CmdResult<Option<AiHostPolicyView>> {
-    ensure_unlocked(&state.0)?;
-    let row = AiHostPolicies::get_for_host(&state.0, host_id).map_err(|e| policy_error(&e))?;
-    Ok(row.as_ref().map(to_view))
-}
-
-/// 落/改某主机的自动执行授权（upsert）。
-#[tauri::command]
-pub(crate) fn ai_policy_set(
-    state: State<'_, VaultState>,
-    host_id: i64,
-    auto_enabled: bool,
-    write_categories: Vec<String>,
-) -> CmdResult<AiHostPolicyView> {
-    ensure_unlocked(&state.0)?;
-    let mut cats = Vec::with_capacity(write_categories.len());
-    for raw in &write_categories {
-        let cat = AiWriteCategory::parse(raw).ok_or_else(|| {
-            format!("unknown write category: {raw:?}（合法值：package/service/file/git）")
-        })?;
-        if !cats.contains(&cat) {
-            cats.push(cat);
-        }
-    }
-    let row = AiHostPolicies::upsert(
-        &state.0,
-        &AiHostPolicyInput {
-            host_id,
-            auto_enabled,
-            write_categories: cats,
-        },
-    )
-    .map_err(|e| policy_error(&e))?;
-    Ok(to_view(&row))
-}
-
-/// 可自动执行的**写操作类别清单**（前端据此渲染勾选项——后端是唯一真源，
-/// 前端不再手写一份：后端加一类、前端漏一类 = 那个类别永远勾不上 ✅）。
-#[tauri::command]
-pub(crate) fn ai_policy_categories() -> Vec<String> {
-    AiWriteCategory::ALL
-        .iter()
-        .map(|c| c.as_str().to_string())
-        .collect()
-}
-
-/// 全部已授权主机（设置页列表）。
-#[tauri::command]
-pub(crate) fn ai_policy_list(state: State<'_, VaultState>) -> CmdResult<Vec<AiHostPolicyView>> {
-    ensure_unlocked(&state.0)?;
-    let rows = AiHostPolicies::list(&state.0).map_err(|e| e.to_string())?;
-    Ok(rows.iter().map(to_view).collect())
-}
-
-/// 回收某主机的自动执行权（删行 = 回到默认拒）。
-#[tauri::command]
-pub(crate) fn ai_policy_delete(state: State<'_, VaultState>, host_id: i64) -> CmdResult<()> {
-    ensure_unlocked(&state.0)?;
-    AiHostPolicies::delete(&state.0, host_id).map_err(|e| policy_error(&e))
-}
-
-/// 授权面错误 → **可读**（不把 SQLite 原文甩给用户）。
-///
-/// 悬空 host 的 FK 违例是最常见的一种（主机刚被删）——原文是
-/// 「FOREIGN KEY constraint failed」，用户看不懂也不知道该做什么。
-/// ★ 文案用**英文**：后端错误面统一英文（它们会原文进模型上下文；本地化
-/// 由前端 i18n 层做——硬编码中文会把非中文用户绕过本地化面）。
-fn policy_error(e: &ottr_vault::VaultError) -> String {
-    let text = e.to_string();
-    if text.contains("FOREIGN KEY") {
-        return "host not found (it may have been deleted) - refresh the host list and retry"
-            .to_string();
-    }
-    text
 }
 
 #[cfg(test)]

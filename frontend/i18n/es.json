@@ -677,18 +677,7 @@
       "autoMaxSteps": "Comandos por ronda",
       "autoMaxStepsHint": "Cuántos comandos puede ejecutar la IA por sí sola en una ronda. 10 por defecto.",
       "autoMaxDuration": "Tiempo total por ronda (segundos)",
-      "autoMaxDurationHint": "Cuánto puede durar una ronda en total antes de detenerse. 300 segundos por defecto.",
-      "autoHosts": "Hosts que pueden ejecutar automáticamente",
-      "autoHostsHint": "Por defecto ningún host puede ejecutar comandos automáticamente: los comandos propuestos por la IA esperan tu confirmación y los comandos de nivel rojo se rechazan. Solo los comandos de solo lectura se ejecutan automáticamente; los que escriben, solo en las categorías que marques abajo.",
-      "autoHostsEmpty": "Aún no hay hosts",
-      "autoHostToggleLabel": "Permitir que {{name}} ejecute automáticamente",
-      "autoRevoke": "Revocar",
-      "autoCategory": {
-        "package": "Gestión de paquetes",
-        "service": "Reinicio de servicios",
-        "file": "Edición de archivos",
-        "git": "Escrituras de control de versiones"
-      }
+      "autoMaxDurationHint": "Cuánto puede durar una ronda en total antes de detenerse. 300 segundos por defecto."
     },
     "followupBlockedPending": "La entrada no está disponible: arriba hay comandos o llamadas a herramientas esperando tu confirmación.",
     "goToPending": "Llévame allí",

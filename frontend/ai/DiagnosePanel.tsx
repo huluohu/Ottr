@@ -33,7 +33,6 @@ import {
   type PlanStepStatus,
 } from "./aiModes";
 import { HOST_TOOL_PREFIX } from "./mcpTools";
-import { useAiPolicyStore } from "./aiPolicyStore";
 
 /** 工具返回文本在面板里的显示上限（**发给模型的完整文本不截断**——
  *  截断只发生在渲染面；MCP 侧本身有 1 MiB 上限）。 */
@@ -300,43 +299,9 @@ export function DiagnosePanel({
   const resolvePlanStep = useAiStore((s) => s.resolvePlanStep);
   const interrupt = useAiStore((s) => s.interrupt);
   const setMode = useAiStore((s) => s.setMode);
-  /** 自动档授权（第三步）：当前目标主机是否被授权自动执行。
-   *  null = 还没查完（下拉不禁用、不给提示）；本地会话恒 false。
-   *  授权态**订阅** policy store（2026-11-08 审计 A6）：此前是挂载时一次性
-   *  快照，设置页里开/关授权后回到面板仍显示旧态，要切会话重挂才刷新。 */
-  const hostId = target?.hostId ?? null;
-  const isLocal = target?.kind === "local";
-  const aiPolicies = useAiPolicyStore((s) => s.policies);
-  const [authChecked, setAuthChecked] = useState(false);
-  const autoAuthorized: boolean | null = !authChecked
-    ? null
-    : hostId != null && !isLocal
-      ? aiPolicies.some((p) => p.hostId === hostId && p.autoEnabled)
-      : false;
-  useEffect(() => {
-    // 2026-11-07 档位改下拉：自动执行选项**常驻可见**，未授权时要置灰并说明
-    // 原因——授权态必须在挂载时就查（旧段控只在切到自动时才查，懒查询让
-    // 「可点但降级」的坑藏进下拉里）。挂载/目标变化时重查一次（查完前保持
-    // null 免得「未授权」提示闪现）；store 订阅保证设置页改动即时回流。
-    setAuthChecked(false);
-    if (isLocal || hostId == null) {
-      setAuthChecked(true);
-      return;
-    }
-    let alive = true;
-    void useAiPolicyStore
-      .getState()
-      .refresh()
-      .catch(() => {
-        // 拉不到（非 Tauri/后端不可达）= 当作未授权（fail-closed）。
-      })
-      .finally(() => {
-        if (alive) setAuthChecked(true);
-      });
-    return () => {
-      alive = false;
-    };
-  }, [hostId, isLocal]);
+  // 自动档授权前置闸已移除（2026-11-29 用户裁定）：所有远端主机在对话里
+  // 选「自动执行」直接生效；分级闸（red 拒 / 逃逸降级）在后端保留。
+  // 本地会话仍不给自动档（后端 auto_exec_scope 拒，本地终端不给 AI 执行权）。
 
   const running = status === "running";
   const canInterrupt = running && slice.streamStartedRunId === slice.runId && slice.runId != null;
@@ -916,13 +881,10 @@ export function DiagnosePanel({
           onChange={(e) => setMode(sessionId, e.target.value as AiExecMode)}
         >
           <option value="manual">{t("ai.mode.confirm")}</option>
-          {/* 自动档的前提是主机被授权（授权表默认全拒）——未授权时该选项
-              禁用：模型提的命令会降级成逐条确认，用户会以为它在自动跑。
-              常显的「未授权」说明行已删（2026-11-28 用户裁定「多此一举」）：
-              禁用态本身可见，选了自动档没授权也会降级成逐条确认。 */}
-          <option value="auto" disabled={autoAuthorized === false}>
-            {t("ai.mode.auto")}
-          </option>
+          {/* 自动执行（2026-11-29 用户裁定授权前置闸移除）：所有远端主机
+              直接可选——分级闸在后端（red 拒 / 逃逸降级）。本地会话仍不可用
+              （后端拒，本地终端不给 AI 执行权）。 */}
+          <option value="auto">{t("ai.mode.auto")}</option>
         </select>
       </div>
 

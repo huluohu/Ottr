@@ -676,18 +676,7 @@
       "autoMaxSteps": "單輪命令步數上限",
       "autoMaxStepsHint": "一輪之中 AI 至多自動跑幾條命令。缺省 10 條。",
       "autoMaxDuration": "單輪總時長上限（秒）",
-      "autoMaxDurationHint": "一輪至多跑幾時，到點即止。缺省 300 秒。",
-      "autoHosts": "許自動執行之主機",
-      "autoHostsHint": "缺省任何主機皆不許自動執行：模型所提之命令待你逐條確認，紅檔命令徑自拒絕。唯讀命令方自動執行；寫操作須於下方勾選類別方自動執行。",
-      "autoHostsEmpty": "尚無主機",
-      "autoHostToggleLabel": "許 {{name}} 自動執行",
-      "autoRevoke": "回收授權",
-      "autoCategory": {
-        "package": "包管理",
-        "service": "服務重啟",
-        "file": "檔案編輯",
-        "git": "版本控制寫操作"
-      }
+      "autoMaxDurationHint": "一輪至多跑幾時，到點即止。缺省 300 秒。"
     },
     "followupBlockedPending": "輸入暫不可用：上尚有待汝確認之命令或工具調用。",
     "goToPending": "引我去處置",

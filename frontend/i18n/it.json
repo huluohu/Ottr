@@ -677,18 +677,7 @@
       "autoMaxSteps": "Comandi per turno",
       "autoMaxStepsHint": "Quanti comandi l'IA può eseguire da sola in un turno. 10 per impostazione predefinita.",
       "autoMaxDuration": "Durata totale per turno (secondi)",
-      "autoMaxDurationHint": "Per quanto può durare un turno in totale prima di fermarsi. 300 secondi per impostazione predefinita.",
-      "autoHosts": "Host autorizzati all'esecuzione automatica",
-      "autoHostsHint": "Per impostazione predefinita nessun host può eseguire comandi automaticamente: i comandi proposti dall'IA attendono la tua conferma e quelli di livello rosso vengono rifiutati. Solo i comandi di sola lettura si eseguono automaticamente; quelli che scrivono, solo per le categorie che spunti qui sotto.",
-      "autoHostsEmpty": "Ancora nessun host",
-      "autoHostToggleLabel": "Consenti l'esecuzione automatica su {{name}}",
-      "autoRevoke": "Revoca",
-      "autoCategory": {
-        "package": "Gestione pacchetti",
-        "service": "Riavvio servizi",
-        "file": "Modifica file",
-        "git": "Scritture di controllo versione"
-      }
+      "autoMaxDurationHint": "Per quanto può durare un turno in totale prima di fermarsi. 300 secondi per impostazione predefinita."
     },
     "followupBlockedPending": "L'input non è disponibile: sopra ci sono comandi o chiamate a strumenti in attesa della tua conferma.",
     "goToPending": "Portami lì",

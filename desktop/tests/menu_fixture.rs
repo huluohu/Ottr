@@ -22,7 +22,7 @@ use ottr_lib::menu::{Lang, build_menu, tray_tree};
 fn tray_menu_renders_flat_items() {
     let app = tauri::test::mock_app();
     let tree = tray_tree(Lang::En, 0);
-    let menu = build_menu(app.app_handle(), &tree).expect("build tray menu");
+    let menu = build_menu(app.handle(), &tree).expect("build tray menu");
     let items = menu.items().expect("list menu items");
     assert_eq!(
         items.len(),

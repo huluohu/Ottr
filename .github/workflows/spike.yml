@@ -165,15 +165,6 @@ jobs:
           node scripts/prepare-mcp-sidecar.mjs
           cargo test -p ottr --test mcp_pipe_fixture
 
-      # 托盘菜单构建回归（2026-11-27「Windows 右键空菜单」）：muda 菜单
-      # 构建类回归以集成测试形态落地（lib 单测二进制在 Windows runner 起不来，
-      # 见 tests/menu_fixture.rs 文件头）——ubuntu 的 clippy 门只编译不运行，
-      # 借 Windows 构建任务跑一把。
-      - name: Run menu fixture test (Windows)
-        if: runner.os == 'Windows'
-        shell: bash
-        run: "cargo test -p ottr --test menu_fixture"
-
       - name: Install frontend dependencies
         run: npm ci
 

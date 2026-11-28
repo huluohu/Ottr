@@ -1320,14 +1320,20 @@ pub fn dispatch_of(id: &str) -> Option<Dispatch> {
 }
 
 // ---------------------------------------------------------------------------
-// 构建（薄：把 MenuNode 走成 muda 菜单；构建需 AppHandle，运行时回归走
-// tests/menu_fixture.rs——lib 单测二进制在 Windows runner 起不来，见该文件头）
+// 构建（薄：把 MenuNode 走成 muda 菜单；构建需 AppHandle）
+// 【回归测试的现状（2026-11-28 实证）】构建层的「平铺项不得被丢」回归**没有
+// 可执行的 CI 落点**——三平台各有一道墙：macOS muda 菜单强制主线程（cargo
+// test 子线程 panic）、Linux gtk 未 init abort、Windows 上游已知缺陷（引用
+// tauri 界面层的测试二进制 STATUS_ENTRYPOINT_NOT_FOUND 起不来，tauri#14580 /
+// #13419 / #11028）。曾落成集成测试（tests/menu_fixture.rs）三轮 CI 实证
+// Windows 依旧起不来，已撤。现行防线 = ①下方 match 对 MenuNode **穷尽**
+// （无兜底臂，新增变体强制决策）②tray_tree/dispatch 数据层测试 ③托盘
+// 行为以 Windows 真机走查为验收。改本函数时请按 2026-11-27 事故注释自查。
 // ---------------------------------------------------------------------------
 
-/// 托盘菜单构建（tray_tree → muda Menu）。pub 供集成测试 tests/menu_fixture.rs
-/// 跨 crate 回归（lib 单测二进制在 Windows runner 无法启动，见上）。
+/// 托盘菜单构建（tray_tree → muda Menu）。
 #[allow(dead_code)] // 同 menu_tree：win/linux 构建仅测试消费
-pub fn build_menu<R: Runtime>(
+fn build_menu<R: Runtime>(
     app: &AppHandle<R>,
     tree: &[MenuNode],
 ) -> tauri::Result<tauri::menu::Menu<R>> {

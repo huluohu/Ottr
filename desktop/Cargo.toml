@@ -156,9 +156,6 @@ tempfile = { workspace = true }
 # 的 rand 版本须与 russh 同源对齐，同款约束见 crates/ottr-ssh Cargo.toml
 russh = { workspace = true }
 rand = { workspace = true }
-# 托盘菜单构建回归（2026-11-27「Windows 右键空菜单」）：tauri "test" 特性
-# 提供 mock runtime，菜单构建单测可脱离真窗口跑（仅 dev 编译启用）。
-tauri = { version = "2", features = ["test"] }
 
 # MCP Windows 传输（2026-10-13 命名管道形态）：引擎侧 tokio named pipe
 # server（relay 客户端已拆至 crates/ottr-mcp）。安全 = 管道默认 DACL（创建者

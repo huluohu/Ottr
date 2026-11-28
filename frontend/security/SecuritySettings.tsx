@@ -27,6 +27,7 @@ import { setOttyEnabled, useOttyStore } from "../ui/otty/ottyStore";
 // vault 真源由 store.setEnabled 异步落库（同 ottyStore 口径：失败不回滚镜像
 // 但 toast 可见）。
 import { useOrbStore } from "../ai/orbStore";
+import { OrbVisibilityHint } from "../ai/OrbVisibilityHint";
 import { loadTerminalSettings, saveTerminalSettings } from "../terminal/ContextMenu";
 import { setSudoAutofillGate } from "../terminal/SudoAutofill";
 import { useEscClose } from "../ui/useEscClose";
@@ -1260,6 +1261,10 @@ export function SecuritySettings({
               onChange={(e) => useOrbStore.getState().setEnabled(e.currentTarget.checked)}
             />
           </div>
+          {/* 可见性诊断行（2026-11-28 用户报障「更新后球哪去了」）：开关开着
+              但球被某扇门挡住时，在此显示第一扇关着的门——「显示开 + 球不在」
+              从此可自查。 */}
+          <OrbVisibilityHint />
           {/* 重置悬浮球位置（ask-ottr-orb Task 4）：位置只存本机
               （localStorage），清除即回默认右缘居中；行内小按钮沿 hostkey
               巡检「立即巡检」同款裸 button 样式。 */}

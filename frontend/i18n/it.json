@@ -560,9 +560,7 @@
     "mode": {
       "label": "Modalità di esecuzione",
       "auto": "Esecuzione automatica",
-      "confirm": "Conferma uno a uno",
-      "autoNotAuthorized": "Questo host non è autorizzato all'esecuzione automatica (Impostazioni → AI → Host autorizzati all'esecuzione automatica)",
-      "autoLocalDenied": "Le sessioni terminale locali non concedono mai diritti di esecuzione all'IA (solo contesto di lettura)"
+      "confirm": "Conferma uno a uno"
     },
     "plan": {
       "title": "Passaggi del piano",
@@ -709,7 +707,9 @@
       "stepLimitReached": "Raggiunto il limite di comandi per turno ({{count}}); in questo turno non sono stati eseguiti altri comandi.",
       "durationLimitReached": "Raggiunto il limite di tempo per turno ({{seconds}} s); in questo turno non sono stati eseguiti altri comandi."
     },
-    "interruptPlaceholder": "In risposta: scrivi e invia per interrompere con il tuo messaggio"
+    "interruptPlaceholder": "In risposta: scrivi e invia per interrompere con il tuo messaggio",
+    "copy": "Copia",
+    "copied": "Copiato"
   },
   "tabs": {
     "duplicate": "Duplica scheda",

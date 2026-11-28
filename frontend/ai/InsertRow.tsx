@@ -17,6 +17,7 @@ import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { invoke } from "@tauri-apps/api/core";
 import { classify, type TrafficLight } from "./danger";
+import { CopyButton } from "./CopyButton";
 import { aiSessionApi, type AiScopeTarget } from "./sessionApi";
 import { focusedPaneIdOf, focusOriginalPane } from "./aiTargets";
 import { useSessionStore } from "../session/SessionStore";
@@ -215,6 +216,9 @@ function InsertRow({
         >
           {label}
         </button>
+        {/* 复制（2026-11-28 用户反馈）：命令文本原样进剪贴板（与插终端互不
+            干扰——插入是写 PTY，复制是拿文本）。贴插入钮右侧。 */}
+        <CopyButton text={code} testid="ai-code-copy" />
       </div>
       {(!insertable || disabled) && (
         <p className="settings-hint" data-testid="ai-insert-blocked" role="status">

@@ -83,22 +83,33 @@ describe("执行方式下拉（2026-11-07 用户反馈：tabs 改选择框，不
   });
 
   it("auto 档且该主机未授权 → 提示未授权（不假装能自动跑）", async () => {
-    // 第三步：自动档的前提是主机被授权（授权表默认全拒）——未授权时要说清。
+    // 第三步：自动档的前提是主机被授权（授权表默认全拒）——未授权时选项
+    // 禁用。常显说明行删除后禁用态本身即解释（选了自动档也会降级成逐条确认）。
     seed({ mode: "auto" });
     render(<DiagnosePanel sessionId="pane-a" onOpenSettings={() => {}} />);
     await waitFor(() =>
-      expect(screen.getByTestId("ai-mode-auto-hint").textContent).toContain("未授权"),
+      expect(
+        (
+          screen.getByTestId("ai-mode-switch").querySelector('option[value="auto"]') as HTMLOptionElement
+        ).disabled,
+      ).toBe(true),
     );
+    expect(screen.queryByTestId("ai-mode-auto-hint")).toBeNull();
   });
 
-  it("未授权主机上逐条确认档也提示（下拉里「自动执行」置灰，原因必须常显）", async () => {
-    // 2026-11-07 档位改下拉：自动执行选项常驻可见，未授权时置灰——原因不能
-    // 只在选中后才出现（旧段控懒查询的坑）。授权查询失败/拒绝 → 视为未授权。
+  it("未授权主机上逐条确认档：下拉里「自动执行」仍置灰（不再显示常显说明行）", async () => {
+    // 2026-11-07 档位改下拉：自动执行选项常驻可见，未授权时置灰。
+    // 2026-11-28 用户裁定删掉常显原因行——置灰本身承担解释。
     seed({ mode: "manual" });
     render(<DiagnosePanel sessionId="pane-a" onOpenSettings={() => {}} />);
     await waitFor(() =>
-      expect(screen.getByTestId("ai-mode-auto-hint").textContent).toContain("未授权"),
+      expect(
+        (
+          screen.getByTestId("ai-mode-switch").querySelector('option[value="auto"]') as HTMLOptionElement
+        ).disabled,
+      ).toBe(true),
     );
+    expect(screen.queryByTestId("ai-mode-auto-hint")).toBeNull();
     expect((screen.getByTestId("ai-mode-switch") as HTMLSelectElement).value).toBe("manual");
   });
 });

@@ -559,9 +559,7 @@
     "mode": {
       "label": "執行方式",
       "auto": "自動執行",
-      "confirm": "逐條確認",
-      "autoNotAuthorized": "該主機未授權自動執行（設定 → AI → 允許自動執行的主機）",
-      "autoLocalDenied": "本地終端會話不給 AI 執行權（只給唯讀上下文）"
+      "confirm": "逐條確認"
     },
     "plan": {
       "title": "計劃步驟",
@@ -708,7 +706,9 @@
       "stepLimitReached": "已到單輪命令上限（{{count}} 條），本輪不再執行更多命令。",
       "durationLimitReached": "已到單輪時長上限（{{seconds}} 秒），本輪不再執行更多命令。"
     },
-    "interruptPlaceholder": "正在回答——輸入內容點發送即打斷並插話"
+    "interruptPlaceholder": "正在回答——輸入內容點發送即打斷並插話",
+    "copy": "複製",
+    "copied": "已複製"
   },
   "tabs": {
     "duplicate": "複製頁籤",

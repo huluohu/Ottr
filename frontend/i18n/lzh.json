@@ -559,9 +559,7 @@
     "mode": {
       "label": "執行之式",
       "auto": "自運",
-      "confirm": "逐確認",
-      "autoNotAuthorized": "該主機未授權自動執行（設定 → AI → 許自動執行之主機）",
-      "autoLocalDenied": "本地終端會話不與 AI 執行權（唯予唯讀上下文）"
+      "confirm": "逐確認"
     },
     "plan": {
       "title": "計劃步驟",
@@ -708,7 +706,9 @@
       "stepLimitReached": "已至單輪命令之限（{{count}} 條），本輪不再執行更多命令。",
       "durationLimitReached": "已至單輪時長之限（{{seconds}} 秒），本輪不再執行更多命令。"
     },
-    "interruptPlaceholder": "方答——入言而進，則截之"
+    "interruptPlaceholder": "方答——入言而進，則截之",
+    "copy": "謄",
+    "copied": "已謄"
   },
   "tabs": {
     "duplicate": "謄頁籤",

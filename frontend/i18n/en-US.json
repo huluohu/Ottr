@@ -560,9 +560,7 @@
     "mode": {
       "label": "Execution mode",
       "auto": "Auto-run",
-      "confirm": "Confirm each",
-      "autoNotAuthorized": "This host is not authorized to run automatically (Settings → AI → Hosts allowed to run automatically)",
-      "autoLocalDenied": "Local terminal sessions never grant AI execution rights (read-only context only)"
+      "confirm": "Confirm each"
     },
     "plan": {
       "title": "Plan steps",
@@ -709,7 +707,9 @@
       "stepLimitReached": "Reached the per-round command limit ({{count}}); no further commands were run this round.",
       "durationLimitReached": "Reached the per-round time limit ({{seconds}}s); no further commands were run this round."
     },
-    "interruptPlaceholder": "Answering – type and send to interrupt with your message"
+    "interruptPlaceholder": "Answering – type and send to interrupt with your message",
+    "copy": "Copy",
+    "copied": "Copied"
   },
   "tabs": {
     "duplicate": "Duplicate Tab",

@@ -146,6 +146,11 @@ describe("工具结果在气泡流里的呈现", () => {
     expect(screen.getByTestId("ai-msg-tool-call").textContent).toContain("调用");
     expect(screen.getByTestId("ai-msg-tool-call").textContent).toContain("files.read_file");
     expect(screen.getByTestId("ai-tool-result-text").textContent).toContain("127.0.0.1 localhost");
+    // 复制钮（2026-11-28 用户反馈）：工具输出气泡右上浮动复制
+    // （testid 尾随消息下标，前缀匹配即可）
+    expect(
+      screen.getByTestId(/^ai-tool-result-copy-\d+$/),
+    ).toBeTruthy();
   });
 
   it("超长工具返回在面板里截断显示（发给模型的完整文本不受影响）", () => {

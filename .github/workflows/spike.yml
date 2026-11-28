@@ -171,7 +171,7 @@ jobs:
       - name: Run menu unit tests (Windows)
         if: runner.os == 'Windows'
         shell: bash
-        run: cargo test -p ottr --lib menu::
+        run: "cargo test -p ottr --lib menu::"
 
       - name: Install frontend dependencies
         run: npm ci

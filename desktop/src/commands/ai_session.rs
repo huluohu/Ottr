@@ -79,9 +79,8 @@ use std::time::{Duration, Instant};
 use ottr_vault::settings::Settings;
 use ottr_vault::{
     AI_AUTO_MAX_DURATION_MAX, AI_AUTO_MAX_DURATION_MIN, AI_AUTO_MAX_STEPS_MAX,
-    AI_AUTO_MAX_STEPS_MIN, AI_EXEC_TIMEOUT_MAX, AI_EXEC_TIMEOUT_MIN, AiHostPolicies,
-    AiWriteCategory, SETTING_AI_AUTO_MAX_DURATION, SETTING_AI_AUTO_MAX_STEPS,
-    SETTING_AI_EXEC_TIMEOUT, Vault,
+    AI_AUTO_MAX_STEPS_MIN, AI_EXEC_TIMEOUT_MAX, AI_EXEC_TIMEOUT_MIN, AiWriteCategory,
+    SETTING_AI_AUTO_MAX_DURATION, SETTING_AI_AUTO_MAX_STEPS, SETTING_AI_EXEC_TIMEOUT, Vault,
 };
 use serde::{Deserialize, Serialize};
 use tauri::State;
@@ -1392,20 +1391,19 @@ async fn exec_scope(
     })
 }
 
-/// **自动档的放行判定链**（后端唯一真源，2026-11-04 第三步）。
+/// **自动档的放行判定链**（后端唯一真源，2026-11-04 第三步；2026-11-29
+/// 用户裁定**去掉主机授权前置**——授权表机制整体移除，所有远端主机自动档
+/// 直接可用；分级闸不变）。
 ///
 /// 顺序（顺序不可换）：
 /// 1. 本地会话 → 拒（本地不给 AI 执行权）；
 /// 2. 运行时身份复核 → 拒（连接被替换/移除）；
-/// 3. **主机授权**（`ai_host_policies.auto_enabled`）：未授权 → 拒
-///    （默认全拒——没有授权行 = 该主机不允许 AI 自动执行任何命令）；
-/// 4. **命令分级**（[`classify_command`]）：
+/// 3. **命令分级**（[`classify_command`]）：
 ///    * red → **直接拒绝**（不登记、不降级）；
-///    * 只读白名单 → **放行**（立即执行）；
-///    * 写操作且该主机授权了对应类别 → **放行**；
-///    * 逃逸形态 / 未知命令 / 未授权的写类别 → **降级为逐条确认**
+///    * 只读白名单 / 写操作 → **放行**（立即执行）；
+///    * 逃逸形态 / 未知命令 → **降级为逐条确认**
 ///      （登记成 manual 档步骤，等用户点「执行」）；
-/// 5. 放行路径：登记一条 **auto 档且后端已放行**的步骤，再走**与手动档
+/// 4. 放行路径：登记一条 **auto 档且后端已放行**的步骤，再走**与手动档
 ///    同一条**执行路径（同一套九道闸门 + 消费侧硬超时 + 64 KiB 截断）。
 async fn auto_exec_scope(
     state: &AppState,
@@ -1423,37 +1421,23 @@ async fn auto_exec_scope(
     }
     // 2. 运行时身份复核。
     verify_runtime(state, entry, "exec")?;
-    // 3. 主机授权（默认全拒）。
-    let host_id = entry
-        .target
-        .host_id
-        .ok_or_else(|| "AI exec rejected: auto mode needs a host-bound scope".to_string())?;
-    let policy = AiHostPolicies::get_for_host(vault, host_id)
-        .map_err(|e| format!("AI exec rejected: cannot read the host policy: {e}"))?;
-    let policy = match policy {
-        Some(p) if p.auto_enabled => p,
-        _ => {
-            return Err(format!(
-                "AI exec rejected: auto mode is not authorized for host {host_id} \
-                 (enable it in Settings → AI → Hosts allowed to run automatically)"
-            ));
-        }
-    };
-    // 4. 命令分级（red 直接拒；只读/授权类别放行；其余降级）。
+    // 3. 命令分级（red 直接拒；只读/写操作放行；逃逸/未知降级）。
+    //    2026-11-29 用户裁定：主机授权表前置闸移除（原「授权 + 写类别勾选」
+    //    不再存在）——写操作一律放行，分级闸（red 拒 / 逃逸降级）保持。
     let verdict = classify_command(command);
-    let auto_approved = match verdict.class {
-        AiCommandClass::Red => {
-            // ★ red：直接拒绝——**不登记、不降级**（降级成「等你确认」等于
-            // 把灾难级命令交给用户随手一点，设计裁定是直接拒）。
-            return Err(format!(
-                "AI exec rejected: blocked by the auto-mode safety rules ({})",
-                verdict.reason
-            ));
-        }
-        AiCommandClass::ReadOnly => true,
-        AiCommandClass::Write(cat) => policy.write_categories.contains(&cat),
-        AiCommandClass::Escape | AiCommandClass::Unknown => false,
-    };
+    // ★ red：直接拒绝——**不登记、不降级**（降级成「等你确认」等于把灾难级
+    //   命令交给用户随手一点，设计裁定是直接拒）。
+    if matches!(verdict.class, AiCommandClass::Red) {
+        return Err(format!(
+            "AI exec rejected: blocked by the auto-mode safety rules ({})",
+            verdict.reason
+        ));
+    }
+    // 只读白名单与写操作 → 放行；逃逸形态/未知命令 → 降级。
+    let auto_approved = !matches!(
+        verdict.class,
+        AiCommandClass::Escape | AiCommandClass::Unknown
+    );
     // 判定结论（登记时的快照；执行前会**复核**——授权/分级都可能在此后变化）。
     let auto_verdict = AutoVerdict {
         class: verdict.class.clone(),
@@ -1467,18 +1451,11 @@ async fn auto_exec_scope(
     if !auto_approved {
         // 降级：登记成 **manual 档**步骤（用户点「执行」才真跑）。
         // **不落**自动档的判定结论：降级后走的是**手动档语义**——用户点
-        // 「执行」本身就是授权 ✅，不该再要求「主机授权了该写类别」（否则
-        // 用户点了也跑不了 = 降级成了死路）。
+        // 「执行」本身就是授权 ✅。
         let step_id =
             register_plan_step(entry, action_id, command, AiExecMode::Manual, false, None)?;
-        let reason = if matches!(verdict.class, AiCommandClass::Write(_)) {
-            format!(
-                "{}: write category not authorized for this host — downgraded to confirmation",
-                verdict.reason
-            )
-        } else {
-            format!("{}: downgraded to confirmation", verdict.reason)
-        };
+        // 授权类别降级随授权表移除（2026-11-29）：降级只剩逃逸形态/未知命令。
+        let reason = format!("{}: downgraded to confirmation", verdict.reason);
         return Ok(AiScopeExecOutcome {
             executed: false,
             planned: true,
@@ -1817,46 +1794,32 @@ fn check_auto_guardrails(entry: &AiScopeRegistryEntry, vault: &Vault) -> Result<
 
 /// **自动档判定结论的执行前复核**（2026-11-04 第三步）。
 ///
-/// 登记时的结论是**快照**。执行前必须重新确认三件事：
-/// ① 主机**仍然**被授权自动执行（用户可能刚撤销）；
-/// ② 命令的**分级结论没变**（重新分级；red 一律拒）；
-/// ③ 写类别**仍在**该主机授权的类别里（用户可能改过勾选）。
+/// 登记时的结论是**快照**。执行前必须重新确认：
+/// 命令的**分级结论没变**（重新分级；red 一律拒）。2026-11-29 用户裁定
+/// 授权表机制移除——主机授权与写类别的复核随之删除（分级一致性复核保留：
+/// 逃逸形态判定依赖文本，登记到执行之间命令本身不变则结论必同，此处复核
+/// 防的是未来判定规则热变与未知回归）。
 ///
 /// 任何一条不成立 → 拒（零副作用）。理由：拿旧快照执行 = 执行了一条
 /// **现在已不被允许**的命令。
 fn reverify_auto_verdict(
-    vault: &Vault,
+    _vault: &Vault,
     entry: &AiScopeRegistryEntry,
     command: &str,
     verdict: &AutoVerdict,
 ) -> Result<(), String> {
-    let host_id = entry
-        .target
-        .host_id
-        .ok_or_else(|| "AI run rejected: auto mode needs a host-bound scope".to_string())?;
-    let policy = AiHostPolicies::get_for_host(vault, host_id)
-        .map_err(|e| format!("AI run rejected: cannot read the host policy: {e}"))?;
-    let policy = match policy {
-        Some(p) if p.auto_enabled => p,
-        _ => {
-            return Err(format!(
-                "AI run rejected: auto mode is no longer authorized for host {host_id}"
-            ));
-        }
-    };
+    // 本地会话无执行权（登记面已拒，此处兜底）。
+    if entry.target.kind == AiSessionKind::Local {
+        return Err(
+            "AI run rejected: local terminal sessions never grant AI execution rights".into(),
+        );
+    }
     let now = classify_command(command);
     if now.class != verdict.class {
         return Err(format!(
             "AI run rejected: the command's classification changed since it was registered \
              (was {:?}, now {:?})",
             verdict.class, now.class
-        ));
-    }
-    if let Some(cat) = verdict.category
-        && !policy.write_categories.contains(&cat)
-    {
-        return Err(format!(
-            "AI run rejected: the write category {cat:?} is no longer authorized for host {host_id}"
         ));
     }
     Ok(())
@@ -2063,9 +2026,7 @@ mod tests {
 
     use ottr_ssh::AuthMethod;
     use ottr_term::encoding::{Encoding, StreamDecoder};
-    use ottr_vault::{
-        AiWriteCategory, HostInput, HostProtocol, Hosts, master_key::InMemoryStorage,
-    };
+    use ottr_vault::{HostInput, HostProtocol, Hosts, master_key::InMemoryStorage};
     use portable_pty::{NativePtySystem, PtySize, PtySystem};
     use tauri::ipc::{Channel, InvokeResponseBody};
 
@@ -2899,22 +2860,6 @@ mod tests {
         assert!(ssh.bytes.lock().unwrap().is_empty());
     }
 
-    /// auto 档：**主机已授权 + 命令分级放行**才执行（第三步已实现）。
-    #[tokio::test]
-    async fn auto_mode_is_rejected_before_anything_runs() {
-        let f = Fixture::new();
-        let ssh = f.ssh(Some(42), "user").await;
-        let scope = f.open(f.target(&ssh.id, AiSessionKind::Ssh, Some(42)));
-        let channels_before = ssh.channels.load(Ordering::SeqCst);
-        let err = f
-            .exec(&scope, "action-1", "whoami", AiExecMode::Auto)
-            .await
-            .unwrap_err();
-        assert!(err.contains("auto"), "{err}");
-        assert_eq!(ssh.channels.load(Ordering::SeqCst), channels_before);
-        assert!(ssh.bytes.lock().unwrap().is_empty());
-    }
-
     /// 错误面顺序（2026-11-04 修补 A3）：**作用域有效性先于模式判定**——
     /// 作用域无效就说作用域无效（不拿「auto 未启用」盖住真实原因）；作用域
     /// 有效才谈模式。
@@ -2943,13 +2888,14 @@ mod tests {
             .await
             .unwrap_err();
         assert!(err.contains("AI scope not found"), "{err}");
-        // 有效 scope + auto → 报「该主机未授权自动执行」（授权表默认全拒）
+        // 有效 scope + auto → 直接执行（2026-11-29 授权表移除：错误面顺序
+        // 用例的前两场景不受影响，第三场景从「未授权拒」翻转为放行）
         let scope = f.open(f.target(&ssh.id, AiSessionKind::Ssh, Some(42)));
-        let err = f
+        let outcome = f
             .exec(&scope, "action-3", "whoami", AiExecMode::Auto)
             .await
-            .unwrap_err();
-        assert!(err.contains("not authorized"), "{err}");
+            .unwrap();
+        assert!(outcome.executed, "有效 scope + auto 应直接执行");
     }
 
     /// 未知 mode 在反序列化面即被拒（后端不接受"未知 mode"）。
@@ -3197,38 +3143,12 @@ mod tests {
     // Ask Ottr 执行模式 · 第三步（Auto 档）：授权 + 分级 + 自动执行/降级/拒
     // -----------------------------------------------------------------------
 
-    /// 建一台主机并写入自动执行授权（`auto_enabled` + 允许的写类别）。
-    fn authorized_host(f: &Fixture, categories: Vec<AiWriteCategory>) -> i64 {
-        let host = Hosts::create(&f.vault, host_input("auto fixture")).unwrap();
-        AiHostPolicies::upsert(
-            &f.vault,
-            &ottr_vault::AiHostPolicyInput {
-                host_id: host.id,
-                auto_enabled: true,
-                write_categories: categories,
-            },
-        )
-        .unwrap();
-        host.id
-    }
-
-    /// **默认全拒**：没授权的主机 → 自动档**直接拒**（零执行）。
-    #[tokio::test]
-    async fn auto_mode_rejects_hosts_without_authorization() {
-        let f = Fixture::new();
-        let host = Hosts::create(&f.vault, host_input("no policy")).unwrap();
-        let ssh = f.ssh(Some(host.id), "user").await;
-        let scope = f.open(f.target(&ssh.id, AiSessionKind::Ssh, Some(host.id)));
-        let err = f
-            .exec(&scope, "action-1", "ls -la", AiExecMode::Auto)
-            .await
-            .unwrap_err();
-        assert!(err.contains("not authorized"), "{err}");
-        assert_eq!(
-            ssh.execs.lock().unwrap().len(),
-            0,
-            "未授权主机零执行（授权表默认全拒）"
-        );
+    /// 建一台远端主机（2026-11-29 用户裁定授权表移除：auto 档不再需要
+    /// 预先授权，主机建好即可测）。
+    fn make_host(f: &Fixture) -> i64 {
+        Hosts::create(&f.vault, host_input("auto fixture"))
+            .unwrap()
+            .id
     }
 
     /// **只读白名单 → 自动执行**：mock sshd 的 exec-request **恰好 +1**、
@@ -3236,7 +3156,7 @@ mod tests {
     #[tokio::test]
     async fn auto_mode_executes_read_only_commands_without_confirmation() {
         let f = Fixture::new();
-        let host_id = authorized_host(&f, vec![]);
+        let host_id = make_host(&f);
         let ssh = f.ssh(Some(host_id), "user").await;
         let scope = f.open(f.target(&ssh.id, AiSessionKind::Ssh, Some(host_id)));
         let outcome = f
@@ -3258,7 +3178,7 @@ mod tests {
     #[tokio::test]
     async fn auto_mode_rejects_red_commands_outright() {
         let f = Fixture::new();
-        let host_id = authorized_host(&f, vec![AiWriteCategory::File]);
+        let host_id = make_host(&f);
         let ssh = f.ssh(Some(host_id), "user").await;
         let scope = f.open(f.target(&ssh.id, AiSessionKind::Ssh, Some(host_id)));
         let err = f
@@ -3277,7 +3197,7 @@ mod tests {
     #[tokio::test]
     async fn auto_mode_downgrades_escape_forms_to_confirmation() {
         let f = Fixture::new();
-        let host_id = authorized_host(&f, vec![]);
+        let host_id = make_host(&f);
         let ssh = f.ssh(Some(host_id), "user").await;
         let scope = f.open(f.target(&ssh.id, AiSessionKind::Ssh, Some(host_id)));
         let outcome = f
@@ -3299,25 +3219,21 @@ mod tests {
         assert_eq!(ssh.execs.lock().unwrap().len(), 0, "降级路径零执行");
     }
 
-    /// **写操作**：类别**未授权** → 降级；类别**已授权** → 自动执行。
+    /// **写操作 → 自动执行**（2026-11-29 用户裁定授权表移除：写操作不再
+    /// 按类别勾选放行，分级闸照常——red 拒、逃逸/未知降级）。
     #[tokio::test]
-    async fn auto_mode_write_commands_depend_on_the_authorized_category() {
+    async fn auto_mode_executes_write_commands_directly() {
         let f = Fixture::new();
-        // 只授权「服务重启」这一类。
-        let host_id = authorized_host(&f, vec![AiWriteCategory::Service]);
+        let host_id = make_host(&f);
         let ssh = f.ssh(Some(host_id), "user").await;
         let scope = f.open(f.target(&ssh.id, AiSessionKind::Ssh, Some(host_id)));
 
-        // 包管理（未授权类别）→ 降级。
-        let downgraded = f
+        let executed = f
             .exec(&scope, "action-1", "apt install nginx", AiExecMode::Auto)
             .await
             .unwrap();
-        assert!(!downgraded.executed, "未授权的写类别必须降级");
-        assert_eq!(ssh.execs.lock().unwrap().len(), 0);
-
-        // 服务重启（已授权类别）→ 自动执行。
-        let executed = f
+        assert!(executed.executed, "写操作应直接自动执行");
+        let executed2 = f
             .exec(
                 &scope,
                 "action-2",
@@ -3326,10 +3242,13 @@ mod tests {
             )
             .await
             .unwrap();
-        assert!(executed.executed, "已授权的写类别应自动执行");
+        assert!(executed2.executed, "服务重启类写操作同样直接执行");
         assert_eq!(
             *ssh.execs.lock().unwrap(),
-            vec!["systemctl restart nginx".to_string()]
+            vec![
+                "apt install nginx".to_string(),
+                "systemctl restart nginx".to_string()
+            ]
         );
     }
 
@@ -3337,7 +3256,7 @@ mod tests {
     #[tokio::test]
     async fn auto_mode_downgrades_unknown_commands() {
         let f = Fixture::new();
-        let host_id = authorized_host(&f, vec![AiWriteCategory::File]);
+        let host_id = make_host(&f);
         let ssh = f.ssh(Some(host_id), "user").await;
         let scope = f.open(f.target(&ssh.id, AiSessionKind::Ssh, Some(host_id)));
         let outcome = f
@@ -3368,11 +3287,17 @@ mod tests {
     #[tokio::test]
     async fn auto_mode_downgraded_step_runs_after_user_confirmation() {
         let f = Fixture::new();
-        let host_id = authorized_host(&f, vec![]);
+        let host_id = make_host(&f);
         let ssh = f.ssh(Some(host_id), "user").await;
         let scope = f.open(f.target(&ssh.id, AiSessionKind::Ssh, Some(host_id)));
+        // 逃逸形态 → 降级（写命令已直接放行，降级面用逃逸形态构造）
         let outcome = f
-            .exec(&scope, "action-1", "rm /tmp/x", AiExecMode::Auto)
+            .exec(
+                &scope,
+                "action-1",
+                "cat /etc/passwd > /tmp/x",
+                AiExecMode::Auto,
+            )
             .await
             .unwrap();
         assert!(!outcome.executed);
@@ -3381,34 +3306,9 @@ mod tests {
             .await
             .unwrap();
         assert!(result.executed);
-        assert_eq!(*ssh.execs.lock().unwrap(), vec!["rm /tmp/x".to_string()]);
-    }
-
-    /// **执行前复核**：自动档放行后、用户**撤销了该主机的自动授权** →
-    /// 执行必须被拒（拿旧快照执行 = 执行了现在已不被允许的命令）。
-    #[tokio::test]
-    async fn auto_mode_reverifies_the_host_authorization_before_executing() {
-        let f = Fixture::new();
-        let host_id = authorized_host(&f, vec![]);
-        let ssh = f.ssh(Some(host_id), "user").await;
-        let scope = f.open(f.target(&ssh.id, AiSessionKind::Ssh, Some(host_id)));
-        // 登记 + 立即执行前，撤销授权：把「登记」与「执行」拆开做。
-        let registered = f
-            .exec(&scope, "action-1", "ls -la", AiExecMode::Auto)
-            .await
-            .unwrap();
-        assert!(registered.executed, "授权有效时应自动执行");
-        // 撤销授权后，同一作用域再来一条 → 必须被拒。
-        AiHostPolicies::delete(&f.vault, host_id).unwrap();
-        let err = f
-            .exec(&scope, "action-2", "ls -la", AiExecMode::Auto)
-            .await
-            .unwrap_err();
-        assert!(err.contains("not authorized"), "{err}");
         assert_eq!(
-            ssh.execs.lock().unwrap().len(),
-            1,
-            "撤销授权后不得再执行（零副作用）"
+            *ssh.execs.lock().unwrap(),
+            vec!["cat /etc/passwd > /tmp/x".to_string()]
         );
     }
 
@@ -3416,7 +3316,7 @@ mod tests {
     #[tokio::test]
     async fn auto_mode_enforces_the_step_budget_on_the_backend() {
         let f = Fixture::new();
-        let host_id = authorized_host(&f, vec![]);
+        let host_id = make_host(&f);
         let ssh = f.ssh(Some(host_id), "user").await;
         let scope = f.open(f.target(&ssh.id, AiSessionKind::Ssh, Some(host_id)));
         // 护栏上限设为 1（设置项写入侧范围 1..=100 ✅）。
@@ -3503,21 +3403,6 @@ mod tests {
             .unwrap_err();
         assert!(err.contains("plan"), "{err}");
         assert!(ssh.execs.lock().unwrap().is_empty(), "plan 档绝不执行");
-    }
-
-    /// auto 档登记在登记面就被拒（不存在 auto 步骤）——执行面同样有独立的
-    /// auto 拒绝分支（后端不依赖「登记面已拒」这一前提）。
-    #[tokio::test]
-    async fn auto_mode_is_rejected_at_registration() {
-        let f = Fixture::new();
-        let ssh = f.ssh(Some(42), "user").await;
-        let scope = f.open(f.target(&ssh.id, AiSessionKind::Ssh, Some(42)));
-        let err = f
-            .exec(&scope, "action-1", "whoami", AiExecMode::Auto)
-            .await
-            .unwrap_err();
-        assert!(err.contains("auto"), "{err}");
-        assert!(ssh.execs.lock().unwrap().is_empty());
     }
 
     /// **只执行已登记的步骤**：未登记的 stepId 拒；actionId 与登记不符拒

@@ -677,18 +677,7 @@
       "autoMaxSteps": "라운드당 명령 수",
       "autoMaxStepsHint": "한 라운드에서 AI가 자동으로 실행할 수 있는 명령 수입니다. 기본값 10개.",
       "autoMaxDuration": "라운드 총 시간 한도(초)",
-      "autoMaxDurationHint": "한 라운드가 총 얼마나 실행될 수 있는지입니다(도달하면 정지). 기본값 300초.",
-      "autoHosts": "자동 실행을 허용할 호스트",
-      "autoHostsHint": "기본적으로 어떤 호스트도 자동으로 명령을 실행할 수 없습니다. AI가 제안한 명령은 확인을 기다리며, 위험 등급 명령은 즉시 거부됩니다. 읽기 전용 명령만 자동으로 실행되고, 쓰기 명령은 아래에서 범주를 체크한 경우에만 실행됩니다.",
-      "autoHostsEmpty": "아직 호스트가 없습니다",
-      "autoHostToggleLabel": "{{name}} 자동 실행 허용",
-      "autoRevoke": "권한 취소",
-      "autoCategory": {
-        "package": "패키지 관리",
-        "service": "서비스 재시작",
-        "file": "파일 편집",
-        "git": "버전 관리 쓰기"
-      }
+      "autoMaxDurationHint": "한 라운드가 총 얼마나 실행될 수 있는지입니다(도달하면 정지). 기본값 300초."
     },
     "followupBlockedPending": "지금은 입력할 수 없습니다: 위에 확인 대기 중인 명령이나 도구 호출이 있습니다.",
     "goToPending": "그리로 이동",

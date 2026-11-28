@@ -677,18 +677,7 @@
       "autoMaxSteps": "1 ラウンドのコマンド上限",
       "autoMaxStepsHint": "1 ラウンドで AI が自動で実行できるコマンド数です。既定は 10 件です。",
       "autoMaxDuration": "1 ラウンドの合計時間上限（秒）",
-      "autoMaxDurationHint": "1 ラウンドが合計で実行できる時間です（到達すると停止します）。既定は 300 秒です。",
-      "autoHosts": "自動実行を許可するホスト",
-      "autoHostsHint": "既定ではどのホストも自動実行できません。AI が提案したコマンドは確認待ちになり、危険度の最も高いコマンドはその場で拒否されます。自動実行されるのは読み取り専用コマンドのみで、書き込み系は下でカテゴリにチェックした場合だけです。",
-      "autoHostsEmpty": "まだホストがありません",
-      "autoHostToggleLabel": "{{name}} の自動実行を許可",
-      "autoRevoke": "権限を取り消す",
-      "autoCategory": {
-        "package": "パッケージ管理",
-        "service": "サービス再起動",
-        "file": "ファイル編集",
-        "git": "バージョン管理の書き込み"
-      }
+      "autoMaxDurationHint": "1 ラウンドが合計で実行できる時間です（到達すると停止します）。既定は 300 秒です。"
     },
     "followupBlockedPending": "現在入力できません：上に確認待ちのコマンドまたはツール呼び出しがあります。",
     "goToPending": "そこへ移動",

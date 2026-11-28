@@ -676,18 +676,7 @@
       "autoMaxSteps": "单轮命令步数上限",
       "autoMaxStepsHint": "一轮里 AI 最多自动跑多少条命令。默认 10 条。",
       "autoMaxDuration": "单轮总时长上限（秒）",
-      "autoMaxDurationHint": "一轮最多跑多久，到点即停。默认 300 秒。",
-      "autoHosts": "允许自动执行的主机",
-      "autoHostsHint": "默认任何主机都不允许自动执行：模型提出的命令要你逐条确认，红档命令直接拒绝。只有只读命令会自动执行，写操作需在下面勾选类别才自动执行。",
-      "autoHostsEmpty": "还没有主机",
-      "autoHostToggleLabel": "允许 {{name}} 自动执行",
-      "autoRevoke": "回收授权",
-      "autoCategory": {
-        "package": "包管理",
-        "service": "服务重启",
-        "file": "文件编辑",
-        "git": "版本控制写操作"
-      }
+      "autoMaxDurationHint": "一轮最多跑多久，到点即停。默认 300 秒。"
     },
     "followupBlockedPending": "输入暂时不可用：上面还有待你确认的命令或工具调用。",
     "goToPending": "带我去处置",

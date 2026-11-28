@@ -188,6 +188,25 @@ describe("orbStore（Ask Ottr 悬浮球状态）", () => {
     expect(localStorage.getItem(ORB_POSITION_KEY)).toBeNull();
   });
 
+  it("setEnabled(true) 撤销会话级隐藏（2026-11-29 用户实测缺陷修复：✕ 隐藏后设置里重开开关必须找回球）", () => {
+    useOrbStore.getState().setDismissed(true);
+    expect(useOrbStore.getState().dismissed).toBe(true);
+    useOrbStore.getState().setEnabled(true);
+    expect(useOrbStore.getState().dismissed).toBe(false);
+    expect(useOrbStore.getState().enabled).toBe(true);
+    // 关开关不清隐藏态（隐藏与开关语义独立）
+    useOrbStore.getState().setDismissed(true);
+    useOrbStore.getState().setEnabled(false);
+    expect(useOrbStore.getState().dismissed).toBe(true);
+  });
+
+  it("resetPosition 一并撤销会话级隐藏（重置 = 回到全新状态）", () => {
+    useOrbStore.getState().setDismissed(true);
+    useOrbStore.getState().resetPosition();
+    expect(useOrbStore.getState().dismissed).toBe(false);
+    expect(useOrbStore.getState().position).toBeNull();
+  });
+
   it("setDismissed：只改会话级镜像——不落 vault、不写 localStorage（重启即恢复，持久开关只有设置页）", () => {
     useOrbStore.getState().setDismissed(true);
     expect(useOrbStore.getState().dismissed).toBe(true);

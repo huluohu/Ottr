@@ -122,7 +122,11 @@ export const useOrbStore = create<OrbStore>()((set) => ({
   position: readStoredPosition(),
   dismissed: false,
   setEnabled: (v) => {
-    set({ enabled: v });
+    // 重新打开开关 = 撤销会话级隐藏（2026-11-29 用户实测缺陷：球上 ✕ 隐藏
+    // 后设置里重开开关不恢复——诊断行文案承诺了「关一下再打开即恢复」，
+    // 实现却没清 dismissed，文案与实现脱节）。v=true 时一并清 dismissed；
+    // v=false 只关不改隐藏态（隐藏与开关语义独立）。
+    set(v ? { enabled: v, dismissed: false } : { enabled: v });
     const gen = ++saveGeneration;
     enqueueSave(gen);
   },
@@ -142,7 +146,9 @@ export const useOrbStore = create<OrbStore>()((set) => ({
     } catch {
       // 清不掉存档也不阻塞镜像归位
     }
-    set({ position: null });
+    // 重置 = 回到全新状态（2026-11-29 同上）：一并撤销会话级隐藏——用户
+    // 在设置里的任何恢复操作都必须能把球找回来。
+    set({ position: null, dismissed: false });
   },
 }));
 

@@ -204,6 +204,12 @@ const CHECKS = {
 
   library: () => {
     const failures = [];
+    // 库级视图不得出现终端工具行（2026-11-30 用户报障：定时任务/通知中心/
+    // 端口转发/跳板链里还挂着「向右分屏/向下分屏/问 Ottr/UTF-8」——终端
+    // pane 专属控件对库级内容毫无意义）。
+    if (document.querySelector(".term-toolbar-row")) {
+      failures.push("库级视图仍渲染终端工具行（.term-toolbar-row）→ 分屏/问 Ottr/UTF-8 泄漏");
+    }
     const shell =
       document.querySelector(".workspace-view") ?? document.querySelector(".main-view");
     const container =

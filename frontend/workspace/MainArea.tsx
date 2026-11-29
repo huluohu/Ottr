@@ -182,6 +182,8 @@ export function MainArea({
     mainView === "jumpchains"
       ? mainView
       : null;
+  // 库级视图激活（定时任务/通知中心/端口转发/跳板链/总览/批量）——终端工具行隐藏。
+  const libraryViewActive = slotView !== null;
   const slotPane =
     slotView === null ? null : slotView === "overview" ? (
       <OverviewPage
@@ -346,10 +348,16 @@ export function MainArea({
       {/* 终端工具行（2026-10-19 热修）：分屏钮 + 视图切换器 + 录制 + 编码。
           必须渲染在 data-hidden 的 term-area-holder **之外**——holder 在非
           终端视图时 visibility:hidden，切换器住里面会跟着消失（v1.4.0 发布
-          回归：切到文件/监控后找不到「终端」按钮回不去）。本行常驻可见。 */}
+          回归：切到文件/监控后找不到「终端」按钮回不去）。
+          库级视图（定时任务/通知中心/端口转发/跳板链/总览/批量）激活时：
+          分屏/问 Ottr/UTF-8 是终端 pane 专属控件，对库级内容毫无意义——
+          整行隐藏（2026-11-30 用户报障）；**例外**：任一会话在录时保留一行
+          （只有录制指示+停止入口，终端控件仍隐藏）——悄悄进行比红点消失
+          更糟（2026-10-18 裁定）。回终端路径 = 点会话页签，不受影响。 */}
+      {(!libraryViewActive || anyRecording) && (
       <div className="term-toolbar-row">
         <TerminalToolbar
-          terminalControls={!filesOnly}
+          terminalControls={!filesOnly && !libraryViewActive}
           toolbarExtra={
             // 录制钮属会话域但「正在录」时在库级页签也保留指示+停止入口
             // （2026-10-18 裁定：悄悄进行比红点消失更糟）；视图切换器只在
@@ -431,6 +439,7 @@ export function MainArea({
             }
           />
       </div>
+      )}
       {/* 终端隐藏常驻：visibility 而非卸载（见头注不变量）。
           data-terminal = 终端聚焦守卫判定容器（评审 M-4），恒在 DOM。
           data-yield = files/procs 视图时折叠本行（ui-batch2 T1，审计 48/49）：

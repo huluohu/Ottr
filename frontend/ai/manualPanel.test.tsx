@@ -74,11 +74,12 @@ afterEach(() => {
   useAiStore.setState({ sessions: {} });
 });
 
-describe("manual 档：待确认卡", () => {
-  it("渲染命令原文 + 危险徽章 + 状态点 + 执行/拒绝两钮", () => {
+describe("manual 档：内联待确认卡", () => {
+  it("渲染命令原文 + 危险徽章 + 状态点 + 执行/拒绝两钮（无独立底部大盒子）", () => {
     seed({ plan: [PENDING_STEP] });
     render(<DiagnosePanel sessionId="pane-a" onOpenSettings={() => {}} />);
-    expect(screen.getByTestId("ai-plan")).toBeTruthy();
+    expect(screen.queryByTestId("ai-plan")).toBeNull();
+    expect(screen.getByTestId("ai-plan-step-step-1")).toBeTruthy();
     expect(screen.getByTestId("ai-plan-cmd-step-1").textContent).toBe("rm -rf /tmp/build");
     expect(screen.getByTestId("ai-plan-level-step-1").textContent).toBe("危险");
     expect(screen.getByTestId("ai-plan-dot-step-1").getAttribute("data-status")).toBe("planned");
@@ -133,7 +134,7 @@ describe("manual 档：待确认卡", () => {
     expect(screen.getByTestId("ai-plan-status-step-1").textContent).toBe("已拒绝");
   });
 
-  it("执行结果就地展示（退出码 + 输出）", () => {
+  it("执行成功默认收起成紧凑一行（显示退出码），点击展开看输出", () => {
     seed({
       plan: [
         {
@@ -144,9 +145,17 @@ describe("manual 档：待确认卡", () => {
       ],
     });
     render(<DiagnosePanel sessionId="pane-a" onOpenSettings={() => {}} />);
+    // 默认收起：头部摘要显示退出码，详细输出暂不展开
+    expect(screen.getByTestId("ai-plan-exit-summary-step-1").textContent).toContain("退出码 0");
+    expect(screen.queryByTestId("ai-plan-result-step-1")).toBeNull();
+    const toggle = screen.getByTestId("ai-plan-toggle-step-1");
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+
+    // 点击展开 → 就地展示完整输出（role=status）
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
     expect(screen.getByTestId("ai-plan-result-step-1").textContent).toContain("退出码 0");
     expect(screen.getByTestId("ai-plan-output-step-1").textContent).toContain("removed 12 items");
-    // 结果区是可播报的状态区（读屏能知道「执行完了」）
     expect(screen.getByTestId("ai-plan-result-step-1").getAttribute("role")).toBe("status");
   });
 
@@ -203,8 +212,7 @@ describe("auto 档：降级下来的步骤按待确认卡呈现（第三步）",
     render(<DiagnosePanel sessionId="pane-a" onOpenSettings={() => {}} />);
     expect(screen.getByTestId("ai-plan-run-step-9")).toBeTruthy();
     expect(screen.getByTestId("ai-plan-reject-step-9")).toBeTruthy();
-    // 标题按「待确认的命令」呈现（不是「计划步骤」）
-    expect(screen.getByTestId("ai-plan-title").textContent).toContain("待确认");
+    expect(screen.getByTestId("ai-plan-step-step-9").getAttribute("data-awaiting")).toBe("true");
   });
 
   it("切回规划档：降级步骤不挂执行钮（规划档不提供执行入口）", () => {
@@ -223,7 +231,7 @@ describe("auto 档：降级下来的步骤按待确认卡呈现（第三步）",
     expect(screen.queryByTestId("ai-plan-run-step-1")).toBeNull();
   });
 
-  it("已自动执行的步骤在清单里标「已完成」并展示退出码与输出", () => {
+  it("已自动执行的步骤标「已完成」并默认收起，点击可展开查看输出", () => {
     seed({
       mode: "auto",
       plan: [
@@ -237,10 +245,92 @@ describe("auto 档：降级下来的步骤按待确认卡呈现（第三步）",
     });
     render(<DiagnosePanel sessionId="pane-a" onOpenSettings={() => {}} />);
     expect(screen.getByTestId("ai-plan-status-step-1").textContent).toContain("已完成");
+    expect(screen.getByTestId("ai-plan-exit-summary-step-1").textContent).toContain("退出码 0");
+    expect(screen.queryByTestId("ai-plan-output-step-1")).toBeNull();
+    fireEvent.click(screen.getByTestId("ai-plan-toggle-step-1"));
     expect(screen.getByTestId("ai-plan-result-step-1").textContent).toContain("退出码 0");
     expect(screen.getByTestId("ai-plan-output-step-1").textContent).toContain("total 8");
     // 已跑过的步骤不再给执行入口
     expect(screen.queryByTestId("ai-plan-run-step-1")).toBeNull();
+  });
+});
+
+describe("单一时间线内联布局（2026-12-01 用户反馈：不再上下分层）", () => {
+  it("多轮对话中命令卡按真实发起轮次穿插在对话流里，不堆到最底部", async () => {
+    seed({
+      status: "awaiting_tool_approval",
+      messages: [
+        { role: "user", content: "重启 sidecar 容器" },
+        {
+          role: "assistant",
+          content: "",
+          toolCalls: [{ id: "tc-1", name: "ottr_exec_command", arguments: '{"command":"docker compose up -d"}' }],
+        },
+        {
+          role: "tool",
+          content: "执行结果：ok\n退出码：0\nstdout:\nStarted",
+          toolCallId: "tc-1",
+          toolName: "ottr_exec_command",
+        },
+        { role: "assistant", content: "重启完成！容器已按新 tag 重建。" },
+        { role: "user", content: "再看一下最近 50 行日志" },
+        {
+          role: "assistant",
+          content: "我来拉一下容器日志：",
+          toolCalls: [{ id: "tc-2", name: "ottr_exec_command", arguments: '{"command":"docker logs --tail 50 fgc-sidecar"}' }],
+        },
+      ],
+      plan: [
+        {
+          id: "step-1",
+          command: "docker compose up -d",
+          danger: "yellow",
+          status: "done",
+          originToolCallIds: ["tc-1"],
+          anchorTurnIndex: 1,
+          result: { exitCode: 0, stdout: "Started", stderr: "", truncated: false },
+        },
+        {
+          id: "step-2",
+          command: "docker logs --tail 50 fgc-sidecar",
+          danger: "green",
+          status: "planned",
+          toolCallIds: ["tc-2"],
+          originToolCallIds: ["tc-2"],
+          anchorTurnIndex: 5,
+        },
+      ],
+    });
+
+    render(<DiagnosePanel sessionId="pane-a" onOpenSettings={() => {}} />);
+
+    // 1. 不存在底部独立的 .ai-plan 盒子
+    expect(screen.queryByTestId("ai-plan")).toBeNull();
+    // 2. 已被执行卡承载的 ottr_exec_command tool 轮不再重复输出原始工具气泡
+    expect(screen.queryByTestId("ai-msg-tool-call")).toBeNull();
+    // 3. 仅有工具调用且正文为空的助手轮不占空白气泡（只剩「重启完成」与「我来拉一下容器日志」两条）
+    const assistantBubbles = screen.getAllByTestId("ai-msg-assistant");
+    expect(assistantBubbles).toHaveLength(2);
+    // Markdown 渲染器懒加载（2026-11-20 性能审计）：等待正文 chunk 落位后再核对文案
+    await vi.waitFor(() => {
+      expect(assistantBubbles[0].textContent).toContain("重启完成");
+      expect(assistantBubbles[1].textContent).toContain("我来拉一下容器日志");
+    });
+
+    // 4. 严格按时间线顺序排列：user1 -> step1 -> reply1 -> user2 -> reply2 -> step2
+    const users = screen.getAllByTestId("ai-msg-user");
+    const step1 = screen.getByTestId("ai-plan-step-step-1");
+    const step2 = screen.getByTestId("ai-plan-step-step-2");
+    const ordered = [users[0], step1, assistantBubbles[0], users[1], assistantBubbles[1], step2];
+    for (let i = 0; i < ordered.length - 1; i++) {
+      expect(
+        ordered[i].compareDocumentPosition(ordered[i + 1]) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+    }
+    // 5. 第一轮已完成的步骤默认收起，第二轮待确认步骤直接展示执行/拒绝钮
+    expect(screen.queryByTestId("ai-plan-result-step-1")).toBeNull();
+    expect(screen.getByTestId("ai-plan-run-step-2")).toBeTruthy();
+    expect(screen.getByTestId("ai-plan-reject-step-2")).toBeTruthy();
   });
 });
 

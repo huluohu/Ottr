@@ -172,6 +172,34 @@ describe("upsertPlanStep：自动档降级（登记为 manual）与旧的 planne
     expect(out[0].backendStepId).toBe("new-step");
   });
 
+  it("合并时保留并并集 originToolCallIds，且更新 anchorTurnIndex 为最新轮次", () => {
+    const out = upsertPlanStep(
+      [
+        oldPlanned({
+          originToolCallIds: ["call_1"],
+          anchorTurnIndex: 1,
+          registeredMode: "manual",
+        }),
+      ],
+      {
+        id: "new-step",
+        command: "ls -la",
+        danger: "green",
+        status: "done",
+        target: TARGET,
+        scopeId: "scope-new",
+        actionId: "action-new",
+        registeredMode: "auto",
+        originToolCallIds: ["call_2"],
+        anchorTurnIndex: 5,
+        result: { exitCode: 0, stdout: "ok", stderr: "", truncated: false },
+      },
+    );
+    expect(out).toHaveLength(1);
+    expect(out[0].originToolCallIds).toEqual(["call_1", "call_2"]);
+    expect(out[0].anchorTurnIndex).toBe(5);
+  });
+
   it("不同目标的同一条命令各自成步（不合并）", () => {
     const out = upsertPlanStep(
       [oldPlanned()],

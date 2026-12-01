@@ -112,8 +112,8 @@ describe("执行方式下拉（2026-11-07 用户反馈：tabs 改选择框，不
   });
 });
 
-describe("计划清单渲染", () => {
-  it("每行 = 命令 + 危险徽章 + 状态点", () => {
+describe("计划步骤内联渲染", () => {
+  it("每步内联卡片 = 命令 + 危险徽章 + 状态点（不再有独立底部大盒子）", () => {
     seed({
       mode: "plan",
       plan: [
@@ -122,7 +122,9 @@ describe("计划清单渲染", () => {
       ],
     });
     render(<DiagnosePanel sessionId="pane-a" onOpenSettings={() => {}} />);
-    expect(screen.getByTestId("ai-plan")).toBeTruthy();
+    expect(screen.queryByTestId("ai-plan")).toBeNull();
+    expect(screen.getByTestId("ai-plan-step-step-1")).toBeTruthy();
+    expect(screen.getByTestId("ai-plan-step-step-2")).toBeTruthy();
     expect(screen.getByTestId("ai-plan-cmd-step-1").textContent).toBe("rm -rf /tmp/build");
     // 危险徽章复用 ai.level* 词典（危险 / 安全）
     expect(screen.getByTestId("ai-plan-level-step-1").textContent).toBe("危险");
@@ -132,10 +134,11 @@ describe("计划清单渲染", () => {
     expect(screen.getByTestId("ai-plan-status-step-1").textContent).toBe("待执行");
   });
 
-  it("没有计划步骤时不渲染清单块", () => {
+  it("没有计划步骤时不渲染步骤卡片", () => {
     seed({ mode: "plan", plan: [] });
     render(<DiagnosePanel sessionId="pane-a" onOpenSettings={() => {}} />);
     expect(screen.queryByTestId("ai-plan")).toBeNull();
+    expect(screen.queryByTestId(/^ai-plan-step-/)).toBeNull();
   });
 
   it("主机工具轮用主机工具标签（不渲染成半截的「调用 .ottr_xxx」）", () => {

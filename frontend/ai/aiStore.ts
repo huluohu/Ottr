@@ -1379,8 +1379,11 @@ export const useAiStore = create<AiStore>((set, get) => {
               }
             }
             if (out.planStep) {
+              const anchorTurnIndex = base.length > 0 ? base.length - 1 : undefined;
               const step: PlanStep = {
                 ...out.planStep,
+                originToolCallIds: [tc.id],
+                ...(anchorTurnIndex != null ? { anchorTurnIndex } : {}),
                 // Manual 档：这次 tool call **先不答**——处置时按 id 回灌 tool 轮
                 // （登记时把 id 记在步骤上）。plan 档当场就答过，不记 id
                 // （否则会被当成待处置，把追问输入永久禁掉）。

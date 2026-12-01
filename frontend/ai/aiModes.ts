@@ -128,6 +128,19 @@ export interface PlanStep {
    *  （provider 协议缺 tool 轮会 400）。plan 档登记的步骤没有这一项
    *  （那次调用当场就答过了）。 */
   toolCallIds?: string[];
+  /**
+   * 本步骤关联的全部模型 tool call id（含手动待确认、已执行与自动直跑）。
+   *
+   * 面板据此在对话时间线中定位该步骤的归属轮次，并抑制同一调用重复渲染
+   * 原始 `role: "tool"` 气泡（输出已直接呈现在内联执行卡里）。
+   * 不与 {@link PlanStep.toolCallIds} 混用：后者专指「尚未回灌给模型的待答调用」。
+   */
+  originToolCallIds?: string[];
+  /**
+   * 发起本步骤的助手轮在 `SessionAiState.messages` 中的下标。
+   * 当模型调用 id 无法匹配时作为时间线内联位置的兜底锚点。
+   */
+  anchorTurnIndex?: number;
   /** 登记该步骤的 run id（运行身份复核：被取代的链不得执行）。 */
   runId?: string;
   /**
@@ -275,6 +288,8 @@ export function upsertPlanStep(existing: PlanStep[] | undefined, step: PlanStep)
       ...step,
       backendStepId: registeredId,
       toolCallIds: mergeToolCallIds(prev.toolCallIds, step.toolCallIds),
+      originToolCallIds: mergeToolCallIds(prev.originToolCallIds, step.originToolCallIds),
+      anchorTurnIndex: step.anchorTurnIndex ?? prev.anchorTurnIndex,
     };
     return out;
   }
@@ -295,6 +310,9 @@ export function upsertPlanStep(existing: PlanStep[] | undefined, step: PlanStep)
     backendStepId: registeredId,
     // 待答的 tool call id 取并集（两次登记都要答——provider 协议缺一条就 400）。
     toolCallIds: mergeToolCallIds(prev.toolCallIds, step.toolCallIds),
+    // 关联调用 id 同样取并集，保证任一次调用的 tool 轮都不重复渲染。
+    originToolCallIds: mergeToolCallIds(prev.originToolCallIds, step.originToolCallIds),
+    anchorTurnIndex: step.anchorTurnIndex ?? prev.anchorTurnIndex,
     // run id 取新的：登记时那条 run 才是这条步骤当下的归属（旧的 run 已被
     // 取代，带着它会让执行面的运行身份复验把这条步骤判成「不属于当前 run」）。
     runId: step.runId,

@@ -27,9 +27,11 @@ import { useTerminalFocus } from "../terminal/terminalFocus";
 import {
   DEFAULT_AI_EXEC_MODE,
   awaitingPlanSteps,
+  isAwaitingConfirmation,
   needsModeUpgrade,
   planStepsOf,
   type AiExecMode,
+  type PlanStep,
   type PlanStepStatus,
 } from "./aiModes";
 import { HOST_TOOL_PREFIX } from "./mcpTools";
@@ -152,19 +154,20 @@ export function DiagnosePanel({
   // Manual 档（第二步）：待确认的执行步骤（登记后既没执行也没拒绝）。
   const awaitingSteps = awaitingPlanSteps(slice);
   // plan 档登记的步骤（后端按**登记时的档位**判定执行权 → plan 档登记的执行
-  // 不了；手动档点「执行」时先由后端升档）。plan 档下没有
-  // 执行钮——但要说清楚出路（切到「手动」档）。
-  const upgradableSteps = planSteps.filter(
-    (s) => s.status === "planned" && needsModeUpgrade(s),
-  );
+  // 不了；手动档点「执行」时先由后端升档）。
   const manualMode = mode === "manual";
-  /** 自动档降级待确认的步骤（登记为手动档）——它们要按「待确认卡」呈现。
-   *  **只在自动档下算**：切回规划档后这些步骤不可执行（规划档不提供执行
-   *  入口，后端也会拒）——那时它们回到「清单」形态，别挂着执行钮让人
-   *  点了个寂寞。 */
+  /** 自动档降级待确认的步骤（登记为手动档）——只在自动档下算待确认。 */
   const hasDowngradedStep =
     mode === "auto" &&
     planSteps.some((s) => (s.registeredMode ?? "plan") === "manual" && s.status === "planned");
+  /** 内联执行卡输出展开覆盖表：默认成功态收起（紧凑一行）、失败态展开；用户手动点切换后以手动为准。 */
+  const [expandedSteps, setExpandedSteps] = useState<Record<string, boolean>>({});
+  /** 只读主机工具 / 外部 MCP 工具输出展开覆盖表：默认收起，点开看完整内容。 */
+  const [expandedTools, setExpandedTools] = useState<Record<string, boolean>>({});
+  useEffect(() => {
+    setExpandedSteps({});
+    setExpandedTools({});
+  }, [slice.conversationId]);
   /** 步骤状态文案（五态：待执行 / 执行中 / 已完成 / 失败 / 已拒绝）。 */
   const planStatusText = (status: PlanStepStatus): string => {
     if (status === "executing") return t("ai.plan.statusExecuting");
@@ -330,7 +333,8 @@ export function DiagnosePanel({
     if (!el) return;
     const target =
       el.querySelector('[data-testid="ai-tool-pending"]') ??
-      el.querySelector('[data-testid="ai-plan"]');
+      el.querySelector('.ai-exec-card[data-awaiting="true"]') ??
+      el.querySelector('.ai-exec-card[data-status="planned"]');
     if (target instanceof HTMLElement) {
       target.scrollIntoView({ block: "center", behavior: "smooth" });
     }
@@ -377,6 +381,240 @@ export function DiagnosePanel({
       ? { target, scopeId: m.scopeId, runId: m.runId }
       : null;
   const legacyRustId = target == null && request.kind === "diagnose" ? request.rustId : null;
+
+  // --- 单一时间线整合（2026-12-01 用户反馈：取消「上层对话 + 下层命令区」割裂）---
+  // 每条执行步骤按其关联的 tool call id（兜底用 anchorTurnIndex）锚定到发起它的
+  // 助手轮下方原地呈现；已被执行卡承载的 `role: "tool"` 气泡不再重复渲染。
+  const turnByToolCallId = new Map<string, number>();
+  threadTurns.forEach((m, idx) => {
+    if (m.role === "assistant" && m.toolCalls) {
+      for (const tc of m.toolCalls) {
+        turnByToolCallId.set(tc.id, idx);
+      }
+    }
+  });
+  const stepsByTurn = new Map<number, PlanStep[]>();
+  const unanchoredSteps: PlanStep[] = [];
+  const coveredToolCallIds = new Set<string>();
+  for (const s of planSteps) {
+    const ids = [...(s.originToolCallIds ?? []), ...(s.toolCallIds ?? [])];
+    for (const id of ids) coveredToolCallIds.add(id);
+    let anchor: number | undefined;
+    for (const id of ids) {
+      const matched = turnByToolCallId.get(id);
+      if (matched !== undefined && (anchor === undefined || matched > anchor)) {
+        anchor = matched;
+      }
+    }
+    if (
+      anchor === undefined &&
+      s.anchorTurnIndex != null &&
+      s.anchorTurnIndex >= 0 &&
+      s.anchorTurnIndex < threadTurns.length
+    ) {
+      anchor = s.anchorTurnIndex;
+    }
+    if (anchor !== undefined) {
+      const bucket = stepsByTurn.get(anchor);
+      if (bucket) bucket.push(s);
+      else stepsByTurn.set(anchor, [s]);
+    } else {
+      unanchoredSteps.push(s);
+    }
+  }
+
+  /** 渲染单条内联命令执行卡（待确认 / 执行中 / 已完成默认折叠 / 失败默认展开 / 已拒绝）。 */
+  const renderExecStepCard = (s: PlanStep) => {
+    const busy = s.status === "executing";
+    // 跨步骤互斥（2026-11-08 审计 A1）：已有步骤在执行时，其余待确认钮置灰。
+    const otherExecuting = !busy && planSteps.some((x) => x.status === "executing");
+    // 自动档降级下来的步骤登记为 manual，必须照常给执行/拒绝钮。
+    const stepNeedsConfirm =
+      manualMode || (mode === "auto" && (s.registeredMode ?? "plan") === "manual");
+    const showActions = stepNeedsConfirm && (s.status === "planned" || busy);
+    const showModeHint =
+      !manualMode &&
+      !hasDowngradedStep &&
+      s.status === "planned" &&
+      (isAwaitingConfirmation(s) || needsModeUpgrade(s));
+    const hasResultDetail = Boolean(
+      s.result &&
+        (s.result.stdout ||
+          s.result.stderr ||
+          s.result.error ||
+          s.result.timedOut ||
+          s.result.truncated),
+    );
+    // A 方案（2026-12-01 用户确认）：执行成功默认收起成紧凑一行，执行失败默认展开。
+    const expanded = expandedSteps[s.id] ?? s.status === "failed";
+    const compact = (s.status === "done" && !expanded) || s.status === "rejected";
+    const ellipsizeCmd = compact && (hasResultDetail || s.status === "rejected");
+    const levelBadge = (
+      <span
+        className={`ai-level ai-level-${s.danger}`}
+        data-testid={`ai-plan-level-${s.id}`}
+      >
+        {t(
+          s.danger === "red"
+            ? "ai.levelRed"
+            : s.danger === "yellow"
+              ? "ai.levelYellow"
+              : "ai.levelGreen",
+        )}
+      </span>
+    );
+    const statusBadge = (
+      <span className="ai-plan-status" data-testid={`ai-plan-status-${s.id}`}>
+        {planStatusText(s.status)}
+      </span>
+    );
+    const resultControl =
+      s.result &&
+      (hasResultDetail ? (
+        <button
+          type="button"
+          className="ai-exec-toggle"
+          data-testid={`ai-plan-toggle-${s.id}`}
+          aria-expanded={expanded}
+          aria-label={`${t("ai.plan.result")}: ${s.command}`}
+          onClick={() =>
+            setExpandedSteps((prev) => ({ ...prev, [s.id]: !expanded }))
+          }
+        >
+          <span className="ai-plan-exit" data-testid={`ai-plan-exit-summary-${s.id}`}>
+            {t("ai.plan.exitCode", { code: s.result.exitCode ?? "-" })}
+          </span>
+          <span className="ai-exec-chevron" aria-hidden="true">
+            {expanded ? "▾" : "▸"}
+          </span>
+        </button>
+      ) : (
+        <span className="ai-plan-exit" data-testid={`ai-plan-exit-summary-${s.id}`}>
+          {t("ai.plan.exitCode", { code: s.result.exitCode ?? "-" })}
+        </span>
+      ));
+    return (
+      <div
+        key={s.id}
+        className={`ai-exec-card${compact ? " is-compact" : ""}`}
+        data-testid={`ai-plan-step-${s.id}`}
+        data-danger={s.danger}
+        data-status={s.status}
+        data-awaiting={showActions ? "true" : undefined}
+      >
+        <div className="ai-exec-card-head">
+          <span
+            className="ai-plan-dot"
+            data-testid={`ai-plan-dot-${s.id}`}
+            data-status={s.status}
+            aria-hidden="true"
+          />
+          <code
+            className={`ai-exec-card-cmd${ellipsizeCmd ? " is-ellipsized" : ""}`}
+            data-testid={`ai-plan-cmd-${s.id}`}
+            title={s.command}
+          >
+            {s.command}
+          </code>
+          {!showActions && (
+            <>
+              {levelBadge}
+              {statusBadge}
+              {resultControl}
+            </>
+          )}
+        </div>
+        {showActions && (
+          <div className="ai-exec-card-footer">
+            <span className="ai-exec-card-meta">
+              {levelBadge}
+              {statusBadge}
+            </span>
+            <span className="ai-plan-actions">
+              <button
+                type="button"
+                className="btn-accent"
+                data-testid={`ai-plan-run-${s.id}`}
+                disabled={busy || otherExecuting}
+                // 无障碍：按钮的可读名带上命令原文——一屏多张卡时，
+                // 读屏用户能听出「执行」的是哪一条。
+                aria-label={`${busy ? t("ai.plan.running") : t("ai.plan.run")}: ${s.command}`}
+                onClick={() => void resolvePlanStep(sessionId, s.id, true)}
+              >
+                {busy ? t("ai.plan.running") : t("ai.plan.run")}
+              </button>
+              <button
+                type="button"
+                data-testid={`ai-plan-reject-${s.id}`}
+                disabled={busy || otherExecuting}
+                aria-label={`${t("ai.plan.reject")}: ${s.command}`}
+                onClick={() => void resolvePlanStep(sessionId, s.id, false)}
+              >
+                {t("ai.plan.reject")}
+              </button>
+            </span>
+          </div>
+        )}
+        {showModeHint && (
+          <p className="ai-plan-hint" data-testid="ai-plan-mode-hint" role="status">
+            {t("ai.plan.switchToManual")}
+          </p>
+        )}
+        {s.result && expanded && (
+          // 执行结果就地展示（退出码 + 截断输出）；role=status 让
+          // 读屏在结果出现时播报一句。
+          <div
+            className="ai-plan-result"
+            data-testid={`ai-plan-result-${s.id}`}
+            role="status"
+          >
+            <span className="ai-plan-exit" data-testid={`ai-plan-exit-${s.id}`}>
+              {t("ai.plan.exitCode", { code: s.result.exitCode ?? "-" })}
+            </span>
+            {s.result.timedOut && (
+              <span className="ai-plan-timeout" data-testid={`ai-plan-timeout-${s.id}`}>
+                {t("ai.plan.timedOut")}
+              </span>
+            )}
+            {s.result.error && (
+              <span className="ai-plan-error" data-testid={`ai-plan-error-${s.id}`}>
+                {s.result.error}
+              </span>
+            )}
+            {s.result.stdout && (
+              <div className="ai-copyable">
+                <pre className="ai-plan-output" data-testid={`ai-plan-output-${s.id}`}>
+                  {s.result.stdout}
+                </pre>
+                <CopyButton
+                  float
+                  text={s.result.stdout}
+                  testid={`ai-plan-output-copy-${s.id}`}
+                />
+              </div>
+            )}
+            {s.result.stderr && (
+              <div className="ai-copyable">
+                <pre className="ai-plan-output" data-testid={`ai-plan-stderr-${s.id}`}>
+                  {s.result.stderr}
+                </pre>
+                <CopyButton
+                  float
+                  text={s.result.stderr}
+                  testid={`ai-plan-stderr-copy-${s.id}`}
+                />
+              </div>
+            )}
+            {s.result.truncated && (
+              <span className="ai-plan-truncated" data-testid={`ai-plan-truncated-${s.id}`}>
+                {t("ai.tool.truncated")}
+              </span>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  };
 
   return (
     <aside className="ai-panel" data-testid="ai-panel" aria-label={t("ai.title")}>
@@ -485,65 +723,94 @@ export function DiagnosePanel({
           const isDiagnosticContext = i === 0 && m.role === "user" && request.kind === "diagnose";
           if (isDiagnosticContext) return null;
           if (m.role === "tool") {
+            // 已被内联执行卡承载的命令调用不再重复渲染原始工具输出气泡。
+            if (m.toolCallId && coveredToolCallIds.has(m.toolCallId)) {
+              return null;
+            }
             // 内建主机工具（ottr_ 前缀）没有 MCP server 名——用主机工具标签，
             // 免得渲染成「调用 .ottr_exec_command」这种半截话。
             const isHostTool = (m.toolName ?? "").startsWith(HOST_TOOL_PREFIX);
+            const toolKey = m.toolCallId ?? `tool-${i}`;
+            const toolOpen = expandedTools[toolKey] ?? false;
+            const toolLabel = isHostTool
+              ? t("ai.tool.hostCallLabel", { tool: m.toolName ?? "" })
+              : t("ai.tool.callLabel", {
+                  server: m.serverName ?? "",
+                  tool: m.toolName ?? "",
+                });
             return (
-              <Fragment key={`t${i}`}>
-                {/* 工具调用气泡**不能沿用用户气泡的样式**（2026-11-13 用户报障
-                    「这对话也区分不出来用户提问和 AI 回复」）：此前工具调用与
-                    用户提问同款填充气泡 → 读起来像「用户说了这句话」。三类
-                    角色现在各有各的样子：用户＝填充气泡、AI＝纯文本正文、
-                    工具调用＝虚线小签（系统动作，不是人说话）。 */}
-                <div
-                  className="ai-bubble ai-bubble-tool"
+              <div key={`t${i}`} className="ai-tool-inline" data-testid="ai-tool-inline">
+                {/* 工具调用保持虚线小签样式（2026-11-13 三类角色可辨识性），
+                    改为可折叠紧凑行：默认收起，点开查看完整工具返回文本。 */}
+                <button
+                  type="button"
+                  className="ai-bubble ai-bubble-tool ai-tool-toggle"
                   data-testid="ai-msg-tool-call"
+                  aria-expanded={toolOpen}
+                  onClick={() =>
+                    setExpandedTools((prev) => ({ ...prev, [toolKey]: !toolOpen }))
+                  }
                 >
-                  {isHostTool
-                    ? t("ai.tool.hostCallLabel", { tool: m.toolName ?? "" })
-                    : t("ai.tool.callLabel", {
-                        server: m.serverName ?? "",
-                        tool: m.toolName ?? "",
-                      })}
-                </div>
-                <div
-                  className="ai-bubble ai-bubble-assistant ai-copyable"
-                  data-testid="ai-msg-tool-result"
-                >
-                  <pre className="ai-tool-result" data-testid="ai-tool-result-text">
-                    {truncateToolResult(m.content)}
-                  </pre>
-                  <CopyButton float text={m.content} testid={`ai-tool-result-copy-${i}`} />
-                </div>
-              </Fragment>
+                  <span className="ai-exec-chevron" aria-hidden="true">
+                    {toolOpen ? "▾" : "▸"}
+                  </span>
+                  <span>{toolLabel}</span>
+                </button>
+                {toolOpen && (
+                  <div
+                    className="ai-bubble ai-bubble-assistant ai-copyable ai-tool-inline-body"
+                    data-testid="ai-msg-tool-result"
+                  >
+                    <pre className="ai-tool-result" data-testid="ai-tool-result-text">
+                      {truncateToolResult(m.content)}
+                    </pre>
+                    <CopyButton float text={m.content} testid={`ai-tool-result-copy-${i}`} />
+                  </div>
+                )}
+              </div>
             );
           }
-          return m.role === "user" ? (
-            <div key={`u${i}`} className="ai-bubble ai-bubble-user" data-testid="ai-msg-user">
-              {/* Ask 轮只显示用户的问题（2026-11-08 审计 A2）：首轮 content =
-                  问题 + 输出尾 + 主机备注（给模型的装配面，输出尾可达 8KB），
-                  整段渲染会把第一屏淹没。retryContent 挂着已脱敏的原问题
-                  （追问轮与 content 同值；旧数据缺省回落 content）。 */}
-              {request.kind === "ask" ? (m.retryContent ?? m.content) : m.content}
-            </div>
-          ) : (
-            <div key={`a${i}`} className="ai-bubble ai-bubble-assistant" data-testid="ai-msg-assistant">
-              <AnswerView
-                /* 只禁**流式中的当前轮**（列表最后一条助手消息）：会话级
-                 * status 停在 error/aborted 时，此前把包括已完成历史轮在内的
-                 * 全部插入钮一起灰死（且文案「生成完成后才能插入」对历史轮
-                 * 不成立）。历史轮按各自 scope 活性判定（scope 失效时后端
-                 * 会拒绝并给出原因）。 */
-                disabled={status === "running" && i === lastAssistantIdx}
-                answer={m.content}
-                rustId={legacyRustId}
-                binding={turnBinding(m)}
-                inserter={inserter}
-                onInserted={onInserted}
-              />
-            </div>
+          if (m.role === "user") {
+            return (
+              <div key={`u${i}`} className="ai-bubble ai-bubble-user" data-testid="ai-msg-user">
+                {/* Ask 轮只显示用户的问题（2026-11-08 审计 A2）：首轮 content =
+                    问题 + 输出尾 + 主机备注（给模型的装配面，输出尾可达 8KB），
+                    整段渲染会把第一屏淹没。retryContent 挂着已脱敏的原问题
+                    （追问轮与 content 同值；旧数据缺省回落 content）。 */}
+                {request.kind === "ask" ? (m.retryContent ?? m.content) : m.content}
+              </div>
+            );
+          }
+          const attachedSteps = stepsByTurn.get(i) ?? [];
+          const hasText = m.content.trim() !== "";
+          const showAssistantBubble =
+            hasText || (attachedSteps.length === 0 && !(m.toolCalls && m.toolCalls.length > 0));
+          return (
+            <Fragment key={`a${i}`}>
+              {showAssistantBubble && (
+                <div className="ai-bubble ai-bubble-assistant" data-testid="ai-msg-assistant">
+                  <AnswerView
+                    /* 只禁**流式中的当前轮**（列表最后一条助手消息）：会话级
+                     * status 停在 error/aborted 时，此前把包括已完成历史轮在内的
+                     * 全部插入钮一起灰死（且文案「生成完成后才能插入」对历史轮
+                     * 不成立）。历史轮按各自 scope 活性判定（scope 失效时后端
+                     * 会拒绝并给出原因）。 */
+                    disabled={status === "running" && i === lastAssistantIdx}
+                    answer={m.content}
+                    rustId={legacyRustId}
+                    binding={turnBinding(m)}
+                    inserter={inserter}
+                    onInserted={onInserted}
+                  />
+                </div>
+              )}
+              {attachedSteps.map(renderExecStepCard)}
+            </Fragment>
           );
         })}
+
+        {/* 未绑定具体轮次的遗留/测试注入步骤：仍以同一套内联卡片就地呈现。 */}
+        {unanchoredSteps.map(renderExecStepCard)}
 
         {/* 待确认的工具调用（批次五 P2）：**模型发起、用户点执行才真跑**
             （与既有「AI 只给建议、用户执行」的安全模型一致——没有自动执行开关）。
@@ -599,181 +866,6 @@ export function DiagnosePanel({
                 </div>
               );
             })}
-          </div>
-        )}
-
-        {/* 计划清单（2026-11-04 第一步）/ 待确认卡（第二步 Manual 模式）：
-            plan 档：模型提出的执行类动作**只登记、不执行**——摊开给用户看：
-            命令原文 + 危险徽章（复用 danger.ts 的分档）+ 状态点。
-            manual 档：同一条清单升级成**待确认卡**（仿 .ai-tool-pending 的
-            插法，作为 thread 内的一块，不另起浮层）——执行/拒绝两钮 + 执行
-            结果就地展示。**plan 档不提供执行钮**（后端也会拒，前端不暴露
-            入口）。模式切换时步骤不丢：清单 ↔ 待确认卡只是同一批数据的两种
-            呈现。 */}
-        {planSteps.length > 0 && (
-          <div className="ai-plan" data-testid="ai-plan">
-            <p className="ai-plan-hint" data-testid="ai-plan-title">
-              {manualMode || hasDowngradedStep ? t("ai.plan.confirmTitle") : t("ai.plan.title")}
-            </p>
-            {(manualMode || hasDowngradedStep) && (
-              <p className="ai-plan-hint" data-testid="ai-plan-confirm-hint">
-                {t("ai.plan.confirmHint")}
-              </p>
-            )}
-            {!manualMode && !hasDowngradedStep && (awaitingSteps.length > 0 || upgradableSteps.length > 0) && (
-              // 有待确认的命令、但当前不在 manual 档 → 说清楚怎么处置
-              // （plan 档按契约不提供执行钮）。**plan 档登记的步骤也算**
-              // （它在手动档点「执行」时会先由后端升档再执行）——
-              // 否则用户看不到「切到手动档就能跑」这条出路。
-              <p className="ai-plan-hint" data-testid="ai-plan-mode-hint" role="status">
-                {t("ai.plan.switchToManual")}
-              </p>
-            )}
-            <ul
-              className="ai-plan-list"
-              aria-label={manualMode || hasDowngradedStep ? t("ai.plan.confirmTitle") : t("ai.plan.title")}
-            >
-              {planSteps.map((s) => {
-                // 执行中：钮置灰 + 状态 executing（重复点击的第一道闸）。
-                const busy = s.status === "executing";
-                // 跨步骤互斥的 UI 面（2026-11-08 审计 A1）：同对话里已有步骤
-                // 在执行时，其余待确认卡片的执行/拒绝一并置灰——store 侧有
-                // 同款闸（resolvePlanStep 入口），置灰让原因可见。
-                const otherExecuting =
-                  !busy && planSteps.some((x) => x.status === "executing");
-                // **自动档的降级步骤也给执行/拒绝钮**：自动档把非白名单命令
-                // 降级成「等你确认」，那一步就登记为手动档——不给钮 = 降级
-                // 成了死路（用户永远点不动）。
-                const stepNeedsConfirm =
-                  manualMode || (mode === "auto" && (s.registeredMode ?? "plan") === "manual");
-                const showActions = stepNeedsConfirm && (s.status === "planned" || busy);
-                return (
-                  <li
-                    key={s.id}
-                    className="ai-plan-step"
-                    data-testid={`ai-plan-step-${s.id}`}
-                    data-danger={s.danger}
-                    data-status={s.status}
-                  >
-                    <span
-                      className="ai-plan-dot"
-                      data-testid={`ai-plan-dot-${s.id}`}
-                      data-status={s.status}
-                      aria-hidden="true"
-                    />
-                    <span className="ai-plan-cmd" data-testid={`ai-plan-cmd-${s.id}`}>
-                      {s.command}
-                    </span>
-                    <span
-                      className={`ai-level ai-level-${s.danger}`}
-                      data-testid={`ai-plan-level-${s.id}`}
-                    >
-                      {t(
-                        s.danger === "red"
-                          ? "ai.levelRed"
-                          : s.danger === "yellow"
-                            ? "ai.levelYellow"
-                            : "ai.levelGreen",
-                      )}
-                    </span>
-                    <span className="ai-plan-status" data-testid={`ai-plan-status-${s.id}`}>
-                      {planStatusText(s.status)}
-                    </span>
-                    {showActions && (
-                      <span className="ai-plan-actions">
-                        <button
-                          type="button"
-                          className="btn-accent"
-                          data-testid={`ai-plan-run-${s.id}`}
-                          disabled={busy || otherExecuting}
-                          // 无障碍：按钮的可读名带上命令原文——一屏多张卡时，
-                          // 读屏用户能听出「执行」的是哪一条。
-                          aria-label={`${busy ? t("ai.plan.running") : t("ai.plan.run")}: ${s.command}`}
-                          onClick={() => void resolvePlanStep(sessionId, s.id, true)}
-                        >
-                          {busy ? t("ai.plan.running") : t("ai.plan.run")}
-                        </button>
-                        <button
-                          type="button"
-                          data-testid={`ai-plan-reject-${s.id}`}
-                          disabled={busy || otherExecuting}
-                          aria-label={`${t("ai.plan.reject")}: ${s.command}`}
-                          onClick={() => void resolvePlanStep(sessionId, s.id, false)}
-                        >
-                          {t("ai.plan.reject")}
-                        </button>
-                      </span>
-                    )}
-                    {s.result && (
-                      // 执行结果就地展示（退出码 + 截断输出）；role=status 让
-                      // 读屏在结果出现时播报一句。
-                      <div
-                        className="ai-plan-result"
-                        data-testid={`ai-plan-result-${s.id}`}
-                        role="status"
-                      >
-                        <span className="ai-plan-exit" data-testid={`ai-plan-exit-${s.id}`}>
-                          {t("ai.plan.exitCode", { code: s.result.exitCode ?? "-" })}
-                        </span>
-                        {s.result.timedOut && (
-                          // 超时要**单独说**：退出码「-」既可能是超时被中止，
-                          // 也可能只是服务端没回退出码——两者的处置完全不同。
-                          <span
-                            className="ai-plan-timeout"
-                            data-testid={`ai-plan-timeout-${s.id}`}
-                          >
-                            {t("ai.plan.timedOut")}
-                          </span>
-                        )}
-                        {s.result.error && (
-                          <span className="ai-plan-error" data-testid={`ai-plan-error-${s.id}`}>
-                            {s.result.error}
-                          </span>
-                        )}
-                        {s.result.stdout && (
-                          <div className="ai-copyable">
-                            <pre
-                              className="ai-plan-output"
-                              data-testid={`ai-plan-output-${s.id}`}
-                            >
-                              {s.result.stdout}
-                            </pre>
-                            <CopyButton
-                              float
-                              text={s.result.stdout}
-                              testid={`ai-plan-output-copy-${s.id}`}
-                            />
-                          </div>
-                        )}
-                        {s.result.stderr && (
-                          <div className="ai-copyable">
-                            <pre
-                              className="ai-plan-output"
-                              data-testid={`ai-plan-stderr-${s.id}`}
-                            >
-                              {s.result.stderr}
-                            </pre>
-                            <CopyButton
-                              float
-                              text={s.result.stderr}
-                              testid={`ai-plan-stderr-copy-${s.id}`}
-                            />
-                          </div>
-                        )}
-                        {s.result.truncated && (
-                          <span
-                            className="ai-plan-truncated"
-                            data-testid={`ai-plan-truncated-${s.id}`}
-                          >
-                            {t("ai.tool.truncated")}
-                          </span>
-                        )}
-                      </div>
-                    )}
-                  </li>
-                );
-              })}
-            </ul>
           </div>
         )}
       </div>

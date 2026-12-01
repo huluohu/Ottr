@@ -526,6 +526,7 @@ async function renderShot(): Promise<void> {
     shotMode === "ai-panel" ||
     shotMode === "ai-panel-running" ||
     shotMode === "ai-panel-tall" ||
+    shotMode === "ai-panel-timeline" ||
     shotMode === "ai-ask" ||
     shotMode === "prompt-dialog" ||
     shotMode === "ask-orb" ||
@@ -812,6 +813,115 @@ async function renderShot(): Promise<void> {
                   },
                 ]
               : []),
+          ],
+        },
+      },
+    });
+  }
+
+  // AI 单一时间线形态（2026-12-01 用户反馈：不再把对话和指令执行分成上下两层）：
+  // 第一轮重启容器（已完成、默认折叠成紧凑一行）→ AI 总结回复 → 第二轮查日志（待确认卡原地嵌在下方）。
+  if (shotMode === "ai-panel-timeline") {
+    const { useAiStore } = await import("./../ai/aiStore");
+    useAiStore.setState({
+      sessions: {
+        "shot-tab": {
+          request: {
+            kind: "ask",
+            sessionId: "shot-tab",
+            rustId: "pty-shot",
+            hostId: 1,
+            hostName: "9.58",
+          },
+          status: "awaiting_tool_approval",
+          answer: "",
+          errorKind: null,
+          error: null,
+          redactions: [],
+          settingsUsed: null,
+          seen: true,
+          usage: { inputTokens: 412, outputTokens: 128 },
+          modelUsed: "ottr-verify-model",
+          elapsedMs: 145,
+          conversationId: "conv-timeline",
+          target: null,
+          scope: {
+            scopeId: "scope-shot",
+            paneSessionId: "shot-tab",
+            rootTabId: "shot-tab",
+            rustId: "pty-shot",
+            connectionEpoch: 1,
+            kind: "ssh",
+            endpoint: "192.168.9.58:22",
+            username: "muniu",
+            hostId: 1,
+          },
+          runId: "run-1",
+          draft: "",
+          conversationReadonly: false,
+          mode: "manual",
+          messages: [
+            { role: "user", content: "帮我按新 tag 重启 fgc-sidecar 容器" },
+            {
+              role: "assistant",
+              content: "",
+              toolCalls: [
+                {
+                  id: "tc-1",
+                  name: "ottr_exec_command",
+                  arguments: '{"command":"docker compose -f /opt/fgc/sidecar/docker-compose.yml up -d"}',
+                },
+              ],
+            },
+            {
+              role: "tool",
+              content:
+                "执行结果：ok\n退出码：0\n标准输出：\nContainer fgc-sidecar  Started",
+              toolCallId: "tc-1",
+              toolName: "ottr_exec_command",
+            },
+            {
+              role: "assistant",
+              content:
+                "重启完成！容器已按新 tag 重建：\n\n- 容器名：`fgc-sidecar`\n- 状态：Up (health: starting)\n- 端口：3001 已映射",
+            },
+            { role: "user", content: "看一眼最近 50 行启动日志有没有报错" },
+            {
+              role: "assistant",
+              content: "我来拉取最近 50 行日志确认启动状态：",
+              toolCalls: [
+                {
+                  id: "tc-2",
+                  name: "ottr_exec_command",
+                  arguments: '{"command":"docker logs --tail 50 fgc-sidecar"}',
+                },
+              ],
+            },
+          ],
+          plan: [
+            {
+              id: "step-1",
+              command: "docker compose -f /opt/fgc/sidecar/docker-compose.yml up -d",
+              danger: "yellow",
+              status: "done",
+              originToolCallIds: ["tc-1"],
+              anchorTurnIndex: 1,
+              result: {
+                exitCode: 0,
+                stdout: "Container fgc-sidecar  Recreated\nContainer fgc-sidecar  Started",
+                stderr: "",
+                truncated: false,
+              },
+            },
+            {
+              id: "step-2",
+              command: "docker logs --tail 50 fgc-sidecar",
+              danger: "green",
+              status: "planned",
+              toolCallIds: ["tc-2"],
+              originToolCallIds: ["tc-2"],
+              anchorTurnIndex: 5,
+            },
           ],
         },
       },

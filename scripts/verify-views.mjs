@@ -45,6 +45,9 @@ const VIEWS = [
   // AI 面板「正在回答」形态（2026-11-12 用户报障「消息显示逻辑一会上面一会
   // 下面」）：停止/思考中必须排在对话流**下方**，且对话变长时贴底可见。
   { name: "ai-panel-running", kind: "ai-live", url: "?shot=ai-panel-running" },
+  // AI 面板单一时间线形态（2026-12-01 用户反馈：不再把对话和指令执行分成上下两层）：
+  // 历史执行卡必须留在发起轮次位置（位于后续 AI 总结上方），而非堆在底部大盒子里。
+  { name: "ai-panel-timeline", kind: "ai-timeline", url: "?shot=ai-panel-timeline" },
   // 主机侧栏折叠/展开两态（2026-11-13 用户要求：侧栏要能折叠/展开，整体
   // 布局要适配）：胶囊态 64px + 无分隔条 + 展开入口可点；展开态有分隔条、
   // 有可见的折叠按钮，且主区紧贴侧栏（无空隙、无重叠）。
@@ -595,6 +598,110 @@ const CHECKS = {
           failures.push(`点了「回到最新」也没回到底（距底 ${Math.round(gap2)}px）`);
         }
       }
+    }
+    return failures;
+  },
+
+  // AI 单一时间线守卫（2026-12-01）：验证对话与命令执行卡同流穿插，无独立底部命令盒子。
+  "ai-timeline": async () => {
+    const failures = [];
+    const thread = document.querySelector(".ai-thread");
+    if (!thread) {
+      failures.push("对话流缺失（.ai-thread）");
+      return failures;
+    }
+    if (document.querySelector('[data-testid="ai-plan"]')) {
+      failures.push("仍存在独立的底部命令区（[data-testid=ai-plan]）——对话与执行未合并为单一时间线");
+    }
+    if (document.querySelector('[data-testid="ai-msg-tool-call"]')) {
+      failures.push("已被执行卡承载的命令仍重复渲染了原始工具调用气泡");
+    }
+    const step1 = document.querySelector('[data-testid="ai-plan-step-step-1"]');
+    const step2 = document.querySelector('[data-testid="ai-plan-step-step-2"]');
+    const assistants = [...document.querySelectorAll('[data-testid="ai-msg-assistant"]')];
+    const users = [...document.querySelectorAll('[data-testid="ai-msg-user"]')];
+    if (!step1 || !step2 || assistants.length < 2 || users.length < 2) {
+      failures.push(
+        `时间线节点不完整（users=${users.length}, assistants=${assistants.length}, step1=${!!step1}, step2=${!!step2}）`,
+      );
+      return failures;
+    }
+    const r = (el) => el.getBoundingClientRect();
+    // 严格从上到下：user1 -> step1 -> reply1 -> user2 -> reply2 -> step2
+    const seq = [
+      ["user1", users[0]],
+      ["step1", step1],
+      ["reply1", assistants[0]],
+      ["user2", users[1]],
+      ["reply2", assistants[1]],
+      ["step2", step2],
+    ];
+    for (let i = 0; i < seq.length - 1; i++) {
+      const [na, a] = seq[i];
+      const [nb, b] = seq[i + 1];
+      if (r(a).bottom > r(b).top + 2) {
+        failures.push(
+          `时间线错序或重叠：${na}(bottom=${Math.round(r(a).bottom)}) 未在 ${nb}(top=${Math.round(r(b).top)}) 上方`,
+        );
+      }
+    }
+    // 成功步骤默认折叠，点展开后出现输出且不撑出横向溢出
+    if (document.querySelector('[data-testid="ai-plan-result-step-1"]')) {
+      failures.push("已成功执行的命令卡默认未收起");
+    }
+    const toggle1 = document.querySelector('[data-testid="ai-plan-toggle-step-1"]');
+    if (!toggle1) {
+      failures.push("已成功执行的命令卡缺少展开切换钮");
+    } else {
+      toggle1.click();
+      await new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(res)));
+      if (!document.querySelector('[data-testid="ai-plan-result-step-1"]')) {
+        failures.push("点击展开后未显示执行结果");
+      }
+      toggle1.click();
+      await new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(res)));
+    }
+    // 待确认卡的执行钮必须可见可点
+    const run2 = document.querySelector('[data-testid="ai-plan-run-step-2"]');
+    if (!run2) {
+      failures.push("待确认命令卡缺少执行按钮");
+    } else {
+      const rb = r(run2);
+      const hit = document.elementFromPoint(rb.left + rb.width / 2, rb.top + rb.height / 2);
+      if (!hit || !(hit === run2 || run2.contains(hit))) {
+        failures.push("待确认命令卡的执行按钮点不到（被遮挡或越出可视区）");
+      }
+    }
+    // 用户气泡与 AI 气泡必须左右分栏且底色可辨（2026-12-01 用户要求：类似微信聊天区分双方）
+    const u0 = r(users[0]);
+    const a0 = r(assistants[0]);
+    const tr = r(thread);
+    if (u0.left <= a0.left + 8) {
+      failures.push(
+        `用户气泡未靠右区分（user.left=${Math.round(u0.left)}, ai.left=${Math.round(a0.left)}）`,
+      );
+    }
+    if (tr.right - u0.right > 24) {
+      failures.push(
+        `用户气泡未贴右侧（距对话右缘 ${Math.round(tr.right - u0.right)}px）`,
+      );
+    }
+    const uBg = getComputedStyle(users[0]).backgroundColor;
+    const aBg = getComputedStyle(assistants[0]).backgroundColor;
+    if (uBg === aBg) {
+      failures.push(`用户气泡与 AI 气泡底色相同（${uBg}），无法区分`);
+    }
+    // 风险等级徽章不得被挤成竖排多行（2026-12-01 截图自查抓到紧凑行里「需确认」三字竖排）
+    for (const badge of document.querySelectorAll(".ai-exec-card .ai-level")) {
+      const bb = r(badge);
+      if (bb.height > 28) {
+        failures.push(`风险等级徽章高度 ${Math.round(bb.height)}px > 28px（被挤成多行竖排）`);
+      }
+    }
+    if (document.documentElement.scrollWidth > window.innerWidth + 1) {
+      failures.push(
+        `横向溢出：内容宽 ${document.documentElement.scrollWidth} > 视口 ${window.innerWidth}`,
+      );
     }
     return failures;
   },

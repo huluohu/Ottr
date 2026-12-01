@@ -246,16 +246,33 @@
   /* flex 列里默认可收缩 → 气泡被压扁、内容溢出；保持自然高度。 */
   flex: none;
 }
+/* 对话气泡左右分栏（2026-12-01 用户反馈：类似微信聊天一眼分出用户与 AI）：
+   用户消息靠右对齐 + 主题强调浅底气泡 + 右下微收圆角；
+   AI 回复靠左对齐 + 中性浮起底气泡 + 左下微收圆角；
+   工具调用保持左侧虚线小签——三类角色方向、底色、边框三重区隔。 */
 .ai-bubble-user {
-  background: var(--surface-raised);
-  color: var(--fg-muted);
+  align-self: flex-end;
+  max-width: 85%;
+  background: color-mix(in srgb, var(--color-accent) 18%, var(--surface-raised));
+  border: 1px solid color-mix(in srgb, var(--color-accent-border) 38%, transparent);
+  border-bottom-right-radius: var(--radius-sm);
+  color: var(--color-fg);
   white-space: pre-wrap;
 }
 .ai-bubble-assistant {
-  background: transparent;
+  align-self: flex-start;
+  max-width: 94%;
+  background: var(--surface-raised);
+  border: 1px solid var(--border-subtle);
+  border-bottom-left-radius: var(--radius-sm);
   color: var(--color-fg);
-  padding-left: 0;
-  padding-right: 0;
+}
+.ai-bubble-assistant .ai-answer-text code {
+  background: var(--color-surface);
+  border: 1px solid var(--border-subtle);
+}
+.ai-bubble-assistant .ai-codeblock {
+  background: var(--color-surface);
 }
 /* 工具调用气泡（2026-11-13 用户报障「区分不出来用户提问和 AI 回复」）：
    此前与用户提问同款填充气泡 → 读起来像「用户说了这句话」。现在三类角色
@@ -420,6 +437,8 @@
   font-weight: 700;
   border-radius: var(--radius-sm);
   padding: 0 6px;
+  flex: none;
+  white-space: nowrap;
 }
 .ai-level-green {
   color: var(--color-success);
@@ -986,9 +1005,42 @@
   min-width: 0;
 }
 
-/* 计划清单（thread 内的一块，仿 .ai-tool-pending 的插法）：左边框用强调色
-   而不是 danger 红——「有计划」不是危险操作本身，危险由每步的徽章表达。 */
-.ai-plan {
+/* 内联工具调用行（2026-12-01 单一时间线整理）：只读主机工具与外部 MCP
+   工具默认收成紧凑虚线小签，点击展开看完整输出，避免大段原始日志霸占对话流。 */
+.ai-tool-inline {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  flex: none;
+}
+.ai-tool-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  cursor: pointer;
+  text-align: left;
+  font-family: inherit;
+}
+.ai-tool-toggle:hover {
+  border-color: var(--color-accent-border);
+  color: var(--color-fg);
+}
+.ai-tool-inline-body {
+  background: transparent;
+  border: none;
+  padding: 0;
+  max-width: 100%;
+  align-self: stretch;
+}
+
+/* 内联命令执行卡（2026-12-01 用户反馈：取消「上层对话 + 下层独立命令区」）：
+   每条命令直接嵌在对话时间线的发起轮次下方，靠左对齐归属 AI 动作侧。待确认/
+   执行中/失败展开展示，执行成功默认收起成紧凑一行，点右侧退出码即可展开查看。 */
+.ai-exec-card {
+  flex: none;
+  align-self: flex-start;
+  width: 94%;
+  box-sizing: border-box;
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
@@ -998,24 +1050,83 @@
   padding: var(--space-2) var(--space-3);
   background: var(--surface-raised);
 }
+.ai-exec-card[data-status="done"] {
+  border-left-color: var(--color-success);
+}
+.ai-exec-card[data-status="failed"] {
+  border-left-color: var(--color-danger);
+}
+.ai-exec-card[data-status="rejected"] {
+  border-left-color: var(--fg-muted);
+}
+.ai-exec-card.is-compact {
+  padding: var(--space-1) var(--space-2);
+  gap: var(--space-1);
+}
+.ai-exec-card-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.ai-exec-card.is-compact .ai-exec-card-head {
+  flex-wrap: nowrap;
+}
+.ai-exec-card-cmd {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  color: var(--color-fg);
+  word-break: break-all;
+  white-space: pre-wrap;
+}
+.ai-exec-card-cmd.is-ellipsized {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  word-break: normal;
+}
+.ai-exec-card-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+.ai-exec-card-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex: none;
+}
+.ai-exec-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex: none;
+  padding: 0 var(--space-1);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg-muted);
+  font-size: var(--text-2xs);
+  cursor: pointer;
+}
+.ai-exec-toggle:hover {
+  border-color: var(--border-subtle);
+  color: var(--color-fg);
+}
+.ai-exec-chevron {
+  flex: none;
+  font-size: var(--text-2xs);
+  line-height: 1;
+}
 .ai-plan-hint {
   margin: 0;
   font-size: var(--text-xs);
   color: var(--fg-muted);
-}
-.ai-plan-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-}
-.ai-plan-step {
-  display: flex;
-  align-items: baseline;
-  gap: var(--space-2);
-  flex-wrap: wrap;
 }
 /* 状态点：本步只有「已记入计划」一态——琥珀色 = 待执行（不是危险色，
    危险等级由 .ai-level 徽章承担，两个语义不混用）。 */
@@ -1028,18 +1139,11 @@
   background: var(--color-warning);
   border: 1px solid var(--color-warning);
 }
-.ai-plan-cmd {
-  flex: 1 1 auto;
-  min-width: 0;
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  color: var(--color-fg);
-  word-break: break-all;
-}
 .ai-plan-status {
   font-size: var(--text-2xs);
   color: var(--fg-muted);
   white-space: nowrap;
+  flex: none;
 }
 
 /* --- Ask Ottr 执行模式（第二步：Manual 档）待确认卡 --------------------------

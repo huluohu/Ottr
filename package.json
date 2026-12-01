@@ -2,7 +2,7 @@
   "name": "ottr",
   "private": true,
   "license": "MIT",
-  "version": "1.7.19",
+  "version": "1.7.20",
   "type": "module",
   "scripts": {
     "dev": "vite",

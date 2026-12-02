@@ -60,8 +60,8 @@ const reconnectMode = new URLSearchParams(location.search).get("reconnect");
 // scripts/capture-screenshots.mjs（Playwright 无头 Chromium，不碰真机桌面）。
 const shotMode = new URLSearchParams(location.search).get("shot");
 const shotLang = new URLSearchParams(location.search).get("lang");
-/** ?collapsed=1：主机侧栏折叠成 64px 胶囊态（2026-11-13 用户要求侧栏可折叠/
- *  展开且整体布局要适配——自动检查据此盯住两种状态的布局）。 */
+/** ?collapsed=1：主机侧栏完全收起（2026-12-02 用户裁定：折叠不再保留胶囊列，
+ *  展开钮移到图标轨——自动检查据此盯住两种状态的布局）。 */
 const sidebarCollapsed = new URLSearchParams(location.search).get("collapsed") === "1";
 interface FakeEntry { name: string; is_dir: boolean; size: number; mode: number; mtime: number }
 const dir = (name: string): FakeEntry => ({ name, is_dir: true, size: 0, mode: 0o40755, mtime: 1700000000 });
@@ -956,22 +956,24 @@ async function renderShot(): Promise<void> {
               onOpenSettings={() => {}}
               onOpenMcpSettings={() => {}}
               onOpenHistory={() => {}}
+              sidebarCollapsed={sidebarCollapsed}
+              onExpandSidebar={() => {}}
             />
-            <Sidebar
-              style={{ width: sidebarCollapsed ? 64 : 304 }}
-              collapsed={sidebarCollapsed}
-              onExpand={() => {}}
-              onCollapse={() => {}}
-              titlebarInset={false}
-              newGroupSignal={0}
-              selectedId={null}
-              onSelect={() => {}}
-              onOpen={() => {}}
-              onEdit={() => {}}
-              onAdd={() => {}}
-              onQuickConnect={() => {}}
-              onNewGroup={() => {}}
-            />
+            {!sidebarCollapsed && (
+              <Sidebar
+                style={{ width: 304 }}
+                onCollapse={() => {}}
+                titlebarInset={false}
+                newGroupSignal={0}
+                selectedId={null}
+                onSelect={() => {}}
+                onOpen={() => {}}
+                onEdit={() => {}}
+                onAdd={() => {}}
+                onQuickConnect={() => {}}
+                onNewGroup={() => {}}
+              />
+            )}
             {!sidebarCollapsed && (
               // 与 App.tsx 同款：展开态才有的拖拽分隔条（折叠时收掉）。
               <div
@@ -1192,7 +1194,7 @@ async function render() {
     return;
   }
   if (sideMode) {
-    // 胶囊态展开钮目检
+    // 展开态侧栏目检（折叠态走 ?shot=home&collapsed=1 的完全收起路径）
     const { Sidebar } = await import("./../app/Sidebar");
     const { useVaultStore } = await import("./../vault/store");
     useVaultStore.setState({
@@ -1211,9 +1213,8 @@ async function render() {
         <ThemeProvider>
           <div style={{ height: "100vh", display: "flex" }}>
             <Sidebar
-              style={{ width: 64 }}
-              collapsed
-              onExpand={() => {}}
+              style={{ width: 304 }}
+              onCollapse={() => {}}
               selectedId={null}
               onSelect={() => {}}
               onOpen={() => {}}

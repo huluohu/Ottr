@@ -598,7 +598,7 @@
       "purposeArg": "Propósito de este comando (se anota en el plan)",
       "execCommandPlan": "Ejecutar comando (modo actual: planificar; solo se registra en el plan, no se ejecuta)",
       "execCommandManual": "Ejecutar comando (modo actual: confirmar uno a uno; el comando aparece como tarjeta pendiente de confirmación y solo se ejecuta al pulsar Ejecutar)",
-      "execCommandAuto": "Ejecuta un comando (modo actual: automático; los comandos de solo lectura se ejecutan directamente, las operaciones de escritura y las formas inseguras pasan a tu confirmación, y los comandos peligrosos se rechazan)",
+      "execCommandAuto": "Ejecuta un comando (modo actual: automático; los comandos habituales se ejecutan directamente y los comandos peligrosos se rechazan)",
       "needPath": "Falta el argumento de ruta; no se ejecutó nada.",
       "needCommand": "Falta el argumento de comando; no se ejecutó nada.",
       "noScope": "No hay un ámbito de destino disponible para acceder al host.",
@@ -680,7 +680,6 @@
       "autoMaxDurationHint": "Cuánto puede durar una ronda en total antes de detenerse. 300 segundos por defecto."
     },
     "followupBlockedPending": "La entrada no está disponible: arriba hay comandos o llamadas a herramientas esperando tu confirmación.",
-    "goToPending": "Llévame allí",
     "followupPlaceholder": "Haz una pregunta de seguimiento… (Enter para enviar, Shift+Enter para salto de línea)",
     "askEntry": "Preguntar a Ottr",
     "askPlaceholder": "Pregunta lo que quieras… (Enter para enviar)",

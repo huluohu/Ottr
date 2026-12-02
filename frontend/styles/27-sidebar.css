@@ -11,7 +11,7 @@
 }
 
 /* ① 快捷连接（搜索行 2026-11-27 移除：与顶栏 ⌘K 胶囊是同一命令面板的双
- * 入口，⌘K 收口到顶栏；折叠胶囊的小搜索圆钮样式见 .capsule-search）。 */
+ * 入口，⌘K 收口到顶栏）。 */
 
 /* ①′ 主机区头部：区段标签（小、弱化）+ 右侧安静图标钮（新建主机/分组）。 */
 .sidebar-section-head {
@@ -169,108 +169,7 @@
   font-weight: 600;
 }
 
-/* --- 折叠胶囊（2026-10-16 视觉重设计 M3 ⌘\，报告 §2「主机面板可整列折叠」）---
- * 64px 恒宽悬浮胶囊：搜索圆钮（呼出 ⌘K）+ 分组圆点列（组色）+ 未读徽标。 */
-.sidebar-capsule {
-  align-items: center;
-  gap: var(--space-3);
-  padding: 10px 8px 0;
-  /* 2026-11-13：胶囊**总宽**才是 64px。此前只设了内容宽（App 侧
-     SIDEBAR_CAPSULE_WIDTH=64），而本仓库没有全局 border-box → 实际渲染
-     = 64 + 左右内边距 16 + 右边框 1 = 81px（自动布局检查实测抓到），
-     「64px 恒宽」名不副实。只给胶囊加 border-box——展开态的宽度语义
-     （拖拽条按内容宽计量）不动，免得拖拽手感差一截。 */
-  box-sizing: border-box;
-}
-.capsule-search {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 36px;
-  height: 36px;
-  padding: 0;
-  border-radius: var(--radius-pill);
-  color: var(--fg-muted);
-}
-.capsule-search:hover {
-  background: var(--surface-raised);
-  color: var(--color-fg);
-}
-.capsule-hosts {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: var(--space-2);
-  padding: var(--space-1) 0;
-}
-.capsule-dot {
-  flex: none;
-  width: 10px;
-  height: 10px;
-  border-radius: var(--radius-pill);
-  /* 组色直出（vault 数据面）；无色组 = 默认描边空心点 */
-  background: var(--fg-muted);
-}
-.capsule-dot-plain {
-  background: transparent;
-  border: 1.5px dashed var(--fg-muted);
-}
-.capsule-spacer {
-  flex: none;
-}
-/* 胶囊态展开钮（2026-10-20 用户反馈：折叠后无任何可点展开入口） */
-.capsule-expand {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 36px;
-  height: 32px;
-  padding: 0;
-  border-radius: var(--radius-pill);
-  color: var(--fg-muted);
-  font-size: var(--text-lg);
-  line-height: 1;
-}
-.capsule-expand:hover {
-  background: var(--surface-raised);
-  color: var(--color-fg);
-}
-.capsule-unread {
-  position: relative;
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 36px;
-  height: 36px;
-  padding: 0;
-  border: none;
-  border-radius: var(--radius-lg);
-  background: none;
-  color: var(--fg-muted);
-  cursor: pointer;
-}
-.capsule-unread:hover {
-  background: var(--surface-raised);
-  color: var(--color-fg);
-}
-.capsule-unread-badge {
-  position: absolute;
-  top: 1px;
-  right: 0;
-  min-width: 15px;
-  height: 15px;
-  padding: 0 4px;
-  border-radius: var(--radius-pill);
-  background: var(--color-danger);
-  color: var(--color-on-danger);
-  font-size: var(--text-2xs);
-  line-height: 15px;
-  font-weight: 700;
-  text-align: center;
-}
+/* --- 折叠胶囊（已退役，2026-12-02 用户裁定）---
+ * 折叠 = 完全收起：App 层折叠时不再挂载侧栏（旧 64px 胶囊列整段删除），
+ * 展开入口移到图标轨（30-icon-rail.css 的 .rail-btn，testid rail-expand-sidebar）。
+ * 本文件不再有任何折叠态样式；展开态的折叠入口（.sidebar-collapse-btn）保留。 */

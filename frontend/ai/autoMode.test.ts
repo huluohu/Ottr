@@ -16,6 +16,7 @@ import type { ChatDelta, ChatRequest, ToolCall } from "./provider";
 import i18n from "../i18n";
 import { useAiStore, type AskRequest, type SessionAiState } from "./aiStore";
 import { useSessionStore, type Session } from "../session/SessionStore";
+import { registerTerminalEcho, unregisterTerminalEcho } from "../terminal/terminalEcho";
 
 /** 每轮 provider 的产出脚本（按轮次索引）。 */
 let script: (turn: number, req: ChatRequest) => ChatDelta[] = () => [{ text: "最终回答" }];
@@ -425,6 +426,54 @@ describe("auto 档：执行护栏", () => {
     expect(toolTurns.some((t) => t.content.includes(i18n.t("ai.auto.stepLimitReached", { count: 1 })))).toBe(
       true,
     );
+  });
+});
+
+describe("终端同步回显（2026-12-01 2A）", () => {
+  it("自动执行的命令同步回显到绑定终端，红档拒绝不回显", async () => {
+    const chunks: string[] = [];
+    registerTerminalEcho("pane-a", (d) => chunks.push(d));
+    try {
+      execResult = {
+        outcome: {
+          executed: true,
+          planned: false,
+          stepId: "step-1",
+          message: "auto mode executed the command",
+          result: {
+            executed: true,
+            stepId: "step-1",
+            exitCode: 0,
+            stdout: "updated latest\n",
+            stderr: "",
+            truncated: false,
+            timedOut: false,
+            message: "command completed successfully (exit code 0)",
+          },
+        },
+      };
+      script = execScript("sed -i '3s|old|latest|' docker-compose.yml && head -n 3 docker-compose.yml");
+      useAiStore.getState().openAsk(ASK_A);
+      useAiStore.getState().setMode("pane-a", "auto");
+      await useAiStore.getState().run("pane-a", "改成 latest");
+      await vi.waitFor(() => expect(slice()?.status).toBe("done"));
+
+      const joined = chunks.join("");
+      expect(joined).toContain("[AI]");
+      expect(joined).toContain("$ sed -i '3s|old|latest|' docker-compose.yml && head -n 3 docker-compose.yml");
+      expect(joined).toContain("updated latest");
+      expect(joined).toContain("[AI] exit 0");
+
+      // 红档拒绝：不往终端回显假的执行记录
+      chunks.length = 0;
+      execResult = { error: "AI exec rejected: blocked by the auto-mode safety rules" };
+      script = execScript("rm -rf /");
+      await useAiStore.getState().run("pane-a", "删根");
+      await vi.waitFor(() => expect(slice()?.status).toBe("done"));
+      expect(chunks).toHaveLength(0);
+    } finally {
+      unregisterTerminalEcho("pane-a");
+    }
   });
 });
 

@@ -598,7 +598,7 @@
       "purposeArg": "이 명령의 목적(계획 목록에 기록됩니다)",
       "execCommandPlan": "명령 실행(현재 계획 모드: 계획에만 기록되고 실제로 실행되지 않습니다)",
       "execCommandManual": "명령 실행(현재 하나씩 확인: 명령이 확인 대기 카드로 표시되며, 「실행」을 눌러야 실제로 실행됩니다)",
-      "execCommandAuto": "명령 실행(현재 모드: 자동. 읽기 전용 명령은 바로 실행되고, 쓰기 작업과 안전하지 않은 형태는 확인 대기로 낮아지며, 위험한 명령은 즉시 거부됩니다)",
+      "execCommandAuto": "명령 실행(현재 모드: 자동. 위험한 명령은 즉시 거부되며, 일반 명령은 바로 자동 실행됩니다)",
       "needPath": "경로 인자가 없어 실행하지 않았습니다.",
       "needCommand": "명령 인자가 없어 실행하지 않았습니다.",
       "noScope": "사용할 수 있는 대상 범위가 없어 호스트에 접근할 수 없습니다.",
@@ -680,7 +680,6 @@
       "autoMaxDurationHint": "한 라운드가 총 얼마나 실행될 수 있는지입니다(도달하면 정지). 기본값 300초."
     },
     "followupBlockedPending": "지금은 입력할 수 없습니다: 위에 확인 대기 중인 명령이나 도구 호출이 있습니다.",
-    "goToPending": "그리로 이동",
     "followupPlaceholder": "추가 질문… (Enter로 전송, Shift+Enter로 줄바꿈)",
     "askEntry": "Ottr에게 묻기",
     "askPlaceholder": "무엇이든 물어보세요… (Enter로 전송)",

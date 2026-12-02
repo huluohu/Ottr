@@ -87,6 +87,7 @@ import {
 } from "../session/aiTarget";
 import { useSessionStore } from "../session/SessionStore";
 import { useVaultLockStore } from "../security/VaultLockStore";
+import { echoAiExecResult, echoAiExecStart } from "../terminal/terminalEcho";
 
 /** SessionStore 全量切片 → isAiTargetLive 的入参面（纯函数不拖多余字段）。 */
 function sessionFocusState(): AiFocusState {
@@ -1403,6 +1404,11 @@ export const useAiStore = create<AiStore>((set, get) => {
                   plan: upsertPlanStep(get().sessions[sessionId]?.plan, step),
                 });
               }
+              // 2A（2026-12-01）：自动档真实执行过的命令同步回显到绑定终端。
+              if (!out.deferred && (step.status === "done" || step.status === "failed")) {
+                echoAiExecStart(sessionId, step.command);
+                echoAiExecResult(sessionId, step.result ?? { exitCode: null });
+              }
             }
             if (!alive()) {
               rescueStrandedRun(sessionId, ac, runId);
@@ -2542,12 +2548,10 @@ export const useAiStore = create<AiStore>((set, get) => {
           });
           content = i18n.t("ai.plan.rearmFailed", { error: rearmError });
         } else {
+          // 2A（2026-12-01）：手动确认执行开始前先把命令回显到左侧绑定终端。
+          echoAiExecStart(sessionId, step.command);
           try {
             const res = await aiSessionApi.runStep(scopeId, execStepId, execActionId);
-            if (!isCurrent()) {
-              discard();
-              return;
-            }
             const exitCode = res.exitCode ?? null;
             // 退出码非 0 = 步骤失败；**无退出码**（被信号杀掉 / 超时）同样算
             // 失败（null !== 0）。
@@ -2559,6 +2563,11 @@ export const useAiStore = create<AiStore>((set, get) => {
               truncated: res.truncated === true,
               timedOut: res.timedOut === true,
             };
+            echoAiExecResult(sessionId, result);
+            if (!isCurrent()) {
+              discard();
+              return;
+            }
             patchPlanStep(sessionId, liveStepId, { status: failed ? "failed" : "done", result });
             // ★ 回灌给模型的内容要带**后端摘要**（`res.message`）：它区分
             // 「超时被中止」「非零退出码」「无退出码」三件事——只给退出码的话，
@@ -2570,10 +2579,6 @@ export const useAiStore = create<AiStore>((set, get) => {
               stderr: res.stderr ?? "",
             });
           } catch (e) {
-            if (!isCurrent()) {
-              discard();
-              return;
-            }
             const err = e instanceof Error ? e.message : String(e);
             const result: PlanStepResult = {
               exitCode: null,
@@ -2582,6 +2587,11 @@ export const useAiStore = create<AiStore>((set, get) => {
               truncated: false,
               error: err,
             };
+            echoAiExecResult(sessionId, result);
+            if (!isCurrent()) {
+              discard();
+              return;
+            }
             patchPlanStep(sessionId, liveStepId, { status: "failed", result });
             content = i18n.t("ai.plan.runFailed", { error: err });
           }

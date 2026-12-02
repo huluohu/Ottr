@@ -252,9 +252,10 @@ describe("输入框自动聚焦（2026-11-03 真机验收抓到的缺陷）", ()
     expect(document.activeElement).toBe(input);
   });
 
-  // 2026-11-13 用户报障「AI 回复完以后，输入框怎么无法输入」：此前禁用
-  // **一个字都不说**，而要处置的卡片可能已滚出可视区 → 用户只看到「灰了」。
-  it("有待确认项时：输入禁用 + 说清原因 + 给「带我去处置」入口", () => {
+  // 2026-11-13 用户报障「AI 回复完以后，输入框怎么无法输入」：禁用原因必须
+  // 说清。2026-12-02 起（用户反馈「对话栏底部哪来的设置」）：独立提示行+按钮
+  // 撤掉，原因直接写进输入框占位符。
+  it("有待确认项时：输入禁用 + 禁用原因写进占位符（无独立提示行/按钮）", () => {
     reset(REQ, {
       status: "idle",
       pendingToolCalls: [
@@ -264,9 +265,9 @@ describe("输入框自动聚焦（2026-11-03 真机验收抓到的缺陷）", ()
     render(<DiagnosePanel sessionId="tab-1" onOpenSettings={() => {}} />);
     const input = screen.getByTestId("ai-followup-input") as HTMLTextAreaElement;
     expect(input.disabled).toBe(true);
-    const hint = screen.getByTestId("ai-followup-blocked-hint");
-    expect(hint.textContent && hint.textContent.length).toBeGreaterThan(0);
-    expect(screen.getByTestId("ai-followup-goto-pending")).toBeTruthy();
+    expect(input.placeholder).toContain("待你确认");
+    expect(screen.queryByTestId("ai-followup-blocked-hint")).toBeNull();
+    expect(screen.queryByTestId("ai-followup-goto-pending")).toBeNull();
   });
 
   it("没有待处置项时：不显示禁用原因提示（不添多余提示）", () => {

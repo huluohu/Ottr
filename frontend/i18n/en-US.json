@@ -598,7 +598,7 @@
       "purposeArg": "Purpose of this command (noted in the plan)",
       "execCommandPlan": "Run a command (current mode: plan; it is only recorded in the plan and never executed)",
       "execCommandManual": "Run a command (current mode: confirm each; the command appears as a card awaiting your confirmation and runs only after you click Run)",
-      "execCommandAuto": "Run a command (current mode: auto; read-only commands run directly, write operations and unsafe forms are downgraded to your confirmation, dangerous commands are rejected outright)",
+      "execCommandAuto": "Run a command (current mode: auto; regular commands run directly, while dangerous commands are rejected outright)",
       "needPath": "Missing the path argument; nothing was run.",
       "needCommand": "Missing the command argument; nothing was run.",
       "noScope": "No target scope is available, so the host cannot be reached.",
@@ -680,7 +680,6 @@
       "autoMaxDurationHint": "How long one round may run in total before it stops. Default 300 seconds."
     },
     "followupBlockedPending": "Input is unavailable for now: there are commands or tool calls above waiting for your confirmation.",
-    "goToPending": "Take me there",
     "followupPlaceholder": "Ask a follow-up… (Enter to send, Shift+Enter for a new line)",
     "askEntry": "Ask Ottr",
     "askPlaceholder": "Ask anything… (Enter to send)",

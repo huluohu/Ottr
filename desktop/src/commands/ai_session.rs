@@ -1433,12 +1433,10 @@ async fn auto_exec_scope(
             verdict.reason
         ));
     }
-    // 只读白名单与写操作 → 放行；逃逸形态/未知命令 → 降级。
-    let auto_approved = !matches!(
-        verdict.class,
-        AiCommandClass::Escape | AiCommandClass::Unknown
-    );
-    // 判定结论（登记时的快照；执行前会**复核**——授权/分级都可能在此后变化）。
+    // 2026-12-01 用户裁定（1A）：用户主动切到「自动执行」后，除不可逆的高危
+    // 灾难命令（Red）继续硬拦外，其余常规运维命令（含管道、&&、重定向、sed、
+    // 脚本及未入白名单的工具）全部直接自动执行，不再频繁降级打断。
+    // 判定结论（登记时的快照；执行前会**复核**——防止分类结果发生漂移）。
     let auto_verdict = AutoVerdict {
         class: verdict.class.clone(),
         category: match verdict.class {
@@ -1448,26 +1446,6 @@ async fn auto_exec_scope(
     };
     // 一次性消费 actionId（登记之前 claim——同款纪律）。
     state.ai_scopes.claim_action(entry, action_id)?;
-    if !auto_approved {
-        // 降级：登记成 **manual 档**步骤（用户点「执行」才真跑）。
-        // **不落**自动档的判定结论：降级后走的是**手动档语义**——用户点
-        // 「执行」本身就是授权 ✅。
-        let step_id =
-            register_plan_step(entry, action_id, command, AiExecMode::Manual, false, None)?;
-        // 授权类别降级随授权表移除（2026-11-29）：降级只剩逃逸形态/未知命令。
-        let reason = format!("{}: downgraded to confirmation", verdict.reason);
-        return Ok(AiScopeExecOutcome {
-            executed: false,
-            planned: true,
-            step_id,
-            message: format!(
-                "auto mode downgraded this command to manual confirmation ({reason}) — \
-                 it has NOT been executed"
-            ),
-            result: None,
-            downgrade_reason: Some(reason),
-        });
-    }
     // 5. **后端护栏**（步数 / 单轮总时长）：护栏写在「前端数一下」等于没有
     //    护栏——前端那份只是提前止损，后端才是最后一道闸。
     check_auto_guardrails(entry, vault)?;
@@ -1815,6 +1793,12 @@ fn reverify_auto_verdict(
         );
     }
     let now = classify_command(command);
+    if matches!(now.class, AiCommandClass::Red) {
+        return Err(format!(
+            "AI run rejected: blocked by the auto-mode safety rules ({})",
+            now.reason
+        ));
+    }
     if now.class != verdict.class {
         return Err(format!(
             "AI run rejected: the command's classification changed since it was registered \
@@ -3193,34 +3177,42 @@ mod tests {
         );
     }
 
-    /// **逃逸形态 → 降级为逐条确认**（不执行；登记成 manual 档步骤）。
+    /// **组合命令 / sed / 重定向 → 自动执行**（2026-12-01 用户裁定 1A：
+    /// 切到「自动执行」后只拦高危灾难命令 Red，常规运维命令含 `&&` / `|` /
+    /// `sed` / 重定向全部直接自动执行，不再频繁降级打断）。
     #[tokio::test]
-    async fn auto_mode_downgrades_escape_forms_to_confirmation() {
+    async fn auto_mode_executes_escape_forms_directly() {
         let f = Fixture::new();
         let host_id = make_host(&f);
         let ssh = f.ssh(Some(host_id), "user").await;
         let scope = f.open(f.target(&ssh.id, AiSessionKind::Ssh, Some(host_id)));
+        let cmd = "sed -i '3s|beta|latest|' /opt/app/docker-compose.yml && sed -n '1,6p' /opt/app/docker-compose.yml";
         let outcome = f
+            .exec(&scope, "action-1", cmd, AiExecMode::Auto)
+            .await
+            .unwrap();
+        assert!(
+            outcome.executed,
+            "非红档的 sed/&& 组合命令在自动模式下应直接执行"
+        );
+        assert!(outcome.downgrade_reason.is_none());
+        let outcome2 = f
             .exec(
                 &scope,
-                "action-1",
+                "action-2",
                 "cat /etc/passwd > /tmp/x",
                 AiExecMode::Auto,
             )
             .await
             .unwrap();
-        assert!(!outcome.executed, "逃逸形态不得自动执行");
-        assert!(outcome.planned);
-        assert!(
-            outcome.downgrade_reason.is_some(),
-            "降级必须说明原因: {:?}",
-            outcome.downgrade_reason
+        assert!(outcome2.executed, "普通文件重定向在自动模式下应直接执行");
+        assert_eq!(
+            *ssh.execs.lock().unwrap(),
+            vec![cmd.to_string(), "cat /etc/passwd > /tmp/x".to_string()]
         );
-        assert_eq!(ssh.execs.lock().unwrap().len(), 0, "降级路径零执行");
     }
 
-    /// **写操作 → 自动执行**（2026-11-29 用户裁定授权表移除：写操作不再
-    /// 按类别勾选放行，分级闸照常——red 拒、逃逸/未知降级）。
+    /// **写操作 → 自动执行**（2026-11-29 用户裁定授权表移除）。
     #[tokio::test]
     async fn auto_mode_executes_write_commands_directly() {
         let f = Fixture::new();
@@ -3252,9 +3244,9 @@ mod tests {
         );
     }
 
-    /// **未识别的命令 → 降级**（不认识 = 不放行）。
+    /// **未入白名单的常规命令 → 自动执行**（2026-12-01 1A：只要不是 Red 即放行）。
     #[tokio::test]
-    async fn auto_mode_downgrades_unknown_commands() {
+    async fn auto_mode_executes_unknown_commands_directly() {
         let f = Fixture::new();
         let host_id = make_host(&f);
         let ssh = f.ssh(Some(host_id), "user").await;
@@ -3263,9 +3255,12 @@ mod tests {
             .exec(&scope, "action-1", "frobnicate --all", AiExecMode::Auto)
             .await
             .unwrap();
-        assert!(!outcome.executed);
-        assert!(outcome.downgrade_reason.is_some());
-        assert_eq!(ssh.execs.lock().unwrap().len(), 0);
+        assert!(outcome.executed);
+        assert!(outcome.downgrade_reason.is_none());
+        assert_eq!(
+            *ssh.execs.lock().unwrap(),
+            vec!["frobnicate --all".to_string()]
+        );
     }
 
     /// **本地会话 → 拒绝**（本地不给 AI 执行权；自动档也不例外）。
@@ -3282,34 +3277,19 @@ mod tests {
         assert!(local.lock().unwrap().is_empty());
     }
 
-    /// **降级路径产出的步骤可以在手动档执行**（降级不是死路：用户点「执行」
-    /// 就真跑——那正是「降级为逐条确认」的定义）。
+    /// **组合命令里夹带红档 → 依然硬拦**（1A 放行逃逸形态，绝不放松 Red 硬拦）。
     #[tokio::test]
-    async fn auto_mode_downgraded_step_runs_after_user_confirmation() {
+    async fn auto_mode_still_blocks_red_commands_inside_chains() {
         let f = Fixture::new();
         let host_id = make_host(&f);
         let ssh = f.ssh(Some(host_id), "user").await;
         let scope = f.open(f.target(&ssh.id, AiSessionKind::Ssh, Some(host_id)));
-        // 逃逸形态 → 降级（写命令已直接放行，降级面用逃逸形态构造）
-        let outcome = f
-            .exec(
-                &scope,
-                "action-1",
-                "cat /etc/passwd > /tmp/x",
-                AiExecMode::Auto,
-            )
+        let err = f
+            .exec(&scope, "action-1", "echo ok && rm -rf /", AiExecMode::Auto)
             .await
-            .unwrap();
-        assert!(!outcome.executed);
-        let result = f
-            .run_step(&scope, &outcome.step_id, "action-1", Duration::from_secs(5))
-            .await
-            .unwrap();
-        assert!(result.executed);
-        assert_eq!(
-            *ssh.execs.lock().unwrap(),
-            vec!["cat /etc/passwd > /tmp/x".to_string()]
-        );
+            .unwrap_err();
+        assert!(err.contains("safety rules"), "{err}");
+        assert_eq!(ssh.execs.lock().unwrap().len(), 0, "夹带红档必须零执行");
     }
 
     /// **后端护栏**：单轮自动执行次数到上限 → 拒（护栏不能只在前端数）。

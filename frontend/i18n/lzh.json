@@ -597,7 +597,7 @@
       "purposeArg": "此命令之由（將書入計劃）",
       "execCommandPlan": "行命令（今為籌劃式：只登記入計劃，弗真行）",
       "execCommandManual": "行命令（今為逐確認：命令將現為待確認之卡，待汝點「行」乃真行）",
-      "execCommandAuto": "執行命令（目前為自動模式：唯讀命令徑自執行；寫操作與不安全形態降為待你確認；危險命令徑自拒絕）",
+      "execCommandAuto": "執行命令（目前為自動模式：除大危之令徑自拒絕外，常令皆徑自執行）",
       "needPath": "缺路徑之參，未行。",
       "needCommand": "缺命令之參，未行。",
       "noScope": "今無可用之目標域，不能訪主機。",
@@ -679,7 +679,6 @@
       "autoMaxDurationHint": "一輪至多跑幾時，到點即止。缺省 300 秒。"
     },
     "followupBlockedPending": "輸入暫不可用：上尚有待汝確認之命令或工具調用。",
-    "goToPending": "引我去處置",
     "followupPlaceholder": "追問…（Enter 呈上，Shift+Enter 換行）",
     "askEntry": "問 Ottr",
     "askPlaceholder": "問何事…（Enter 呈上）",

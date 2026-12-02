@@ -323,22 +323,11 @@ export function DiagnosePanel({
     planSteps.some((step) => step.status === "executing");
 
   /** 有待处置的项（待确认的工具调用 / 待确认的执行步骤）——输入因此禁用。
-   *  2026-11-13 用户报障「AI 回复完以后，输入框怎么无法输入」：此前禁用
-   *  **一个字都不说**，而要处置的卡片可能已滚出可视区 → 用户只看到「灰了」。
-   *  现在：说清原因 + 给一个「带我去处置」的入口（滚到那张卡）。 */
+   *  2026-11-13 用户报障「AI 回复完以后，输入框怎么无法输入」：禁用原因
+   *  必须说清。2026-12-02 起原因直接写进输入框占位符（独立提示行+按钮
+   *  被用户当成无关的设置区块）——占位符文案承载同一句 i18n。 */
   const pendingBlocking =
     pendingToolCalls.length > 0 || awaitingSteps.length > 0;
-  const scrollToPending = () => {
-    const el = threadRef.current;
-    if (!el) return;
-    const target =
-      el.querySelector('[data-testid="ai-tool-pending"]') ??
-      el.querySelector('.ai-exec-card[data-awaiting="true"]') ??
-      el.querySelector('.ai-exec-card[data-status="planned"]');
-    if (target instanceof HTMLElement) {
-      target.scrollIntoView({ block: "center", behavior: "smooth" });
-    }
-  };
 
   // **输入框自动聚焦**（2026-11-03 真机验收抓到的缺陷）：面板打开后焦点仍
   // 留在终端的 xterm textarea —— 用户以为在面板里问，第一句话却被**打进
@@ -984,22 +973,11 @@ export function DiagnosePanel({
           Enter 提交 / Shift+Enter 换行；运行中禁用输入（避免并发轮）；
           **有待确认的工具调用 / 待确认的执行步骤时同样禁用**（用户得先处置）；
           旧对话只读（重连换代）→ 输入禁用，提示另开新对话。 */}
-      {pendingBlocking && (
-        // 禁用原因必须说清（2026-11-13 用户报障「回复完输入框无法输入」：
-        // 此前只灰着不解释，用户完全无从下手）。「带我去处置」把待确认的卡
-        // 滚进可视区——它常常已被对话流顶出视野。
-        <p className="settings-hint" data-testid="ai-followup-blocked-hint" role="status">
-          {t("ai.followupBlockedPending")}
-          <button
-            type="button"
-            className="ai-return-original"
-            data-testid="ai-followup-goto-pending"
-            onClick={scrollToPending}
-          >
-            {t("ai.goToPending")}
-          </button>
-        </p>
-      )}
+      {/* 输入被待确认项挡住时不再整行堆叠提示+按钮（2026-12-02 用户反馈
+          「对话栏底部哪来的设置」：提示行+按钮像无关的设置区块，且待确认卡
+          就在对话流里一眼可见，整块提示是冗余摆设）。改为只把**禁用原因**
+          写进输入框占位符——输入框自己说明自己为什么灰着；待确认卡本身
+          就是入口（点卡片上的执行/拒绝即处置）。 */}
       <div className="ai-followup-row">
         <textarea
           className="ai-followup-input"
@@ -1012,11 +990,13 @@ export function DiagnosePanel({
               : t("ai.followupPlaceholder")
           }
           placeholder={
-            running
-              ? t("ai.interruptPlaceholder")
-              : request.kind === "ask" && messages.length === 0
-                ? t("ai.askPlaceholder")
-                : t("ai.followupPlaceholder")
+            pendingBlocking
+              ? t("ai.followupBlockedPending")
+              : running
+                ? t("ai.interruptPlaceholder")
+                : request.kind === "ask" && messages.length === 0
+                  ? t("ai.askPlaceholder")
+                  : t("ai.followupPlaceholder")
           }
           value={draft}
           disabled={inputDisabled}

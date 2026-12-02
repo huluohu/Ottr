@@ -40,6 +40,7 @@ import { registerSink, unregisterSink, resizeSession, useSessionStore, encodingN
 import { vaultHostId } from "../session/types";
 import { localList } from "../files/api";
 import { useTerminalFocus } from "./terminalFocus";
+import { registerTerminalEcho, unregisterTerminalEcho } from "./terminalEcho";
 import { useVaultStore } from "../vault/store";
 import { vaultApi } from "../vault/api";
 import { useVaultLockStore } from "../security/VaultLockStore";
@@ -492,6 +493,12 @@ export const SessionTerminal = memo(function SessionTerminal({ sessionId }: { se
       },
     });
     registerSearch(sessionId, search);
+    // 2A（2026-12-01）：AI 独立通道执行命令时同步回显命令与输出到当前终端画面。
+    // 备用屏（vim / top / less 等全屏 TUI）在场时自动跳过，绝不画花全屏界面。
+    registerTerminalEcho(sessionId, (data) => {
+      if (term.buffer?.active?.type === "alternate") return;
+      term.write(data);
+    });
 
     // T13 报错即诊：OSC133 命令边界监听（shell 集成片段发 A/C/D 标记）；
     // D;code≠0 → aiStore.onCommandFailed（ai.enabled 总开关在 store 内现读）。
@@ -722,6 +729,7 @@ export const SessionTerminal = memo(function SessionTerminal({ sessionId }: { se
       trzszRef.current = null;
       void revokeTrzsz(); // 会话关闭兜底撤销（I-1：授权不活过终端实例）
       unregisterSearch(sessionId);
+      unregisterTerminalEcho(sessionId);
       unregisterSink(sessionId);
       forgetCwd(sessionId);
       term.dispose();

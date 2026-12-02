@@ -707,47 +707,49 @@ const CHECKS = {
   },
 
   // 主机侧栏的折叠/展开两态（2026-11-13 用户要求：侧栏要能折叠/展开，整体
-  // 布局要适配）。断言两态各自该有的样子 + 两态之间不打架。
+  // 布局要适配；2026-12-02 裁定折叠 = 完全收起）。断言两态各自该有的样子。
   shell: () => {
     const failures = [];
     const sidebar = document.querySelector('[data-testid="app-sidebar"]');
     const main = document.querySelector(".main-area");
     const resizer = document.querySelector(".sidebar-resizer");
     const rail = document.querySelector(".icon-rail");
-    if (!sidebar || !main) {
-      failures.push("侧栏或主区缺失（.app-sidebar / .main-area）");
+    if (!main) {
+      failures.push("主区缺失（.main-area）");
       return failures;
     }
-    const collapsed = sidebar.getAttribute("data-collapsed") === "true";
-    const sr = sidebar.getBoundingClientRect();
+    const collapsed = sidebar == null;
+    const sr = sidebar?.getBoundingClientRect();
     const mr = main.getBoundingClientRect();
 
     if (collapsed) {
-      // 胶囊态：恒宽 64px（App 侧 SIDEBAR_CAPSULE_WIDTH）+ 无分隔条
-      if (Math.round(sr.width) !== 64) {
-        failures.push(`胶囊态宽度 ${Math.round(sr.width)}px ≠ 64px`);
-      }
+      // 完全收起态（2026-12-02 用户裁定：折叠不再保留 64px 胶囊列）：
+      // 侧栏整体不渲染，展开钮移到图标轨（锁定键正上方）。
       if (resizer) {
-        failures.push("胶囊态仍留着分隔条（拖拽条应随侧栏一起收掉）");
+        failures.push("折叠态仍留着分隔条（拖拽条应随侧栏一起收掉）");
       }
-      const expand = document.querySelector('[data-testid="sidebar-expand"]');
+      const expand = document.querySelector('[data-testid="rail-expand-sidebar"]');
       if (!expand) {
-        failures.push("胶囊态没有「展开」入口");
+        failures.push("折叠态图标轨没有「展开主机面板」入口");
       } else {
         const er = expand.getBoundingClientRect();
         if (er.width === 0 || er.height === 0) {
-          failures.push("「展开」按钮尺寸为 0（不可见）");
+          failures.push("「展开主机面板」按钮尺寸为 0（不可见）");
         } else {
           const hit = document.elementFromPoint(er.left + er.width / 2, er.top + er.height / 2);
           if (!hit || !(hit === expand || expand.contains(hit))) {
-            failures.push("「展开」按钮点不到（被别的元素挡住）");
+            failures.push("「展开主机面板」按钮点不到（被别的元素挡住）");
+          }
+          const lock = document.querySelector('[data-testid="rail-lock"]');
+          if (lock && expand.nextElementSibling !== lock) {
+            failures.push("展开钮不在锁定键正上方（两钮不相邻）");
           }
         }
       }
     } else {
-      // 展开态：宽度是用户设定值（非胶囊）+ 有分隔条 + **有可见的折叠按钮**
+      // 展开态：宽度是用户设定值 + 有分隔条 + **有可见的折叠按钮**
       if (Math.round(sr.width) <= 64) {
-        failures.push(`展开态宽度 ${Math.round(sr.width)}px ≤ 胶囊宽度（折叠态没退回来）`);
+        failures.push(`展开态宽度 ${Math.round(sr.width)}px 异常（过窄）`);
       }
       if (!resizer) {
         failures.push("展开态没有分隔条（拖拽条丢了）");
@@ -770,15 +772,24 @@ const CHECKS = {
 
     // 布局适配：主区必须紧贴侧栏右缘（无空隙），且不与图标轨重叠。
     // 只比侧栏右缘与主区左缘——分隔条用负边距（margin: 0 -3px）骑在边界上，
-    // 把它算进「占用宽度」会把判据算歪。
-    const gap = mr.left - sr.right;
-    if (Math.abs(gap) > 4) {
-      failures.push(`侧栏与主区之间有 ${Math.round(gap)}px 空隙/重叠（布局没适配）`);
-    }
-    if (rail) {
-      const rr = rail.getBoundingClientRect();
-      if (sr.left < rr.right - 2) {
-        failures.push("侧栏压住了图标轨（两栏重叠）");
+    // 把它算进「占用宽度」会把判据算歪。折叠态侧栏不存在 → 主区左缘应紧贴图标轨。
+    if (sidebar) {
+      const gap = mr.left - sr.right;
+      if (Math.abs(gap) > 4) {
+        failures.push(`侧栏与主区之间有 ${Math.round(gap)}px 空隙/重叠（布局没适配）`);
+      }
+      if (rail) {
+        const rr = rail.getBoundingClientRect();
+        if (sr.left < rr.right - 2) {
+          failures.push("侧栏压住了图标轨（两栏重叠）");
+        }
+      }
+    } else {
+      if (rail) {
+        const rr = rail.getBoundingClientRect();
+        if (mr.left < rr.right - 2) {
+          failures.push("折叠态主区压住了图标轨（两栏重叠）");
+        }
       }
     }
     return failures;

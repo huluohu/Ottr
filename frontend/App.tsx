@@ -114,12 +114,10 @@ type FormState = { mode: "new"; groupId: number | null } | { mode: "edit"; host:
 
 /** 左栏宽（裁定 #2：暂记 localStorage，settings 表落地后迁移）。 */
 const SIDEBAR_KEY = "ottr.layout.sidebarWidth";
-/** 主机面板折叠胶囊（2026-10-16 视觉重设计 M3 ⌘\）：同款 localStorage 口径。 */
+/** 主机面板折叠（⌘\；2026-12-02 裁定折叠 = 完全收起）：同款 localStorage 口径。 */
 const SIDEBAR_COLLAPSED_KEY = "ottr.layout.sidebarCollapsed";
 const SIDEBAR_MIN = 200;
 const SIDEBAR_MAX = 560;
-/** 折叠胶囊恒定宽（可拖拽域之外；展开恢复记忆宽度）。 */
-const SIDEBAR_CAPSULE_WIDTH = 64;
 /** 主区最小可用宽（图标轨 48 + 分隔条 5 之外，主区至少留这么多）。 */
 const MAIN_AREA_MIN = 420;
 
@@ -777,39 +775,42 @@ function HomeLayout() {
           onOpenSettings={() => openSettingsToPane(null)}
           onOpenMcpSettings={() => openSettingsToPane("mcp")}
           onOpenHistory={() => openModal("history")}
+          sidebarCollapsed={sidebarCollapsed}
+          onExpandSidebar={toggleSidebarCollapsed}
         />
         {/* 应用级侧栏（2026-10-10 壳层重构）：快捷连接 + 主机区（树）；
-            功能导航与设置已迁图标轨（M3）。⌓\ 折叠胶囊 = 64px 恒宽。 */}
-        <Sidebar
-          style={{ width: sidebarCollapsed ? SIDEBAR_CAPSULE_WIDTH : sidebarWidth }}
-          collapsed={sidebarCollapsed}
-          onExpand={toggleSidebarCollapsed}
-          onCollapse={toggleSidebarCollapsed}
-          newGroupSignal={newGroupSignal}
-          selectedId={selectedId}
-          onSelect={(host) => setSelectedId(host.id)}
-          // 打开主机默认进终端（2026-10-19 用户需求）：在子视图（文件/进程/
-          // 监控/插件）里双击另一台主机也回终端面——连接入口的语义是「看终端」。
-          onOpen={(host) => {
-            openTab(host);
-            openMainView("terminal");
-          }}
-          onConnect={(host) => {
-            // 右键「连接主机」（2026-10-20）：同主机多开——forceNew 跳过去重。
-            openTab(host, { forceNew: true });
-            openMainView("terminal");
-          }}
-          onEdit={(host) => {
-            setForm({ mode: "edit", host });
-            openModal("hostForm");
-          }}
-          onAdd={(groupId) => {
-            setForm({ mode: "new", groupId });
-            openModal("hostForm");
-          }}
-          onQuickConnect={() => openModal("palette")}
-          onNewGroup={() => setNewGroupSignal((n) => n + 1)}
-        />
+            功能导航与设置已迁图标轨（M3）。2026-12-02 用户裁定：折叠 = **完全
+            收起**（不再保留 64px 胶囊列），展开入口移到图标轨（锁定键上方）。 */}
+        {!sidebarCollapsed && (
+          <Sidebar
+            style={{ width: sidebarWidth }}
+            onCollapse={toggleSidebarCollapsed}
+            newGroupSignal={newGroupSignal}
+            selectedId={selectedId}
+            onSelect={(host) => setSelectedId(host.id)}
+            // 打开主机默认进终端（2026-10-19 用户需求）：在子视图（文件/进程/
+            // 监控/插件）里双击另一台主机也回终端面——连接入口的语义是「看终端」。
+            onOpen={(host) => {
+              openTab(host);
+              openMainView("terminal");
+            }}
+            onConnect={(host) => {
+              // 右键「连接主机」（2026-10-20）：同主机多开——forceNew 跳过去重。
+              openTab(host, { forceNew: true });
+              openMainView("terminal");
+            }}
+            onEdit={(host) => {
+              setForm({ mode: "edit", host });
+              openModal("hostForm");
+            }}
+            onAdd={(groupId) => {
+              setForm({ mode: "new", groupId });
+              openModal("hostForm");
+            }}
+            onQuickConnect={() => openModal("palette")}
+            onNewGroup={() => setNewGroupSignal((n) => n + 1)}
+          />
+        )}
         {!sidebarCollapsed && (
           <div
             className="sidebar-resizer"

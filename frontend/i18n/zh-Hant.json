@@ -597,7 +597,7 @@
       "purposeArg": "這條命令的目的（會寫進計劃清單）",
       "execCommandPlan": "執行命令（目前為規劃模式：只登記到計劃，不會真正執行）",
       "execCommandManual": "執行命令（目前為逐條確認：命令會以待確認卡片出現，你在卡片上點「執行」後才會真正執行）",
-      "execCommandAuto": "執行命令（目前為自動模式：唯讀命令會直接執行；寫操作與不安全形態會降級為待你確認；危險命令會被直接拒絕）",
+      "execCommandAuto": "執行命令（目前為自動模式：除高危災難命令會被拒絕外，一般命令會直接自動執行）",
       "needPath": "缺少路徑參數，未執行。",
       "needCommand": "缺少命令參數，未執行。",
       "noScope": "目前沒有可用的目標作用域，無法存取主機。",
@@ -679,7 +679,6 @@
       "autoMaxDurationHint": "一輪最多跑多久，到點即停。預設 300 秒。"
     },
     "followupBlockedPending": "輸入暫時不可用：上面還有待你確認的命令或工具呼叫。",
-    "goToPending": "帶我去處置",
     "followupPlaceholder": "追問…（Enter 送出，Shift+Enter 換行）",
     "askEntry": "問 Ottr",
     "askPlaceholder": "問點什麼…（Enter 送出）",

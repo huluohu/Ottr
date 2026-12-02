@@ -597,7 +597,7 @@
       "purposeArg": "这条命令的目的（会写进计划清单）",
       "execCommandPlan": "执行命令（当前为规划模式：只登记到计划，不会真正执行）",
       "execCommandManual": "执行命令（当前为逐条确认：命令会以待确认卡片出现，你在卡片上点「执行」后才会真正运行）",
-      "execCommandAuto": "执行命令（当前为自动模式：只读命令会直接执行；写操作与不安全形态会降级为待你确认；危险命令会被直接拒绝）",
+      "execCommandAuto": "执行命令（当前为自动模式：除高危灾难命令会被拒绝外，常规命令会直接自动执行）",
       "needPath": "缺少路径参数，未执行。",
       "needCommand": "缺少命令参数，未执行。",
       "noScope": "当前没有可用的目标作用域，无法访问主机。",
@@ -679,7 +679,6 @@
       "autoMaxDurationHint": "一轮最多跑多久，到点即停。默认 300 秒。"
     },
     "followupBlockedPending": "输入暂时不可用：上面还有待你确认的命令或工具调用。",
-    "goToPending": "带我去处置",
     "followupPlaceholder": "追问…（Enter 发送，Shift+Enter 换行）",
     "askEntry": "问 Ottr",
     "askPlaceholder": "问点什么…（Enter 发送）",

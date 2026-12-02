@@ -598,7 +598,7 @@
       "purposeArg": "Scopo di questo comando (verrà annotato nel piano)",
       "execCommandPlan": "Esegui comando (modalità corrente: pianifica; viene solo registrato nel piano, non viene eseguito)",
       "execCommandManual": "Esegui comando (modalità corrente: conferma uno a uno; il comando appare come scheda in attesa di conferma e viene eseguito solo dopo aver premuto Esegui)",
-      "execCommandAuto": "Esegui un comando (modalità corrente: automatico; i comandi di sola lettura si eseguono direttamente, le operazioni di scrittura e le forme non sicure passano alla tua conferma, i comandi pericolosi vengono rifiutati)",
+      "execCommandAuto": "Esegui un comando (modalità corrente: automatico; i comandi ordinari vengono eseguiti direttamente, mentre i comandi pericolosi vengono rifiutati)",
       "needPath": "Manca l'argomento percorso; nulla è stato eseguito.",
       "needCommand": "Manca l'argomento comando; nulla è stato eseguito.",
       "noScope": "Non è disponibile alcun ambito di destinazione per raggiungere l'host.",
@@ -680,7 +680,6 @@
       "autoMaxDurationHint": "Per quanto può durare un turno in totale prima di fermarsi. 300 secondi per impostazione predefinita."
     },
     "followupBlockedPending": "L'input non è disponibile: sopra ci sono comandi o chiamate a strumenti in attesa della tua conferma.",
-    "goToPending": "Portami lì",
     "followupPlaceholder": "Fai una domanda di follow-up… (Invio per inviare, Shift+Invio per andare a capo)",
     "askEntry": "Chiedi a Ottr",
     "askPlaceholder": "Chiedi quello che vuoi… (Invio per inviare)",

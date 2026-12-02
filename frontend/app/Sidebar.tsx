@@ -3,26 +3,18 @@
 // 底部快捷菜单已迁 app/IconRail（48px 图标轨 + Otty 球设置入口，入口从
 // 「藏」变「露」）；主机面板宽度仍由 App 侧 resizer 持有。展开态搜索行
 // 2026-11-27 移除（与顶栏 ⌘K 胶囊是同一命令面板双入口，⌘K 收口到顶栏）。
-// 折叠胶囊（⌘\，2026-10-16 M3）：整列折叠成 64px 悬浮胶囊——只显示搜索圆钮 +
-// 分组圆点（组色）+ 未读徽标；折叠态不渲染 HostTree（树交互全收起）。
+// 折叠语义（2026-12-02 用户裁定）：折叠 = **完全收起**——App 层折叠时不再
+// 挂载本组件（旧 64px 胶囊列已退役），展开入口移到图标轨（rail-expand-sidebar）。
 import { type CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
 import { HostTree, type HostTreeProps } from "../hosts/HostTree";
-import { useVaultStore } from "../vault/store";
-import { useNotifyStore } from "../notify/core";
-import { useWorkspaceStore } from "../workspace/workspaceStore";
 
 export interface SidebarProps extends HostTreeProps {
-  /** 壳层宽度（App 侧拖拽 resizer 持有；折叠胶囊态 = 64）。 */
+  /** 壳层宽度（App 侧拖拽 resizer 持有）。 */
   style?: CSSProperties;
-  /** 折叠胶囊（⌘\）：只显示搜索圆钮 + 分组圆点 + 未读徽标。 */
-  collapsed?: boolean;
-  /** 折叠态「展开」按钮回调（2026-10-20 用户反馈：胶囊态此前无任何可点的
-   *  展开入口，只能记快捷键/翻菜单）。 */
-  onExpand?: () => void;
   /** 展开态「折叠」按钮回调（2026-11-13 用户要求：菜单栏/侧栏要能折叠/
-   *  展开——此前展开态**没有任何可点的折叠入口**，只能记 ⌘\ 或翻菜单，
-   *  胶囊态却能一键展开：两个方向不对称）。 */
+   *  展开——此前展开态**没有任何可点的折叠入口**，只能记 ⌘\ 或翻菜单）。
+   *  折叠后的展开入口在图标轨（2026-12-02 裁定）。 */
   onCollapse?: () => void;
   /** macOS 融合式标题栏（2026-10-14）：顶部让出红绿灯区并铺拖拽面。
    * Win/Linux 自绘标题栏承担窗口壳，不注入。 */
@@ -31,15 +23,6 @@ export interface SidebarProps extends HostTreeProps {
   onQuickConnect: () => void;
   /** 新建分组：HostTree 分组输入展开（信号递增链）。 */
   onNewGroup: () => void;
-}
-
-function SearchIcon() {
-  return (
-    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" aria-hidden="true">
-      <circle cx="7" cy="7" r="4.4" />
-      <path d="m10.4 10.4 3 3" />
-    </svg>
-  );
 }
 
 function PlusIcon() {
@@ -59,7 +42,7 @@ function FolderPlusIcon() {
   );
 }
 
-/** 折叠图标（向左收拢的侧栏）：与胶囊态的「»」展开钮成对。 */
+/** 折叠图标（向左收拢的侧栏）：与图标轨的展开钮成对（2026-12-02 裁定）。 */
 function CollapseIcon() {
   return (
     <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -69,19 +52,8 @@ function CollapseIcon() {
   );
 }
 
-function BellIcon() {
-  return (
-    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M8 2.2a4 4 0 0 0-4 4v2.6L2.8 11h10.4L12 8.8V6.2a4 4 0 0 0-4-4Z" />
-      <path d="M6.6 13a1.5 1.5 0 0 0 2.8 0" />
-    </svg>
-  );
-}
-
 export function Sidebar({
   style,
-  collapsed = false,
-  onExpand,
   onCollapse,
   titlebarInset,
   onQuickConnect,
@@ -90,75 +62,6 @@ export function Sidebar({
   ...tree
 }: SidebarProps) {
   const { t } = useTranslation();
-  const openMainView = useWorkspaceStore((s) => s.openMainView);
-  // 折叠胶囊数据面（hooks 恒定，分支只裁渲染）：组列表（组色圆点）+ 未读。
-  const hostGroups = useVaultStore((s) => s.hostGroups);
-  const hosts = useVaultStore((s) => s.hosts);
-  const unread = useNotifyStore((s) => s.unread);
-  const hasUngrouped = hosts.some((h) => h.group_id == null);
-
-  if (collapsed) {
-    return (
-      <aside
-        className="sidebar sidebar-v2 sidebar-capsule"
-        style={style}
-        data-testid="app-sidebar"
-        data-collapsed="true"
-      >
-        {titlebarInset && (
-          <div className="titlebar-inset" data-tauri-drag-region aria-hidden="true" />
-        )}
-        <button
-          type="button"
-          className="capsule-search"
-          data-testid="sidebar-search"
-          title={t("sidebar.search")}
-          aria-label={t("sidebar.search")}
-          onClick={onQuickConnect}
-        >
-          <SearchIcon />
-        </button>
-        {/* 组圆点列（组色；未分组桶有主机时补一枚墨点）。悬浮 title 报组名。 */}
-        <div className="capsule-hosts" data-testid="sidebar-capsule-hosts">
-          {hostGroups.map((g) => (
-            <span
-              key={g.id}
-              className="capsule-dot"
-              title={g.name}
-              style={g.color ? { background: g.color } : undefined}
-            />
-          ))}
-          {hasUngrouped && <span className="capsule-dot capsule-dot-plain" title={t("hostTree.ungrouped")} />}
-        </div>
-        <div className="capsule-spacer" aria-hidden />
-        {onExpand && (
-          <button
-            type="button"
-            className="capsule-expand"
-            data-testid="sidebar-expand"
-            title={t("sidebar.expand")}
-            aria-label={t("sidebar.expand")}
-            onClick={onExpand}
-          >
-            »
-          </button>
-        )}
-        {unread > 0 && (
-          <button
-            type="button"
-            className="capsule-unread"
-            data-testid="sidebar-unread"
-            title={t("nav.notifications")}
-            aria-label={t("nav.notifications")}
-            onClick={() => openMainView("notifications")}
-          >
-            <BellIcon />
-            <span className="capsule-unread-badge">{unread > 99 ? "99+" : unread}</span>
-          </button>
-        )}
-      </aside>
-    );
-  }
 
   return (
     <aside className="sidebar sidebar-v2" style={style} data-testid="app-sidebar">

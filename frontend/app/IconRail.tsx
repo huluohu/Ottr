@@ -33,6 +33,10 @@ export interface IconRailProps {
   /** 历史/回放面板（⌘R 同一面板；2026-10-18 自会话区迁入 Otty 弹层——
    * 历史命令/会话纪要/录制回放是全局功能，不属于会话面板）。 */
   onOpenHistory: () => void;
+  /** 主机侧栏处于折叠态（2026-12-02 用户裁定：折叠 = 完全收起，无胶囊列）
+   *  → 图标轨补一枚「展开主机面板」钮（锁定键正上方）。 */
+  sidebarCollapsed?: boolean;
+  onExpandSidebar?: () => void;
 }
 
 function OverviewIcon() {
@@ -150,6 +154,17 @@ function LockIcon() {
   );
 }
 
+function PanelExpandIcon() {
+  // 面板展开（Lucide「panel-left-open」语义）：侧栏从左缘滑出。
+  return (
+    <svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="1.6" y="2.6" width="12.8" height="10.8" rx="1.8" />
+      <path d="M6.2 2.6v10.8" />
+      <path d="M9.6 6.2 12 8l-2.4 1.8" />
+    </svg>
+  );
+}
+
 function ShuffleIcon() {
   // Lucide「shuffle」双向交换——端口转发（本地↔远端通道）语义。
   return (
@@ -235,7 +250,7 @@ function updateTitle(
 // 主题快切序 = THEME_IDS 派生（registry 单源，手写清单已退役——forest 曾漏插）。
 const THEME_CYCLE: readonly ThemeMode[] = THEME_IDS;
 
-export function IconRail({ titlebarInset, onOpenCredentials, onOpenSettings, onOpenMcpSettings, onOpenHistory }: IconRailProps) {
+export function IconRail({ titlebarInset, onOpenCredentials, onOpenSettings, onOpenMcpSettings, onOpenHistory, sidebarCollapsed, onExpandSidebar }: IconRailProps) {
   const { t } = useTranslation();
   const mainView = useWorkspaceStore((s) => s.mainView);
   const openMainView = useWorkspaceStore((s) => s.openMainView);
@@ -453,6 +468,21 @@ export function IconRail({ titlebarInset, onOpenCredentials, onOpenSettings, onO
           ) : (
             <span className="rail-update-dot" aria-hidden />
           )}
+        </button>
+      )}
+      {/* 展开主机面板（2026-12-02 用户裁定：折叠 = 完全收起，不再有胶囊列）：
+          展开入口移到图标轨，锁定键正上方。仅折叠态渲染（展开态由侧栏自带的
+          折叠钮负责，两边不重复出钮）。 */}
+      {sidebarCollapsed && onExpandSidebar && (
+        <button
+          type="button"
+          className="rail-btn"
+          data-testid="rail-expand-sidebar"
+          title={t("sidebar.expand")}
+          aria-label={t("sidebar.expand")}
+          onClick={onExpandSidebar}
+        >
+          <PanelExpandIcon />
         </button>
       )}
       {/* 锁定（2026-10-16 用户需求：控制中心旁的锁定入口）——立即锁库，

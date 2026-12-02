@@ -182,6 +182,26 @@ describe("IconRail（48px 图标轨）", () => {
     expect(useOttyStore.getState().current).toBe("update");
   });
 
+  // 2026-12-02 用户裁定：折叠 = 完全收起（无胶囊列）——展开入口移到图标轨，
+  // 锁定键正上方；展开态不渲染（侧栏自带的折叠钮负责收回）。
+  it("侧栏折叠态：展开主机面板钮渲染在锁定键正上方；点击回调；展开态不渲染", () => {
+    const onExpandSidebar = vi.fn();
+    renderRail({ sidebarCollapsed: true, onExpandSidebar });
+    const expand = screen.getByTestId("rail-expand-sidebar");
+    expect(expand.getAttribute("title")).toBe(i18n.t("sidebar.expand"));
+    // 与锁定钮相邻（展开钮在锁定键正上方）
+    expect(expand.nextElementSibling).toBe(screen.getByTestId("rail-lock"));
+    fireEvent.click(expand);
+    expect(onExpandSidebar).toHaveBeenCalledTimes(1);
+    cleanup();
+    renderRail({ sidebarCollapsed: false, onExpandSidebar });
+    expect(screen.queryByTestId("rail-expand-sidebar")).toBeNull();
+    cleanup();
+    // 未接回调时不渲染（点了没反应的钮不出现）
+    renderRail({ sidebarCollapsed: true });
+    expect(screen.queryByTestId("rail-expand-sidebar")).toBeNull();
+  });
+
   it("更新钮贯穿全程：有新版/下载中/已装/失败均在场并换信号，闲置、已最新、便携版隐藏", () => {
     renderRail();
     expect(screen.queryByTestId("rail-update")).toBeNull(); // idle

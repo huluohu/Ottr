@@ -1073,6 +1073,15 @@
 .ai-exec-card.is-compact .ai-exec-card-head {
   flex-wrap: nowrap;
 }
+/* 待确认/执行中长命令换行时，保持状态点与命令首行水平对齐，不把命令挤到下一行。 */
+.ai-exec-card[data-awaiting="true"] .ai-exec-card-head {
+  flex-wrap: nowrap;
+  align-items: flex-start;
+}
+.ai-exec-card[data-awaiting="true"] .ai-plan-dot {
+  align-self: flex-start;
+  margin-top: 5px;
+}
 .ai-exec-card-cmd {
   flex: 1 1 auto;
   min-width: 0;

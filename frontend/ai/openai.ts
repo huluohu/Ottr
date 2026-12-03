@@ -207,9 +207,14 @@ export class OpenAICompatibleProvider {
         body: this.body(req, withTools),
       });
     let res = await send(useTools);
-    if (!res.ok && useTools && isToolUnsupported(res.status)) {
+    const hasToolHistory = req.messages.some(
+      (m) => m.role === "tool" || Boolean(m.toolCalls?.length),
+    );
+    if (!res.ok && useTools && !hasToolHistory && isToolUnsupported(res.status)) {
       // 端点不认 tools（部分国产/自建网关）→ **降级为普通对话**（不报错）：
       // 重发一不带 tools 的请求，模型照常回答。
+      // 若 messages 里已有 tool/toolCalls 历史，说明端点已支持 tools，400 属于
+      // messages 协议错误——此时删掉 tools 重发只会制造二次 400 并掩盖真错。
       res = await send(false);
     }
     if (!res.ok || !res.body) {

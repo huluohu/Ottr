@@ -14,7 +14,14 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 
 import type { ChatDelta, ChatRequest, ToolCall } from "./provider";
 import i18n from "../i18n";
-import { useAiStore, type AskRequest, type SessionAiState } from "./aiStore";
+import {
+  capHistory,
+  pruneOrphanToolTurns,
+  useAiStore,
+  type AskRequest,
+  type ChatTurn,
+  type SessionAiState,
+} from "./aiStore";
 import { useSessionStore, type Session } from "../session/SessionStore";
 import { registerTerminalEcho, unregisterTerminalEcho } from "../terminal/terminalEcho";
 
@@ -474,6 +481,145 @@ describe("终端同步回显（2026-12-01 2A）", () => {
     } finally {
       unregisterTerminalEcho("pane-a");
     }
+  });
+});
+
+describe("消息协议守卫（2026-12-02 修复智谱 HTTP 400 [1214] messages 参数非法）", () => {
+  it("自动执行连跑 5 轮工具调用（11 条消息 > HISTORY_TURN_CAP=8）：每轮发往端点的首条消息必须是 user", async () => {
+    execResult = {
+      outcome: {
+        executed: true,
+        planned: false,
+        stepId: "step-x",
+        message: "ok",
+        result: {
+          executed: true,
+          stepId: "step-x",
+          exitCode: 0,
+          stdout: "ok\n",
+          stderr: "",
+          truncated: false,
+          timedOut: false,
+          message: "command completed successfully (exit code 0)",
+        },
+      },
+    };
+    script = (turn) =>
+      turn < 5
+        ? [
+            {
+              text: "",
+              toolCalls: [
+                {
+                  id: `call_${turn + 1}`,
+                  name: "ottr_exec_command",
+                  arguments: JSON.stringify({ command: `echo step-${turn + 1}` }),
+                },
+              ],
+            },
+          ]
+        : [{ text: "五步全部执行完成" }];
+
+    useAiStore.getState().openAsk(ASK_A);
+    useAiStore.getState().setMode("pane-a", "auto");
+    await useAiStore.getState().run("pane-a", "连续检查五项");
+    await vi.waitFor(() => expect(slice()?.status).toBe("done"));
+
+    expect(requests).toHaveLength(6);
+    for (const r of requests) {
+      // 每一轮发往模型时首条非 system 消息都必须是 user（不能把 user 截掉导致 assistant 打头）
+      expect(r.messages[0]?.role).toBe("user");
+      expect(r.messages[0]?.content).toContain("连续检查五项");
+    }
+    // 第 6 次请求携带完整 5 轮工具链路：1 user + 5*(assistant + tool) = 11 条
+    expect(requests[5].messages).toHaveLength(11);
+  });
+
+  it("capHistory 与 pruneOrphanToolTurns：对齐 user 边界、清理悬空 toolCalls 与空助手轮", () => {
+    // 1. 奇数长度普通多轮对话（11 条）：裁剪后不能以 assistant 打头
+    const turns: ChatTurn[] = [];
+    for (let i = 0; i < 5; i++) {
+      turns.push({ role: "user", content: `u${i}` });
+      turns.push({ role: "assistant", content: `a${i}` });
+    }
+    turns.push({ role: "user", content: "u5" });
+    const capped = capHistory(turns);
+    expect(capped[0].role).toBe("user");
+    expect(capped[capped.length - 1].content).toBe("u5");
+
+    // 2. 悬空 assistant.toolCalls（缺 tool 回复）与空正文助手轮必须被清理
+    const dirty: ChatTurn[] = [
+      { role: "assistant", content: "前导孤立回复" },
+      { role: "user", content: "问句" },
+      {
+        role: "assistant",
+        content: "",
+        toolCalls: [{ id: "dangling_1", name: "ottr_exec_command", arguments: "{}" }],
+      },
+      {
+        role: "assistant",
+        content: "我有正文但工具没答",
+        toolCalls: [{ id: "dangling_2", name: "ottr_exec_command", arguments: "{}" }],
+      },
+      { role: "assistant", content: "   " },
+      { role: "user", content: "继续" },
+    ];
+    const cleaned = pruneOrphanToolTurns(dirty);
+    expect(cleaned.map((m) => ({ role: m.role, content: m.content, hasTc: Boolean(m.toolCalls?.length) }))).toEqual([
+      { role: "user", content: "问句", hasTc: false },
+      { role: "assistant", content: "我有正文但工具没答", hasTc: false },
+      { role: "user", content: "继续", hasTc: false },
+    ]);
+  });
+
+  it("工具链续跑失败后点「重试」：原样续发工具结果，不把前置 user 轮抽到末尾破坏协议", async () => {
+    execResult = {
+      outcome: {
+        executed: true,
+        planned: false,
+        stepId: "step-1",
+        message: "ok",
+        result: {
+          executed: true,
+          stepId: "step-1",
+          exitCode: 0,
+          stdout: "done\n",
+          stderr: "",
+          truncated: false,
+          timedOut: false,
+          message: "command completed successfully (exit code 0)",
+        },
+      },
+    };
+    let attempt = 0;
+    script = (turn) => {
+      if (turn === 0) {
+        return [
+          {
+            text: "",
+            toolCalls: [{ id: "call_r1", name: "ottr_exec_command", arguments: '{"command":"uptime"}' }],
+          },
+        ];
+      }
+      attempt += 1;
+      if (attempt === 1) {
+        throw new Error("HTTP 502: transient gateway error");
+      }
+      return [{ text: "重试成功，已拿到结果" }];
+    };
+
+    useAiStore.getState().openAsk(ASK_A);
+    useAiStore.getState().setMode("pane-a", "auto");
+    await useAiStore.getState().run("pane-a", "查负载");
+    await vi.waitFor(() => expect(slice()?.status).toBe("error"));
+
+    // 点击「重试」（不带 followupText）
+    await useAiStore.getState().run("pane-a");
+    await vi.waitFor(() => expect(slice()?.status).toBe("done"));
+
+    const retryReq = requests[requests.length - 1];
+    expect(retryReq.messages.map((m) => m.role)).toEqual(["user", "assistant", "tool"]);
+    expect(retryReq.messages[0].content).toContain("查负载");
   });
 });
 

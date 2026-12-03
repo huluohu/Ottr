@@ -603,17 +603,41 @@ export function buildUserMessage(
 const HISTORY_TURN_CAP = 8;
 const HISTORY_CHAR_CAP = 16 * 1024;
 
-export function capHistory<T extends { content: string }>(
+export function capHistory<T extends { content: string; role?: string }>(
   turns: T[],
   charCap = HISTORY_CHAR_CAP,
 ): T[] {
-  let out = turns.length > HISTORY_TURN_CAP ? turns.slice(turns.length - HISTORY_TURN_CAP) : turns;
-  let total = out.reduce((n, t) => n + t.content.length, 0);
-  while (out.length > 1 && total > charCap) {
-    total -= out[0].content.length;
-    out = out.slice(1);
+  // 2026-12-02 修复 HTTP 400 [1214] messages 参数非法：
+  // 1. 自动执行连跑 4+ 条命令时单轮即超 8 条消息（1 user + 4×(assistant+tool) = 9），
+  //    旧版 turns.slice(-8) 直接把开头的 user 切掉，发给模型的是 assistant 打头且无
+  //    user 的非法数组；现在绝不截断「最后一条 user 及其后的当前工具调用链」。
+  // 2. 裁剪更早历史后若落在 assistant/tool 上，向前对齐到 user 边界，确保首条
+  //    非 system 消息永远是 user。
+  const hasRoles = turns.some((t) => t.role != null);
+  let lastUserIdx = -1;
+  if (hasRoles) {
+    for (let i = turns.length - 1; i >= 0; i--) {
+      if (turns[i].role === "user") {
+        lastUserIdx = i;
+        break;
+      }
+    }
   }
-  return out;
+  const maxStart = lastUserIdx >= 0 ? lastUserIdx : Math.max(0, turns.length - 1);
+  let start = turns.length > HISTORY_TURN_CAP ? turns.length - HISTORY_TURN_CAP : 0;
+  if (start > maxStart) start = maxStart;
+  let total = 0;
+  for (let i = start; i < turns.length; i++) total += turns[i].content.length;
+  while (start < maxStart && total > charCap) {
+    total -= turns[start].content.length;
+    start += 1;
+  }
+  if (hasRoles && lastUserIdx >= 0) {
+    while (start < lastUserIdx && turns[start].role !== "user") {
+      start += 1;
+    }
+  }
+  return start > 0 ? turns.slice(start) : turns;
 }
 
 /**
@@ -624,7 +648,12 @@ export function capHistory<T extends { content: string }>(
  */
 export function toProviderMessages(turns: ChatTurn[], redactOpts: RedactOptions): ChatMessage[] {
   return turns.map((m) => {
-    const msg: ChatMessage = { role: m.role, content: redact(m.content, redactOpts).text };
+    const text = redact(m.content, redactOpts).text;
+    const msg: ChatMessage = {
+      role: m.role,
+      // tool 轮内容不可为空串（部分 OpenAI 兼容端点如智谱 1214 拒空 content）。
+      content: m.role === "tool" && text === "" ? "(empty)" : text,
+    };
     if (m.toolCalls?.length) msg.toolCalls = m.toolCalls;
     if (m.toolCallId) msg.toolCallId = m.toolCallId;
     if (m.toolName) msg.toolName = m.toolName;
@@ -633,28 +662,55 @@ export function toProviderMessages(turns: ChatTurn[], redactOpts: RedactOptions)
 }
 
 /**
- * 剔除「孤儿」tool 轮（其对应的 assistant 工具调用轮已被封顶丢弃）。
- *
- * provider 协议面要求 tool 消息紧跟在发起它的 assistant 轮之后——历史封顶
- * （capHistory）从最老处丢轮时可能把 assistant 轮丢掉、留下孤零零的 tool
- * 轮，端点会直接 400。这里把这种轮次摘掉。
+ * 协议清洗：保证发往 provider 的消息序列满足 OpenAI / 智谱 / Anthropic 协议面：
+ * 1. 剔除孤儿 tool 轮（找不到紧邻前置 assistant.toolCalls）；
+ * 2. 清理悬空 assistant.toolCalls（后续未齐备全部 tool 回复：有正文则剥离 toolCalls
+ *    留作普通助手轮，无正文则整条与残余 tool 轮一并摘掉）；
+ * 3. 剔除无 toolCalls 且正文为空的普通助手轮；
+ * 4. 若存在 user 轮，剔除前导非 user 轮，保证首条非 system 消息必为 user。
  */
 export function pruneOrphanToolTurns(turns: ChatTurn[]): ChatTurn[] {
   const out: ChatTurn[] = [];
-  let openCallIds: string[] = [];
-  for (const t of turns) {
+  let i = 0;
+  while (i < turns.length) {
+    const t = turns[i];
     if (t.role === "assistant" && t.toolCalls?.length) {
-      openCallIds = t.toolCalls.map((tc) => tc.id);
-      out.push(t);
+      const expected = new Set(t.toolCalls.map((tc) => tc.id));
+      const replies: ChatTurn[] = [];
+      let j = i + 1;
+      while (j < turns.length && turns[j].role === "tool") {
+        const id = turns[j].toolCallId;
+        if (id && expected.has(id)) {
+          replies.push(turns[j]);
+        }
+        j += 1;
+      }
+      const replied = new Set(replies.map((r) => r.toolCallId));
+      const allAnswered = [...expected].every((id) => replied.has(id));
+      if (allAnswered) {
+        out.push(t, ...replies);
+      } else if (t.content.trim() !== "") {
+        const { toolCalls: _drop, ...plain } = t;
+        void _drop;
+        out.push(plain);
+      }
+      i = j;
       continue;
     }
     if (t.role === "tool") {
-      if (!t.toolCallId || !openCallIds.includes(t.toolCallId)) continue; // 孤儿
-      out.push(t);
+      i += 1;
       continue;
     }
-    openCallIds = [];
+    if (t.role === "assistant" && t.content.trim() === "") {
+      i += 1;
+      continue;
+    }
     out.push(t);
+    i += 1;
+  }
+  const firstUser = out.findIndex((m) => m.role === "user");
+  if (firstUser > 0) {
+    return out.slice(firstUser);
   }
   return out;
 }
@@ -1960,28 +2016,42 @@ export const useAiStore = create<AiStore>((set, get) => {
       const submittedText = typeof followupText === "string" && followupText.trim() !== ""
         ? followupText
         : null;
+      // 工具链续跑失败后的「重试」：历史末尾已是 tool 结果轮，直接续发给模型，
+      // 不得把前面的 user 轮抽出来挪到末尾（否则破坏首条 user 约束，触发 400）。
+      const isRetryingToolChain =
+        submittedText == null &&
+        cur0.status === "error" &&
+        cur0.messages.length > 0 &&
+        cur0.messages[cur0.messages.length - 1].role === "tool";
       // Ask 失败重试：优先取最近一条已归档的脱敏问题（provider/key 准备失败、
       // 流中断等都会归档）；设置加载失败等未归档情形回落草稿/失败缓存——
       // 绝不让已提交的问题随闭包消失，也不能用空串覆盖它。
-      const retryAskTurn = submittedText == null && cur0.status === "error" && req.kind === "ask"
-        ? [...cur0.messages].reverse().find((turn) => turn.role === "user" && turn.retryContent != null) ?? null
-        : null;
+      const retryAskTurn =
+        !isRetryingToolChain && submittedText == null && cur0.status === "error" && req.kind === "ask"
+          ? [...cur0.messages].reverse().find((turn) => turn.role === "user" && turn.retryContent != null) ?? null
+          : null;
       const failedSubmission = failedSubmissions.get(sessionId);
-      const retryDraftText = submittedText == null && retryAskTurn == null &&
-          cur0.status === "error" && req.kind === "ask"
-        ? (cur0.draft.trim() !== ""
-          ? cur0.draft
-          : failedSubmission?.conversationId === cur0.conversationId ? failedSubmission.text : null)
-        : null;
+      const retryDraftText =
+        !isRetryingToolChain &&
+        submittedText == null &&
+        retryAskTurn == null &&
+        cur0.status === "error" &&
+        req.kind === "ask"
+          ? (cur0.draft.trim() !== ""
+            ? cur0.draft
+            : failedSubmission?.conversationId === cur0.conversationId ? failedSubmission.text : null)
+          : null;
       const retryAskText = retryAskTurn?.retryContent ?? retryDraftText;
       const isRetryingAsk = submittedText == null && retryAskText != null;
       const archiveText = submittedText ?? retryDraftText;
       const conversationId = cur0.conversationId;
-      // 追问判定：带新文本且已有历史＝追问；Ask 失败重试若此前还没有任何
-      // 模型轮（assistant/tool），按首轮重组上下文（补回输出尾/主机备注）。
-      const isFollowup = submittedText != null
-        ? cur0.messages.length > 0
-        : isRetryingAsk && cur0.messages.some((m) => m !== retryAskTurn && m.role !== "user");
+      // 追问判定：带新文本且已有历史＝追问；工具链失败重试同样不重取首轮上下文；
+      // Ask 失败重试若此前还没有任何模型轮（assistant/tool），按首轮重组上下文。
+      const isFollowup = isRetryingToolChain
+        ? true
+        : submittedText != null
+          ? cur0.messages.length > 0
+          : isRetryingAsk && cur0.messages.some((m) => m !== retryAskTurn && m.role !== "user");
 
       // 归档屏障：同一对话上一次提交尚未按其本轮设置脱敏入库前，拒收新提交
       //（防双 Enter 清掉新草稿、Stop 后迟到归档与新请求竞态错乱）。
@@ -2132,7 +2202,7 @@ export const useAiStore = create<AiStore>((set, get) => {
       // Ask 首轮失败重试没有 followupText，问题从已归档的脱敏 user turn 取回。
       const followupRaw = isRetryingAsk
         ? retryAskText ?? ""
-        : (followupText as string);
+        : (followupText ?? "");
       const followupRedacted = isFollowup
         ? redact(followupRaw, redactOpts)
         : null;
@@ -2234,32 +2304,40 @@ export const useAiStore = create<AiStore>((set, get) => {
               ...m,
               content: redact(m.content, redactOpts).text,
             })),
+          isRetryingToolChain ? Number.POSITIVE_INFINITY : undefined,
         ),
       );
-      const userContent = isFollowup
-        ? subject.text
-        : buildUserMessage(req, subject.text, outputTail, hostContext);
-      // 重试 = **替换**末轮用户上下文（不追加重复问题）：首轮失败后历史以
-      // 用户轮收尾，重发应重新装配那一轮（输出尾/备注可能已更新），而非
-      // 再追加一份相同问题。
-      const baseTurns =
-        !isFollowup && history.length > 0 && history[history.length - 1].role === "user"
-          ? history.slice(0, -1)
-          : history;
-      const messages: ChatMessage[] = [
-        ...toProviderMessages(baseTurns, { enabled: false }),
-        { role: "user", content: userContent },
-      ];
-      // 存储面也封顶：否则 store 里的 messages 无限增长（每轮追问又把全部
-      // 历史重发）——封顶在「组装请求」与「落库」两处都做。
-      const submittedTurn: ChatTurn = {
-        role: "user",
-        content: userContent,
-        ...(req.kind === "ask" ? { retryContent: subject.text } : {}),
-      };
-      const turnsSoFar: ChatTurn[] = pruneOrphanToolTurns(
-        capHistory([...baseTurns, submittedTurn]),
-      );
+      let messages: ChatMessage[];
+      let turnsSoFar: ChatTurn[];
+      if (isRetryingToolChain) {
+        messages = toProviderMessages(history, { enabled: false });
+        turnsSoFar = history;
+      } else {
+        const userContent = isFollowup
+          ? subject.text
+          : buildUserMessage(req, subject.text, outputTail, hostContext);
+        // 重试 = **替换**末轮用户上下文（不追加重复问题）：首轮失败后历史以
+        // 用户轮收尾，重发应重新装配那一轮（输出尾/备注可能已更新），而非
+        // 再追加一份相同问题。
+        const baseTurns =
+          !isFollowup && history.length > 0 && history[history.length - 1].role === "user"
+            ? history.slice(0, -1)
+            : history;
+        messages = [
+          ...toProviderMessages(baseTurns, { enabled: false }),
+          { role: "user", content: userContent },
+        ];
+        // 存储面也封顶：否则 store 里的 messages 无限增长（每轮追问又把全部
+        // 历史重发）——封顶在「组装请求」与「落库」两处都做。
+        const submittedTurn: ChatTurn = {
+          role: "user",
+          content: userContent,
+          ...(req.kind === "ask" ? { retryContent: subject.text } : {}),
+        };
+        turnsSoFar = pruneOrphanToolTurns(
+          capHistory([...baseTurns, submittedTurn]),
+        );
+      }
       // 工具清单（批次五 P2）：**每次 run 现取**（server 的工具目录会变，不缓存）；
       // 取不到就当没有工具——增强项不是前置条件（AI 照常聊天）。
       // Task 3：绑定表随请求走（还原模型工具调用用请求自己的快照）。

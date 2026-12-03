@@ -141,6 +141,35 @@ describe("OpenAI 兼容面 · 工具调用", () => {
     expect(first.tools).toBeDefined();
     expect(second).not.toHaveProperty("tools");
   });
+
+  it("messages 已有工具调用历史时遇到 400 不走无 tools 降级重发（避免二次 400 掩盖真错）", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response('{"error":{"code":"1214","message":"messages 参数非法"}}', { status: 400 }),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+    const p = new OpenAICompatibleProvider("https://x/v1", "k", "m");
+    await expect(async () => {
+      for await (const _ of p.chat(
+        req({
+          tools: TOOLS,
+          messages: [
+            { role: "user", content: "hi" },
+            {
+              role: "assistant",
+              content: "",
+              toolCalls: [{ id: "call_1", name: "mcp__srv-1__read_file", arguments: "{}" }],
+            },
+            { role: "tool", content: "ok", toolCallId: "call_1" },
+          ],
+        }),
+      )) {
+        void _;
+      }
+    }).rejects.toThrow("messages 参数非法");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("Anthropic 面 · 工具调用", () => {

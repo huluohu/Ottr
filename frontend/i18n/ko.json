@@ -700,7 +700,8 @@
     "copied": "복사됨",
     "model": {
       "label": "모델 전환"
-    }
+    },
+    "reasoningTruncated": "모델 추론이 1회 응답 토큰 상한(max_tokens={{maxTokens}})을 모두 소진해 본문을 출력하지 못했습니다. 「설정 → AI」에서 상한을 높인 뒤 다시 시도하세요."
   },
   "tabs": {
     "duplicate": "탭 복제",

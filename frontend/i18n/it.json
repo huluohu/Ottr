@@ -700,7 +700,8 @@
     "copied": "Copiato",
     "model": {
       "label": "Cambia modello"
-    }
+    },
+    "reasoningTruncated": "Il ragionamento del modello ha esaurito il limite di token per risposta (max_tokens={{maxTokens}}) prima di produrre testo; aumenta il limite in Impostazioni → AI e riprova."
   },
   "tabs": {
     "duplicate": "Duplica scheda",

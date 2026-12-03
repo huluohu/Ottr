@@ -12,6 +12,7 @@
 // assistant 轮 → `tool_calls`，tool 轮 → `{role:"tool", tool_call_id, content}`；
 // 流式解析 `choices[].delta.tool_calls`（按 index 拼装）→ 流末尾作为 toolCalls 增量给出。
 // **端点不认 tools**（400/422）→ 自动重发不带 tools 的请求（降级为普通对话，不报错）。
+import i18n from "../i18n";
 import { outboundFetch } from "../notify/channels/outboundFetch";
 import type { ChatMessage, ChatRequest, ChatTool, ToolCall } from "./provider";
 /** 设置页存储的 Provider 元数据（settings `ai_providers` JSON 数组；**不含
@@ -60,6 +61,11 @@ export async function* sseData(body: ReadableStream<Uint8Array>): AsyncGenerator
           yield line.slice(5).trim();
         }
       }
+    }
+    // 流末尾若未以换行符结束，补刷最后一条 data: 载荷（部分代理不补尾 \n）。
+    const tail = (buf + decoder.decode()).replace(/\r$/, "");
+    if (tail.startsWith("data:")) {
+      yield tail.slice(5).trim();
     }
   } finally {
     reader.releaseLock();
@@ -220,14 +226,83 @@ export class OpenAICompatibleProvider {
     if (!res.ok || !res.body) {
       throw new Error(await httpError(res));
     }
+    // 非 SSE 的 JSON 响应兜底（2026-12-03）：部分兼容网关/代理会以 HTTP 200
+    // 直接返回 JSON 错误体 `{"error":{"message":"..."}}` 或非流式完整回包
+    // `{"choices":[{"message":{...}}]}`；旧版只扫 `data:` 前缀会全部忽略，
+    // 误报「端点没有返回任何内容（可能不是 OpenAI 兼容端点）」。
+    const contentType = res.headers.get("content-type")?.toLowerCase() ?? "";
+    if (contentType.includes("application/json")) {
+      const json = (await res.json()) as {
+        error?: { message?: string; code?: string | number } | string;
+        message?: string;
+        model?: string;
+        usage?: { prompt_tokens?: number; completion_tokens?: number };
+        choices?: {
+          message?: {
+            content?: string | null;
+            reasoning_content?: string | null;
+            reasoning?: string | null;
+            tool_calls?: { id?: string; function?: { name?: string; arguments?: string } }[];
+          };
+          text?: string;
+          finish_reason?: string | null;
+        }[];
+      };
+      if (json.error) {
+        const msg =
+          typeof json.error === "string"
+            ? json.error
+            : (json.error.message ?? JSON.stringify(json.error));
+        throw new Error(msg);
+      }
+      const choice = json.choices?.[0];
+      const msg = choice?.message;
+      const text = msg?.content ?? choice?.text ?? "";
+      const reasoning = msg?.reasoning_content ?? msg?.reasoning ?? "";
+      const finishReason = choice?.finish_reason ?? undefined;
+      const usage = parseOpenAiUsage(json.usage);
+      const toolCalls: ToolCall[] = (msg?.tool_calls ?? []).map((tc, idx) => ({
+        id: tc.id || `call_${idx}`,
+        name: tc.function?.name ?? "",
+        arguments: tc.function?.arguments ?? "",
+      }));
+      if (text !== "" || toolCalls.length > 0) {
+        yield {
+          text,
+          ...(toolCalls.length > 0 ? { toolCalls } : {}),
+          usage,
+          model: json.model,
+          finishReason,
+        };
+        return;
+      }
+      if (reasoning.trim() !== "") {
+        if (finishReason === "length") {
+          throw new Error(i18n.t("ai.reasoningTruncated", { maxTokens: req.maxTokens }));
+        }
+        yield { text: reasoning, usage, model: json.model, finishReason };
+      }
+      return;
+    }
     // 工具调用碎片拼装器（按 index 聚合 name/arguments；id 只在首帧出现）。
     const pending = new Map<number, { id: string; name: string; args: string }>();
+    // 推理模型（glm-5.3-flash / deepseek-reasoner / qwq 等）思考文本缓存：
+    // 正常流式出正文或工具调用时不混入正文；若思考耗尽 max_tokens 导致正文为空
+    // （2026-12-03 用户报障「端点没有返回任何内容」），据此给出明确原因或兜底展示。
+    let hasContent = false;
+    let reasoningBuf = "";
+    let lastFinishReason: string | undefined;
+    let lastUsage: { inputTokens: number; outputTokens: number } | undefined;
+    let lastModel: string | undefined;
     for await (const data of sseData(res.body)) {
       if (data === "[DONE]") break;
       let json: {
+        error?: { message?: string; code?: string | number } | string;
         choices?: {
           delta?: {
             content?: string | null;
+            reasoning_content?: string | null;
+            reasoning?: string | null;
             tool_calls?: {
               index?: number;
               id?: string;
@@ -245,6 +320,13 @@ export class OpenAICompatibleProvider {
       } catch {
         continue; // 非法行跳过（端点注释/心跳）
       }
+      if (json.error) {
+        const msg =
+          typeof json.error === "string"
+            ? json.error
+            : (json.error.message ?? JSON.stringify(json.error));
+        throw new Error(msg);
+      }
       // 工具调用碎片（旁路收集：拼装在流末尾统一给出）。
       for (const tc of json.choices?.[0]?.delta?.tool_calls ?? []) {
         const idx = typeof tc.index === "number" ? tc.index : 0;
@@ -256,12 +338,19 @@ export class OpenAICompatibleProvider {
       }
       // usage 解析是**旁路**：畸形字段不得污染主文本流（整帧 try 已在上面）。
       const usage = parseOpenAiUsage(json.usage);
-      const delta = json.choices?.[0]?.delta?.content ?? json.choices?.[0]?.text ?? "";
+      const deltaObj = json.choices?.[0]?.delta;
+      const delta = deltaObj?.content ?? json.choices?.[0]?.text ?? "";
+      const reasoningDelta = deltaObj?.reasoning_content ?? deltaObj?.reasoning ?? "";
+      if (reasoningDelta !== "") reasoningBuf += reasoningDelta;
       const finishReason = json.choices?.[0]?.finish_reason ?? undefined;
       const model = json.model;
+      if (finishReason) lastFinishReason = finishReason;
+      if (usage) lastUsage = usage;
+      if (model) lastModel = model;
       // 产出规则：文本帧产 text；usage/model/finishReason 帧即便无文本也产出，
       // 让调用方拿到「这一轮的用量」——但纯空帧（无任何附加信息）不产出。
       if (delta !== "") {
+        hasContent = true;
         yield { text: delta, usage, model, finishReason };
       } else if (usage || model || finishReason) {
         yield { text: "", usage, model, finishReason };
@@ -277,6 +366,13 @@ export class OpenAICompatibleProvider {
           arguments: c.args,
         }));
       yield { text: "", toolCalls };
+      return;
+    }
+    if (!hasContent && reasoningBuf.trim() !== "") {
+      if (lastFinishReason === "length") {
+        throw new Error(i18n.t("ai.reasoningTruncated", { maxTokens: req.maxTokens }));
+      }
+      yield { text: reasoningBuf, usage: lastUsage, model: lastModel, finishReason: lastFinishReason };
     }
   }
 

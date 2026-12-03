@@ -699,7 +699,8 @@
     "copied": "已複製",
     "model": {
       "label": "切換模型"
-    }
+    },
+    "reasoningTruncated": "模型思考耗盡了單次回覆上限（max_tokens={{maxTokens}}），未能輸出正文；請在「設定 → AI」調高單次回覆上限後重試。"
   },
   "tabs": {
     "duplicate": "複製頁籤",

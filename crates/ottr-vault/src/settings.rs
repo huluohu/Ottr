@@ -117,8 +117,9 @@ pub const MCP_APPROVAL_TIMEOUT_MAX_SECS: u64 = 600;
 pub const SETTING_HISTORY_LIMIT: &str = "history.limit";
 pub const HISTORY_LIMIT_MIN: u64 = 100;
 pub const HISTORY_LIMIT_MAX: u64 = 1_000_000;
-/// AI 单请求 token 上限（Task 13 成本护栏）：写入侧上限 8192（缺省 1024）。
-pub const AI_MAX_TOKENS_LIMIT: u64 = 8192;
+/// AI 单请求 token 上限（Task 13 成本护栏；2026-12-03 适配推理模型上调）：
+/// 写入侧上限 32768（缺省 4096——推理模型思考过程会占用大量输出 token）。
+pub const AI_MAX_TOKENS_LIMIT: u64 = 32768;
 
 /// AI 执行护栏（Ask Ottr 执行模式第三步：自动档）——三个键都在
 /// **写入侧**做范围校验（同步导入也走这里，超范围的档位写不进去）。

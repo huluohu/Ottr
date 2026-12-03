@@ -700,7 +700,8 @@
     "copied": "Copied",
     "model": {
       "label": "Switch model"
-    }
+    },
+    "reasoningTruncated": "Model reasoning exhausted the per-reply token limit (max_tokens={{maxTokens}}) before producing an answer; raise Max reply tokens in Settings → AI and retry."
   },
   "tabs": {
     "duplicate": "Duplicate Tab",

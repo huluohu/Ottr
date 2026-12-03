@@ -700,7 +700,8 @@
     "copied": "コピーしました",
     "model": {
       "label": "モデルを切り替え"
-    }
+    },
+    "reasoningTruncated": "モデルの推論が1回の返信上限（max_tokens={{maxTokens}}）を使い切り本文を出力できませんでした。「設定 → AI」で上限を引き上げて再試行してください。"
   },
   "tabs": {
     "duplicate": "タブを複製",

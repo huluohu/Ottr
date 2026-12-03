@@ -47,7 +47,7 @@ export interface AISettingsProps {
   embedded?: boolean;
 }
 
-const MAX_TOKENS_LIMIT = 8192; // Rust AI_MAX_TOKENS_LIMIT 同口径（写入侧校验）
+const MAX_TOKENS_LIMIT = 32768; // Rust AI_MAX_TOKENS_LIMIT 同口径（写入侧校验）
 
 
 

@@ -700,7 +700,8 @@
     "copied": "Copiado",
     "model": {
       "label": "Cambiar modelo"
-    }
+    },
+    "reasoningTruncated": "El razonamiento del modelo agotó el límite de tokens por respuesta (max_tokens={{maxTokens}}) antes de generar texto; sube el límite en Ajustes → AI y vuelve a intentarlo."
   },
   "tabs": {
     "duplicate": "Duplicar pestaña",

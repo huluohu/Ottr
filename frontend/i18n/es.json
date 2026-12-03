@@ -677,7 +677,11 @@
       "autoMaxSteps": "Comandos por ronda",
       "autoMaxStepsHint": "Cuántos comandos puede ejecutar la IA por sí sola en una ronda. 10 por defecto.",
       "autoMaxDuration": "Tiempo total por ronda (segundos)",
-      "autoMaxDurationHint": "Cuánto puede durar una ronda en total antes de detenerse. 300 segundos por defecto."
+      "autoMaxDurationHint": "Cuánto puede durar una ronda en total antes de detenerse. 300 segundos por defecto.",
+      "fieldMaxTokens": "Límite de tokens por respuesta",
+      "maxTokensHint": "Máximo de tokens que este modelo puede generar por respuesta. Los límites varían mucho según el modelo (GLM-4.6 hasta 128K, DeepSeek hasta 384K) y el razonamiento también consume esta cuota. Déjalo vacío para usar el valor global de arriba.",
+      "maxTokensPlaceholder": "Vacío = seguir el ajuste global",
+      "errMaxTokensRange": "El límite por respuesta debe ser un entero entre {{min}} y {{max}}, o dejarse vacío para seguir el ajuste global."
     },
     "followupBlockedPending": "La entrada no está disponible: arriba hay comandos o llamadas a herramientas esperando tu confirmación.",
     "followupPlaceholder": "Haz una pregunta de seguimiento… (Enter para enviar, Shift+Enter para salto de línea)",
@@ -697,7 +701,11 @@
     },
     "interruptPlaceholder": "Respondiendo: escribe y envía para interrumpir con tu mensaje",
     "copy": "Copiar",
-    "copied": "Copiado"
+    "copied": "Copiado",
+    "model": {
+      "label": "Cambiar modelo"
+    },
+    "reasoningTruncated": "El razonamiento del modelo agotó el límite de tokens por respuesta (max_tokens={{maxTokens}}) antes de generar texto; sube el límite en Ajustes → AI y vuelve a intentarlo."
   },
   "tabs": {
     "duplicate": "Duplicar pestaña",

@@ -12,8 +12,16 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => []) }));
 // 照旧断言路由态（view-* testid 不变）。
 vi.mock("../terminal/Terminal", () => ({
   TerminalArea: () => <div data-testid="terminal-area" />,
-  TerminalToolbar: ({ toolbarExtra }: { toolbarExtra?: React.ReactNode }) => (
-    <div data-testid="terminal-toolbar">{toolbarExtra}</div>
+  TerminalToolbar: ({
+    toolbarExtra,
+    terminalControls = true,
+  }: {
+    toolbarExtra?: React.ReactNode;
+    terminalControls?: boolean;
+  }) => (
+    <div data-testid="terminal-toolbar" data-terminal-controls={String(terminalControls)}>
+      {toolbarExtra}
+    </div>
   ),
 }));
 vi.mock("../session/TabBar", () => ({ TabBar: () => <div data-testid="tabbar" /> }));
@@ -400,9 +408,13 @@ describe("MainArea：面板视图行让位契约（ui2 T1，审计 48/49）", ()
     expect(holder.getAttribute("data-hidden")).toBe("true");
     expect(holder.contains(screen.getByTestId("view-terminal"))).toBe(false);
     expect(container.querySelector('[data-testid="terminal-toolbar"]')).toBeTruthy();
+    // 2026-12-03 用户反馈：非终端视图（文件/进程/监控/插件）不显示分屏/问 Ottr/编码控件
+    expect(screen.getByTestId("terminal-toolbar").getAttribute("data-terminal-controls")).toBe("false");
     fireEvent.click(screen.getByTestId("view-terminal"));
+    expect(screen.getByTestId("terminal-toolbar").getAttribute("data-terminal-controls")).toBe("true");
     expect(holder.contains(screen.getByTestId("view-terminal"))).toBe(false);
     fireEvent.click(screen.getByTestId("view-processes"));
+    expect(screen.getByTestId("terminal-toolbar").getAttribute("data-terminal-controls")).toBe("false");
     expect(row().getAttribute("data-yield")).toBe("true");
   });
 

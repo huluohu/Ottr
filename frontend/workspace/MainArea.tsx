@@ -357,7 +357,9 @@ export function MainArea({
       {(!libraryViewActive || anyRecording) && (
       <div className="term-toolbar-row">
         <TerminalToolbar
-          terminalControls={!filesOnly && !libraryViewActive}
+          // 2026-12-03 用户反馈：向右分屏/向下分屏/关闭此分屏/问 Ottr/UTF-8
+          // 全是终端视图专属控件，切到文件/进程/监控/插件等非终端视图时一并隐藏。
+          terminalControls={termViewActive}
           toolbarExtra={
             // 录制钮属会话域但「正在录」时在库级页签也保留指示+停止入口
             // （2026-10-18 裁定：悄悄进行比红点消失更糟）；视图切换器只在

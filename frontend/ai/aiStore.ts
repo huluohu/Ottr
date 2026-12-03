@@ -76,6 +76,7 @@ import {
   activeProvider,
   apiKeySecretKey,
   loadAiSettings,
+  resolveProvider,
   type AiSettings,
 } from "./settings";
 import { aiSessionApi, type AiScope, type AiScopeRunResult } from "./sessionApi";
@@ -259,6 +260,9 @@ export interface SessionAiState {
    *  执行，其余降级为逐条确认，red 级直接拒）；manual = 逐条确认。
    *  随对话保持；新对话复位到默认档。 */
   mode?: AiExecMode;
+  /** 会话级选定模型对应的 provider id（2026-12-03 用户需求：对话区切换大模型）。
+   *  null/缺省 = 跟随设置里的默认首个未禁用 provider；若选定项被禁用/删除自动回落默认。 */
+  providerId?: string | null;
   /** 计划步骤清单（plan 模式下登记的执行类动作；可选字段，缺省视为空）。 */
   plan?: PlanStep[];
 }
@@ -289,6 +293,7 @@ const EMPTY_SLICE: SessionAiState = {
   draft: "",
   conversationReadonly: false,
   mode: DEFAULT_AI_EXEC_MODE,
+  providerId: null,
   plan: [],
 };
 
@@ -352,6 +357,8 @@ interface AiStore {
   /** 切换会话级执行模式（2026-11-04 第一步）：plan / auto / manual。
    *  会话级——随对话保持；新对话复位到默认档（设置项）。 */
   setMode: (sessionId: string, mode: AiExecMode) => void;
+  /** 切换会话级大模型（2026-12-03 用户需求）：传入 providerId，null = 跟随默认。 */
+  setProvider: (sessionId: string, providerId: string | null) => void;
 }
 
 function settlePartialReply(st: SessionAiState): ChatTurn[] {
@@ -1623,7 +1630,7 @@ export const useAiStore = create<AiStore>((set, get) => {
       return;
     }
     if (!guard()) return;
-    const meta = activeProvider(settings.providers);
+    const meta = resolveProvider(settings.providers, slice(sessionId).providerId);
     if (!meta) {
       patch(sessionId, { status: "error", errorKind: "noProvider", error: null });
       return;
@@ -1690,7 +1697,8 @@ export const useAiStore = create<AiStore>((set, get) => {
         snapshot.tools.length > 0,
         host.tools.length > 0,
       ),
-      maxTokens: settings.maxTokens,
+      // 按模型精配优先（2026-12-03）：provider 自带 maxTokens 用它，否则全局兜底。
+      maxTokens: meta.maxTokens ?? settings.maxTokens,
       apiKey,
       meta,
       tools: [...snapshot.tools, ...host.tools],
@@ -2156,9 +2164,9 @@ export const useAiStore = create<AiStore>((set, get) => {
       }
       patch(sessionId, { settingsUsed: settings });
 
-      // 首个未禁用的 provider（启用/禁用 2026-10-16）：禁用的默认项自动旁路，
-      // 无可用（未配置或全部禁用）→ noProvider 错误面（带去设置引导）。
-      const meta = activeProvider(settings.providers);
+      // 优先使用本会话选定的 provider（2026-12-03），未选或已禁用/删除则回落
+      // 首个未禁用项；无可用（未配置或全部禁用）→ noProvider 错误面（带去设置引导）。
+      const meta = resolveProvider(settings.providers, slice(sessionId).providerId);
       if (!meta) {
         patch(sessionId, { status: "error", errorKind: "noProvider", error: null });
         return;
@@ -2372,7 +2380,8 @@ export const useAiStore = create<AiStore>((set, get) => {
           snapshot.tools.length > 0,
           host.tools.length > 0,
         ),
-        maxTokens: settings.maxTokens,
+        // 按模型精配优先（2026-12-03）：provider 自带 maxTokens 用它，否则全局兜底。
+        maxTokens: meta.maxTokens ?? settings.maxTokens,
         apiKey,
         meta,
         tools: [...snapshot.tools, ...host.tools],
@@ -2727,6 +2736,12 @@ export const useAiStore = create<AiStore>((set, get) => {
     setMode: (sessionId, mode) => {
       if (!(sessionId in get().sessions)) return; // 无切片：不留幽灵状态
       patch(sessionId, { mode: normalizeAiExecMode(mode) });
+    },
+
+    /** 切换会话级大模型（2026-12-03）：下一轮 run / 续跑即生效。 */
+    setProvider: (sessionId, providerId) => {
+      if (!(sessionId in get().sessions)) return;
+      patch(sessionId, { providerId: providerId && providerId.trim() !== "" ? providerId : null });
     },
   };
 });

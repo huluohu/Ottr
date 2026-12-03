@@ -17,7 +17,9 @@ import { Fragment, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import i18n from "../i18n";
 import { useAiStore, useSessionAi } from "./aiStore";
-import { activeProvider } from "./settings";
+import { AI_PROVIDERS_CHANGED_EVENT, resolveProvider } from "./settings";
+import type { ProviderMeta } from "./openai";
+import { vaultApi } from "../vault/api";
 import { CodeBlockRow, defaultInserter, type InsertTarget, type TerminalInserter } from "./InsertRow";
 import { CopyButton } from "./CopyButton";
 import { MarkdownText } from "./Markdown";
@@ -302,6 +304,31 @@ export function DiagnosePanel({
   const resolvePlanStep = useAiStore((s) => s.resolvePlanStep);
   const interrupt = useAiStore((s) => s.interrupt);
   const setMode = useAiStore((s) => s.setMode);
+  const setProvider = useAiStore((s) => s.setProvider);
+  // 可选大模型列表（2026-12-03 用户需求：在输入区直接切换大模型）：
+  // 面板打开时从 vault 读取当前已配置的 ai_providers，并监听设置页保存广播
+  // 实时刷新；测试环境 mock 未返回数组时自动回落 settingsUsed.providers。
+  const [vaultProviders, setVaultProviders] = useState<ProviderMeta[] | null>(null);
+  useEffect(() => {
+    if (!sessionId || !request) return;
+    let alive = true;
+    const refresh = () => {
+      void (async () => {
+        try {
+          const list = await vaultApi.settings.get<ProviderMeta[]>("ai_providers");
+          if (alive && Array.isArray(list)) setVaultProviders(list);
+        } catch {
+          // 读不到时沿用 settingsUsed 快照，不打断对话
+        }
+      })();
+    };
+    refresh();
+    window.addEventListener(AI_PROVIDERS_CHANGED_EVENT, refresh);
+    return () => {
+      alive = false;
+      window.removeEventListener(AI_PROVIDERS_CHANGED_EVENT, refresh);
+    };
+  }, [sessionId, request]);
   // 自动档授权前置闸已移除（2026-11-29 用户裁定）：所有远端主机在对话里
   // 选「自动执行」直接生效；分级闸（red 拒 / 逃逸降级）在后端保留。
   // 本地会话仍不给自动档（后端 auto_exec_scope 拒，本地终端不给 AI 执行权）。
@@ -329,9 +356,14 @@ export function DiagnosePanel({
   const pendingBlocking =
     pendingToolCalls.length > 0 || awaitingSteps.length > 0;
 
-  // **输入框自动聚焦**（2026-11-03 真机验收抓到的缺陷）：面板打开后焦点仍
-  // 留在终端的 xterm textarea —— 用户以为在面板里问，第一句话却被**打进
-  // 终端并执行**（真机截图实证）。面板一开就该把焦点交给输入框。
+  // **输入框自动聚焦**（2026-11-03 真机验收抓到的缺陷）：主动打开「问 Ottr」
+  // 面板后焦点仍留在终端的 xterm textarea —— 用户以为在面板里问，第一句话
+  // 却被**打进终端并执行**（真机截图实证）。
+  //
+  // **命令失败自动诊断不抢焦点**（2026-12-03 用户反馈）：终端命令报错自动弹
+  // 出诊断面板时，用户仍在终端里继续敲命令（↑ 改错重跑等），此时自动把
+  // 光标拉进 AI 输入框会打断终端输入。仅用户主动打开面板（ask / explain）
+  // 才自动聚焦输入框。
   //
   // 实现按 WebKitGTK 的老规矩来：一次性 focus() 会被吞 → rAF 连帧重试，
   // 命中 activeElement 即停（至多 10 帧）。禁用态不抢焦点（用户正在处置
@@ -342,7 +374,7 @@ export function DiagnosePanel({
   // 数量前后不一致 → React 报 "Rendered more hooks than during the
   // previous render"（2026-11-03 修这个缺陷时踩到）。
   useEffect(() => {
-    if (inputDisabled) return;
+    if (inputDisabled || !request || request.kind === "diagnose") return;
     let raf = 0;
     let tries = 0;
     const tick = () => {
@@ -359,9 +391,22 @@ export function DiagnosePanel({
   }, [sessionId, inputDisabled, request]);
 
   if (!sessionId || !request) return null;
-  // 头部展示「实际生效」的 provider（首个未禁用，2026-10-16）——禁用的
-  // 默认项不再冒名出现在头部；主机名居首（多会话方案 A 的归属标注）。
-  const active = settingsUsed ? activeProvider(settingsUsed.providers) : null;
+  // 头部与模型切换器共用的 provider 列表与当前生效项（2026-12-03）：
+  // 优先取本会话选定的 providerId，未选或已被禁用/删除时平滑回落首个未禁用项。
+  const providers = vaultProviders ?? settingsUsed?.providers ?? [];
+  const enabledProviders = providers.filter((p) => p.enabled !== false);
+  const active = resolveProvider(providers, slice.providerId);
+  // 若多个已启用 provider 配了同名 model，下拉项补挂 provider 名消歧。
+  const modelCounts = new Map<string, number>();
+  for (const p of enabledProviders) {
+    const key = p.model.trim();
+    modelCounts.set(key, (modelCounts.get(key) ?? 0) + 1);
+  }
+  const providerOptionLabel = (p: ProviderMeta): string => {
+    const m = p.model.trim();
+    if (!m) return p.name;
+    return (modelCounts.get(m) ?? 0) > 1 && p.name ? `${m} (${p.name})` : m;
+  };
   // 插入绑定随轮（scopeId/runId 落在 assistant 轮上）；无 scope 的轮回落
   // legacy 通道（诊断 = 请求的 rustId；绑定目标在场却无 scope → 不回退直写，
   // 避免 Bypass 一次性动作账本）。
@@ -967,6 +1012,22 @@ export function DiagnosePanel({
               （后端拒，本地终端不给 AI 执行权）。 */}
           <option value="auto">{t("ai.mode.auto")}</option>
         </select>
+        {enabledProviders.length > 0 && (
+          <select
+            className="ai-mode-select ai-model-select"
+            data-testid="ai-model-switch"
+            aria-label={t("ai.model.label")}
+            title={active ? `${active.name}${active.model ? ` · ${active.model}` : ""}` : undefined}
+            value={active?.id ?? ""}
+            onChange={(e) => setProvider(sessionId, e.target.value || null)}
+          >
+            {enabledProviders.map((p) => (
+              <option key={p.id} value={p.id}>
+                {providerOptionLabel(p)}
+              </option>
+            ))}
+          </select>
+        )}
       </div>
 
       {/* 追问输入条（多轮追问会话，2026-11-02 批次二 C 项）：

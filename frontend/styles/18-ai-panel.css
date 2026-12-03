@@ -314,6 +314,16 @@
   background: var(--surface-raised);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
+  flex: none;
+}
+/* 模型切换下拉（2026-12-03 用户需求：在输入区模式行直接切换大模型）：
+   长模型名在窄面板内自适应收缩并省略，不把行撑出横向溢出。 */
+.ai-model-select {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 /* 追问输入条：贴在面板底部（面板已是整高右栏，输入条随面板走）。 */
 .ai-followup-row {

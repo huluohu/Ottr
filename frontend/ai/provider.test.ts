@@ -203,3 +203,87 @@ describe("MockProvider / 工厂", () => {
     expect(openai).toBeInstanceOf(OpenAICompatibleProvider);
   });
 });
+
+describe("OpenAICompatibleProvider：推理模型与非 SSE 响应兜底（2026-12-03）", () => {
+  it("推理模型在 reasoning_content 耗尽 max_tokens（finish_reason=length，无正文）→ 报明确上限错误而非「网关拦截」", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        sseResponse([
+          'data: {"choices":[{"delta":{"reasoning_content":"先分析问题..."}}]}\n\n',
+          'data: {"choices":[{"delta":{"reasoning_content":"继续推导..."},"finish_reason":"length"}]}\n\n',
+          "data: [DONE]\n\n",
+        ]),
+      ),
+    );
+    const p = new OpenAICompatibleProvider("https://z/v1", "k", "glm-5.3-flash");
+    await expect(
+      (async () => {
+        for await (const _ of p.chat(req({ maxTokens: 1024 }))) void _;
+      })(),
+    ).rejects.toThrow("max_tokens=1024");
+  });
+
+  it("推理模型既有 reasoning_content 又有正文 content → 只产出正文，不混入思考过程", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        sseResponse([
+          'data: {"choices":[{"delta":{"reasoning_content":"内部思考"}}]}\n\n',
+          'data: {"choices":[{"delta":{"content":"最终答复"}}]}\n\n',
+          "data: [DONE]\n\n",
+        ]),
+      ),
+    );
+    const p = new OpenAICompatibleProvider("https://z/v1", "k", "glm-5.3-flash");
+    let out = "";
+    for await (const d of p.chat(req())) out += d.text;
+    expect(out).toBe("最终答复");
+  });
+
+  it("SSE 内嵌 error 帧或 HTTP 200 application/json 错误体 → 直接抛出端点错误原文", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        sseResponse(['data: {"error":{"message":"upstream rate limited"}}\n\n']),
+      ),
+    );
+    const p = new OpenAICompatibleProvider("https://z/v1", "k", "m");
+    await expect(
+      (async () => {
+        for await (const _ of p.chat(req())) void _;
+      })(),
+    ).rejects.toThrow("upstream rate limited");
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response('{"error":{"message":"quota exceeded"}}', {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      ),
+    );
+    await expect(
+      (async () => {
+        for await (const _ of p.chat(req())) void _;
+      })(),
+    ).rejects.toThrow("quota exceeded");
+  });
+
+  it("HTTP 200 非流式 application/json 完整回包 → 照常产出正文", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response('{"choices":[{"message":{"content":"直出回复"},"finish_reason":"stop"}]}', {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      ),
+    );
+    const p = new OpenAICompatibleProvider("https://z/v1", "k", "m");
+    let out = "";
+    for await (const d of p.chat(req())) out += d.text;
+    expect(out).toBe("直出回复");
+  });
+});

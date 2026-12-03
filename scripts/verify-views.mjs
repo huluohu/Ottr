@@ -155,6 +155,15 @@ const CHECKS = {
       const h = row.getBoundingClientRect().height;
       if (h > 12) failures.push(`终端行让位未折叠（高 ${Math.round(h)}px）→ 面板被均分成半屏`);
     }
+    // 2b) 非终端视图（文件/进程/监控/插件）不得渲染终端专属按钮（分屏/关闭分屏/问 Ottr/编码；2026-12-03 用户反馈）
+    const termBtn = document.querySelector('button[data-testid="view-terminal"]');
+    if (termBtn && termBtn.getAttribute("data-active") !== "true") {
+      for (const tid of ["split-right", "split-down", "close-pane", "ask-ottr", "encoding-badge"]) {
+        if (document.querySelector(`[data-testid="${tid}"]`)) {
+          failures.push(`非终端视图仍渲染了终端专属控件 [data-testid="${tid}"]`);
+        }
+      }
+    }
     // 3) 活动面板：高度对比**整个主区**（健康 ≈90%：主区减页签行/工具行；
     //    50/50 均分的半屏态 ≈50%）。基准用主区而不是面板自己的父容器——
     //    面板被挪出包裹层时，它在旧槽位里照样「自洽」，只有对主区的占比

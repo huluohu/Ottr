@@ -677,7 +677,11 @@
       "autoMaxSteps": "Comandi per turno",
       "autoMaxStepsHint": "Quanti comandi l'IA può eseguire da sola in un turno. 10 per impostazione predefinita.",
       "autoMaxDuration": "Durata totale per turno (secondi)",
-      "autoMaxDurationHint": "Per quanto può durare un turno in totale prima di fermarsi. 300 secondi per impostazione predefinita."
+      "autoMaxDurationHint": "Per quanto può durare un turno in totale prima di fermarsi. 300 secondi per impostazione predefinita.",
+      "fieldMaxTokens": "Limite di token per risposta",
+      "maxTokensHint": "Numero massimo di token che questo modello può generare per risposta. I limiti variano molto in base al modello (GLM-4.6 fino a 128K, DeepSeek fino a 384K) e anche il ragionamento consuma questa quota. Lascia vuoto per usare il valore globale sopra.",
+      "maxTokensPlaceholder": "Vuoto = segue l'impostazione globale",
+      "errMaxTokensRange": "Il limite per risposta deve essere un intero tra {{min}} e {{max}}, oppure lascialo vuoto per seguire l'impostazione globale."
     },
     "followupBlockedPending": "L'input non è disponibile: sopra ci sono comandi o chiamate a strumenti in attesa della tua conferma.",
     "followupPlaceholder": "Fai una domanda di follow-up… (Invio per inviare, Shift+Invio per andare a capo)",
@@ -697,7 +701,11 @@
     },
     "interruptPlaceholder": "In risposta: scrivi e invia per interrompere con il tuo messaggio",
     "copy": "Copia",
-    "copied": "Copiato"
+    "copied": "Copiato",
+    "model": {
+      "label": "Cambia modello"
+    },
+    "reasoningTruncated": "Il ragionamento del modello ha esaurito il limite di token per risposta (max_tokens={{maxTokens}}) prima di produrre testo; aumenta il limite in Impostazioni → AI e riprova."
   },
   "tabs": {
     "duplicate": "Duplica scheda",

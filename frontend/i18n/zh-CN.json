@@ -676,7 +676,11 @@
       "autoMaxSteps": "单轮命令步数上限",
       "autoMaxStepsHint": "一轮里 AI 最多自动跑多少条命令。默认 10 条。",
       "autoMaxDuration": "单轮总时长上限（秒）",
-      "autoMaxDurationHint": "一轮最多跑多久，到点即停。默认 300 秒。"
+      "autoMaxDurationHint": "一轮最多跑多久，到点即停。默认 300 秒。",
+      "fieldMaxTokens": "单次回复上限（tokens）",
+      "maxTokensHint": "该模型单次回复可生成的最大 token 数。各家模型差异很大（GLM-4.6 最大 128K、DeepSeek 最大 384K），推理模型的思考过程也会占用此额度；留空则使用上方全局默认值。",
+      "maxTokensPlaceholder": "留空 = 跟随全局设置",
+      "errMaxTokensRange": "单次回复上限需为 {{min}} ~ {{max}} 之间的整数，或留空跟随全局设置。"
     },
     "followupBlockedPending": "输入暂时不可用：上面还有待你确认的命令或工具调用。",
     "followupPlaceholder": "追问…（Enter 发送，Shift+Enter 换行）",
@@ -696,7 +700,11 @@
     },
     "interruptPlaceholder": "正在回答——输入内容点发送即打断并插话",
     "copy": "复制",
-    "copied": "已复制"
+    "copied": "已复制",
+    "model": {
+      "label": "切换模型"
+    },
+    "reasoningTruncated": "模型思考耗尽了单次回复上限（max_tokens={{maxTokens}}），未能输出正文；请在「设置 → AI」调高单次回复上限后重试。"
   },
   "tabs": {
     "duplicate": "复制页签",

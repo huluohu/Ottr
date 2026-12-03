@@ -677,7 +677,11 @@
       "autoMaxSteps": "Commands per round",
       "autoMaxStepsHint": "How many commands AI may run on its own in one round. Default 10.",
       "autoMaxDuration": "Total time per round (seconds)",
-      "autoMaxDurationHint": "How long one round may run in total before it stops. Default 300 seconds."
+      "autoMaxDurationHint": "How long one round may run in total before it stops. Default 300 seconds.",
+      "fieldMaxTokens": "Max reply tokens",
+      "maxTokensHint": "Maximum tokens this model may generate per reply. Limits vary widely by model (GLM-4.6 up to 128K, DeepSeek up to 384K); reasoning tokens count against it too. Leave empty to follow the global default above.",
+      "maxTokensPlaceholder": "Empty = follow global setting",
+      "errMaxTokensRange": "Max reply tokens must be an integer between {{min}} and {{max}}, or left empty to follow the global setting."
     },
     "followupBlockedPending": "Input is unavailable for now: there are commands or tool calls above waiting for your confirmation.",
     "followupPlaceholder": "Ask a follow-up… (Enter to send, Shift+Enter for a new line)",
@@ -697,7 +701,11 @@
     },
     "interruptPlaceholder": "Answering – type and send to interrupt with your message",
     "copy": "Copy",
-    "copied": "Copied"
+    "copied": "Copied",
+    "model": {
+      "label": "Switch model"
+    },
+    "reasoningTruncated": "Model reasoning exhausted the per-reply token limit (max_tokens={{maxTokens}}) before producing an answer; raise Max reply tokens in Settings → AI and retry."
   },
   "tabs": {
     "duplicate": "Duplicate Tab",

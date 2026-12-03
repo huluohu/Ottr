@@ -129,8 +129,12 @@ export class AnthropicProvider {
         body: this.body(req, withTools),
       });
     let res = await send(useTools);
-    if (!res.ok && useTools && isToolUnsupported(res.status)) {
+    const hasToolHistory = req.messages.some(
+      (m) => m.role === "tool" || Boolean(m.toolCalls?.length),
+    );
+    if (!res.ok && useTools && !hasToolHistory && isToolUnsupported(res.status)) {
       // 端点不认 tools → **降级为普通对话**（重发不带 tools 的请求，不报错）。
+      // 已有 tool 历史时不降级，避免不带 tools 发 tool_use/tool_result 制造二次 400。
       res = await send(false);
     }
     if (!res.ok || !res.body) {

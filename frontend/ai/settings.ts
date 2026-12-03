@@ -119,10 +119,17 @@ function clampGuardrail(value: number | undefined, min: number, max: number, fal
   return n;
 }
 
+/** Provider 列表变更广播事件：设置页增删改/启停 provider 后触发，已打开的
+ *  AI 对话面板订阅此事件即可实时刷新模型下拉选项（与 ottr://terminal-settings 同口径）。 */
+export const AI_PROVIDERS_CHANGED_EVENT = "ottr://ai-providers-changed";
+
 /** 保存 provider 列表（全量替换）。列表首个 = 默认 provider（「设为默认」=
  * 移到首位，无独立 default 键——单键少一处漂移面）。 */
-export function saveProviders(providers: ProviderMeta[]): Promise<void> {
-  return vaultApi.settings.set("ai_providers", providers);
+export async function saveProviders(providers: ProviderMeta[]): Promise<void> {
+  await vaultApi.settings.set("ai_providers", providers);
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent(AI_PROVIDERS_CHANGED_EVENT));
+  }
 }
 
 /** 首个未禁用的 provider（2026-10-16 用户需求：provider 启用/禁用）。
@@ -131,6 +138,20 @@ export function saveProviders(providers: ProviderMeta[]): Promise<void> {
  * provider，无 provider 或全部禁用 = null（消费方走各自的 noProvider 面）。 */
 export function activeProvider(providers: ProviderMeta[]): ProviderMeta | null {
   return providers.find((p) => p.enabled !== false) ?? null;
+}
+
+/** 解析当前对话实际使用的 provider（2026-12-03 用户需求：对话面板切换大模型）：
+ *  优先命中用户为本会话选定的 `preferredId`（须仍存在且未禁用）；若未选或已
+ *  被禁用/删除，则平滑回落到默认的首个未禁用 provider。 */
+export function resolveProvider(
+  providers: ProviderMeta[],
+  preferredId?: string | null,
+): ProviderMeta | null {
+  if (preferredId) {
+    const hit = providers.find((p) => p.id === preferredId && p.enabled !== false);
+    if (hit) return hit;
+  }
+  return activeProvider(providers);
 }
 
 /** 保存脱敏配置。 */

@@ -3,7 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import i18n from "../i18n";
-import { useAiStore, type DiagnoseRequest, type SessionAiState } from "./aiStore";
+import { useAiStore, type AiRequest, type DiagnoseRequest, type SessionAiState } from "./aiStore";
 import { DiagnosePanel, extractCodeBlocks } from "./DiagnosePanel";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
@@ -24,7 +24,7 @@ const REQ: DiagnoseRequest = {
 };
 
 /** 方案 A：面板状态在 sessions["tab-1"] 切片下；req=null = 无切片。 */
-function reset(req: DiagnoseRequest | null, patch: Partial<SessionAiState> = {}) {
+function reset(req: AiRequest | null, patch: Partial<SessionAiState> = {}) {
   const slice: SessionAiState = {
     request: req,
     status: req ? "running" : "idle",
@@ -237,9 +237,18 @@ describe("面板渲染", () => {
   });
 });
 
-describe("输入框自动聚焦（2026-11-03 真机验收抓到的缺陷）", () => {
-  it("面板打开后焦点落进追问输入条（否则第一句话会打进终端并被执行）", async () => {
-    reset(REQ, { status: "idle" });
+describe("输入框自动聚焦（2026-11-03 真机验收 / 2026-12-03 诊断不抢焦点）", () => {
+  it("主动打开「问 Ottr」面板后焦点落进输入框（否则第一句话会打进终端并被执行）", async () => {
+    reset(
+      {
+        kind: "ask",
+        sessionId: "tab-1",
+        rustId: "pty-9",
+        hostId: 1,
+        hostName: "web-01",
+      },
+      { status: "idle" },
+    );
     render(<DiagnosePanel sessionId="tab-1" onOpenSettings={() => {}} />);
     const input = screen.getByTestId("ai-followup-input");
     // rAF 连帧重试 → 推进几帧让 focus 生效
@@ -250,6 +259,26 @@ describe("输入框自动聚焦（2026-11-03 真机验收抓到的缺陷）", ()
       if (document.activeElement === input) break;
     }
     expect(document.activeElement).toBe(input);
+  });
+
+  it("终端命令错误自动触发诊断时：不把光标抢进 AI 输入框（焦点留在原处）", async () => {
+    const termTextarea = document.createElement("textarea");
+    document.body.appendChild(termTextarea);
+    termTextarea.focus();
+    try {
+      reset(REQ, { status: "running" });
+      render(<DiagnosePanel sessionId="tab-1" onOpenSettings={() => {}} />);
+      const input = screen.getByTestId("ai-followup-input");
+      for (let i = 0; i < 12; i++) {
+        await act(async () => {
+          await new Promise((r) => requestAnimationFrame(() => r(null)));
+        });
+      }
+      expect(document.activeElement).toBe(termTextarea);
+      expect(document.activeElement).not.toBe(input);
+    } finally {
+      termTextarea.remove();
+    }
   });
 
   // 2026-11-13 用户报障「AI 回复完以后，输入框怎么无法输入」：禁用原因必须
@@ -324,6 +353,51 @@ describe("对话流三类角色的可辨识性（2026-11-13）", () => {
     const user = screen.getByTestId("ai-msg-user");
     expect(user.className).toContain("ai-bubble-user");
     expect(user.className).not.toContain("ai-bubble-tool");
+  });
+});
+
+describe("输入区切换大模型（2026-12-03 用户需求）", () => {
+  it("在执行方式下拉旁列出全部已启用模型（隐藏禁用项），同名模型附 provider 消歧，切换走 setProvider", () => {
+    const setProviderSpy = vi.fn();
+    useAiStore.setState({ setProvider: setProviderSpy });
+    reset(REQ, {
+      status: "done",
+      providerId: "p2",
+      settingsUsed: {
+        enabled: true,
+        summaryEnabled: true,
+        maxTokens: 1024,
+        redaction: { hostname: true, custom: [] },
+        execTimeoutSecs: 30,
+        autoMaxSteps: 10,
+        autoMaxDurationSecs: 300,
+        providers: [
+          { id: "p1", name: "智谱", kind: "openai-compatible", baseURL: "https://z/v1", model: "glm-5.3-flash" },
+          { id: "p2", name: "DeepSeek", kind: "openai-compatible", baseURL: "https://d/v1", model: "deepseek-chat" },
+          { id: "p3", name: "备用智谱", kind: "openai-compatible", baseURL: "https://z2/v1", model: "glm-5.3-flash" },
+          { id: "p4", name: "已禁用", kind: "openai-compatible", baseURL: "https://off/v1", model: "off-model", enabled: false },
+        ],
+      },
+    });
+    render(<DiagnosePanel sessionId="tab-1" onOpenSettings={() => {}} />);
+    const select = screen.getByTestId("ai-model-switch") as HTMLSelectElement;
+    expect(select.closest(".ai-input-mode-row")).not.toBeNull();
+    expect(select.value).toBe("p2");
+    const opts = Array.from(select.querySelectorAll("option"));
+    expect(opts.map((o) => o.value)).toEqual(["p1", "p2", "p3"]);
+    expect(opts.map((o) => o.textContent)).toEqual([
+      "glm-5.3-flash (智谱)",
+      "deepseek-chat",
+      "glm-5.3-flash (备用智谱)",
+    ]);
+    fireEvent.change(select, { target: { value: "p1" } });
+    expect(setProviderSpy).toHaveBeenCalledWith("tab-1", "p1");
+  });
+
+  it("没有已启用 provider 时不渲染空下拉", () => {
+    reset(REQ, { status: "idle", settingsUsed: null });
+    render(<DiagnosePanel sessionId="tab-1" onOpenSettings={() => {}} />);
+    expect(screen.queryByTestId("ai-model-switch")).toBeNull();
   });
 });
 

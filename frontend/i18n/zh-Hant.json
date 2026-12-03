@@ -696,7 +696,10 @@
     },
     "interruptPlaceholder": "正在回答——輸入內容點發送即打斷並插話",
     "copy": "複製",
-    "copied": "已複製"
+    "copied": "已複製",
+    "model": {
+      "label": "切換模型"
+    }
   },
   "tabs": {
     "duplicate": "複製頁籤",

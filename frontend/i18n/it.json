@@ -697,7 +697,10 @@
     },
     "interruptPlaceholder": "In risposta: scrivi e invia per interrompere con il tuo messaggio",
     "copy": "Copia",
-    "copied": "Copiato"
+    "copied": "Copiato",
+    "model": {
+      "label": "Cambia modello"
+    }
   },
   "tabs": {
     "duplicate": "Duplica scheda",

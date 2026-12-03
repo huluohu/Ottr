@@ -697,7 +697,10 @@
     },
     "interruptPlaceholder": "回答中です。入力して送信すると割り込みます",
     "copy": "コピー",
-    "copied": "コピーしました"
+    "copied": "コピーしました",
+    "model": {
+      "label": "モデルを切り替え"
+    }
   },
   "tabs": {
     "duplicate": "タブを複製",

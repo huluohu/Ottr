@@ -697,7 +697,10 @@
     },
     "interruptPlaceholder": "Respondiendo: escribe y envía para interrumpir con tu mensaje",
     "copy": "Copiar",
-    "copied": "Copiado"
+    "copied": "Copiado",
+    "model": {
+      "label": "Cambiar modelo"
+    }
   },
   "tabs": {
     "duplicate": "Duplicar pestaña",

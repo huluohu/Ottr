@@ -697,7 +697,10 @@
     },
     "interruptPlaceholder": "답변 중입니다. 입력하고 보내면 끼어들어 보냅니다",
     "copy": "복사",
-    "copied": "복사됨"
+    "copied": "복사됨",
+    "model": {
+      "label": "모델 전환"
+    }
   },
   "tabs": {
     "duplicate": "탭 복제",

@@ -697,7 +697,10 @@
     },
     "interruptPlaceholder": "Answering – type and send to interrupt with your message",
     "copy": "Copy",
-    "copied": "Copied"
+    "copied": "Copied",
+    "model": {
+      "label": "Switch model"
+    }
   },
   "tabs": {
     "duplicate": "Duplicate Tab",

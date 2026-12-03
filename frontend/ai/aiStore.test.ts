@@ -419,6 +419,39 @@ describe("方案 A 会话作用域（2026-10-19）", () => {
     useAiStore.getState().dropSession("tab-1");
     expect(aiState("tab-1")).toBeUndefined();
   });
+
+  it("setProvider 切换会话模型：下一轮使用选定 provider 及其 key；若选定项被禁用/移除则回落默认", async () => {
+    const TWO_PROVIDERS = [
+      { id: "p1", name: "智谱", kind: "openai-compatible", baseURL: "https://z/v1", model: "glm-5.3-flash" },
+      { id: "p2", name: "DeepSeek", kind: "openai-compatible", baseURL: "https://d/v1", model: "deepseek-chat" },
+    ];
+    mockedInvoke.mockImplementation((cmd: string, args?: { key?: string }) => {
+      if (cmd === "settings_get") {
+        if (args?.key === "ai_providers") return Promise.resolve(TWO_PROVIDERS);
+        if (args?.key === "ai.enabled") return Promise.resolve(true);
+        if (args?.key === "redaction") return Promise.resolve({ hostname: true, custom: [] });
+        if (args?.key === "ai.max_tokens") return Promise.resolve(1024);
+        return Promise.resolve(null);
+      }
+      if (cmd === "secret_get") {
+        return Promise.resolve(args?.key === "ai.apikey.p2" ? "sk-p2" : "sk-p1");
+      }
+      if (cmd === "session_tail") return Promise.resolve("ok");
+      if (cmd === "notify_insert") return Promise.resolve({ id: 1, kind: "ai", severity: "success", title: "", body: "", created_at: 1, read: false });
+      return Promise.resolve(null);
+    });
+    useAiStore.getState().openAsk({ kind: "ask", sessionId: "tab-1", rustId: "pty-9", hostId: 1, hostName: "web-01" });
+    useAiStore.getState().setProvider("tab-1", "p2");
+    await useAiStore.getState().run("tab-1", "看看负载");
+    await vi.waitFor(() => expect(aiState("tab-1")?.status).toBe("done"));
+    expect(chatFactory).toHaveBeenLastCalledWith(expect.objectContaining({ id: "p2", model: "deepseek-chat" }), "sk-p2");
+
+    // 选定项不存在/被移除 → 平滑回落默认 p1
+    useAiStore.getState().setProvider("tab-1", "deleted-id");
+    await useAiStore.getState().run("tab-1", "再看一次");
+    await vi.waitFor(() => expect(aiState("tab-1")?.status).toBe("done"));
+    expect(chatFactory).toHaveBeenLastCalledWith(expect.objectContaining({ id: "p1", model: "glm-5.3-flash" }), "sk-p1");
+  });
 });
 
 describe("纯函数", () => {

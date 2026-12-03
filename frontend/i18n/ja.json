@@ -677,7 +677,11 @@
       "autoMaxSteps": "1 ラウンドのコマンド上限",
       "autoMaxStepsHint": "1 ラウンドで AI が自動で実行できるコマンド数です。既定は 10 件です。",
       "autoMaxDuration": "1 ラウンドの合計時間上限（秒）",
-      "autoMaxDurationHint": "1 ラウンドが合計で実行できる時間です（到達すると停止します）。既定は 300 秒です。"
+      "autoMaxDurationHint": "1 ラウンドが合計で実行できる時間です（到達すると停止します）。既定は 300 秒です。",
+      "fieldMaxTokens": "1回の返信上限（tokens）",
+      "maxTokensHint": "このモデルが1回の返信で生成できる最大トークン数。モデルにより差が大きく（GLM-4.6 は最大128K、DeepSeek は最大384K）、推論の思考過程もこの枠を消費します。空欄の場合は上のグローバル設定に従います。",
+      "maxTokensPlaceholder": "空欄 = グローバル設定に従う",
+      "errMaxTokensRange": "1回の返信上限は {{min}}〜{{max}} の整数、または空欄でグローバル設定に従ってください。"
     },
     "followupBlockedPending": "現在入力できません：上に確認待ちのコマンドまたはツール呼び出しがあります。",
     "followupPlaceholder": "追加質問…（Enter で送信、Shift+Enter で改行）",

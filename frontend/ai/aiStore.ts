@@ -1697,7 +1697,8 @@ export const useAiStore = create<AiStore>((set, get) => {
         snapshot.tools.length > 0,
         host.tools.length > 0,
       ),
-      maxTokens: settings.maxTokens,
+      // 按模型精配优先（2026-12-03）：provider 自带 maxTokens 用它，否则全局兜底。
+      maxTokens: meta.maxTokens ?? settings.maxTokens,
       apiKey,
       meta,
       tools: [...snapshot.tools, ...host.tools],
@@ -2379,7 +2380,8 @@ export const useAiStore = create<AiStore>((set, get) => {
           snapshot.tools.length > 0,
           host.tools.length > 0,
         ),
-        maxTokens: settings.maxTokens,
+        // 按模型精配优先（2026-12-03）：provider 自带 maxTokens 用它，否则全局兜底。
+        maxTokens: meta.maxTokens ?? settings.maxTokens,
         apiKey,
         meta,
         tools: [...snapshot.tools, ...host.tools],

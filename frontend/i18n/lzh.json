@@ -676,7 +676,11 @@
       "autoMaxSteps": "單輪命令步數上限",
       "autoMaxStepsHint": "一輪之中 AI 至多自動跑幾條命令。缺省 10 條。",
       "autoMaxDuration": "單輪總時長上限（秒）",
-      "autoMaxDurationHint": "一輪至多跑幾時，到點即止。缺省 300 秒。"
+      "autoMaxDurationHint": "一輪至多跑幾時，到點即止。缺省 300 秒。",
+      "fieldMaxTokens": "單次回覆之限（tokens）",
+      "maxTokensHint": "此模型單次回覆可生之至多 token。諸家之限懸殊（GLM-4.6 至 128K、DeepSeek 至 384K），推理之思亦耗此額；空則從上之全域預設。",
+      "maxTokensPlaceholder": "空 = 從全域之設",
+      "errMaxTokensRange": "單次回覆之限當為 {{min}} 至 {{max}} 之整數，或空以從全域。"
     },
     "followupBlockedPending": "輸入暫不可用：上尚有待汝確認之命令或工具調用。",
     "followupPlaceholder": "追問…（Enter 呈上，Shift+Enter 換行）",

@@ -25,6 +25,7 @@ vi.mock("./provider", async (importOriginal) => {
 });
 
 import i18n from "../i18n";
+import { DEFAULT_MAX_TOKENS } from "./settings";
 import {
   buildUserMessage,
   commandExcerpt,
@@ -451,6 +452,39 @@ describe("方案 A 会话作用域（2026-10-19）", () => {
     await useAiStore.getState().run("tab-1", "再看一次");
     await vi.waitFor(() => expect(aiState("tab-1")?.status).toBe("done"));
     expect(chatFactory).toHaveBeenLastCalledWith(expect.objectContaining({ id: "p1", model: "glm-5.3-flash" }), "sk-p1");
+  });
+
+  it("按模型精配 maxTokens：provider 自带上限优先生效，未配置回落全局默认", async () => {
+    const TWO_PROVIDERS = [
+      { id: "p1", name: "智谱", kind: "openai-compatible", baseURL: "https://z/v1", model: "glm-4.6", maxTokens: 131072 },
+      { id: "p2", name: "DeepSeek", kind: "openai-compatible", baseURL: "https://d/v1", model: "deepseek-chat" },
+    ];
+    mockedInvoke.mockImplementation((cmd: string, args?: { key?: string }) => {
+      if (cmd === "settings_get") {
+        if (args?.key === "ai_providers") return Promise.resolve(TWO_PROVIDERS);
+        if (args?.key === "ai.enabled") return Promise.resolve(true);
+        if (args?.key === "redaction") return Promise.resolve({ hostname: true, custom: [] });
+        if (args?.key === "ai.max_tokens") return Promise.resolve(null);
+        return Promise.resolve(null);
+      }
+      if (cmd === "secret_get") return Promise.resolve("sk-x");
+      if (cmd === "session_tail") return Promise.resolve("ok");
+      if (cmd === "notify_insert") return Promise.resolve({ id: 1, kind: "ai", severity: "success", title: "", body: "", created_at: 1, read: false });
+      return Promise.resolve(null);
+    });
+
+    useAiStore.getState().openAsk({ kind: "ask", sessionId: "tab-1", rustId: "pty-9", hostId: 1, hostName: "web-01" });
+    useAiStore.getState().setProvider("tab-1", "p1");
+    await useAiStore.getState().run("tab-1", "长输出任务");
+    await vi.waitFor(() => expect(aiState("tab-1")?.status).toBe("done"));
+    // 精配 131072 优先生效
+    expect(createdProviders[createdProviders.length - 1]!.requests[0].maxTokens).toBe(131072);
+
+    // 切到未配置的 p2 → 回落全局默认（ai.max_tokens 缺省 = DEFAULT_MAX_TOKENS）
+    useAiStore.getState().setProvider("tab-1", "p2");
+    await useAiStore.getState().run("tab-1", "普通任务");
+    await vi.waitFor(() => expect(aiState("tab-1")?.status).toBe("done"));
+    expect(createdProviders[createdProviders.length - 1]!.requests[0].maxTokens).toBe(DEFAULT_MAX_TOKENS);
   });
 });
 

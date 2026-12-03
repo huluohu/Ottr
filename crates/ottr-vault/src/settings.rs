@@ -117,9 +117,10 @@ pub const MCP_APPROVAL_TIMEOUT_MAX_SECS: u64 = 600;
 pub const SETTING_HISTORY_LIMIT: &str = "history.limit";
 pub const HISTORY_LIMIT_MIN: u64 = 100;
 pub const HISTORY_LIMIT_MAX: u64 = 1_000_000;
-/// AI 单请求 token 上限（Task 13 成本护栏；2026-12-03 适配推理模型上调）：
-/// 写入侧上限 32768（缺省 4096——推理模型思考过程会占用大量输出 token）。
-pub const AI_MAX_TOKENS_LIMIT: u64 = 32768;
+/// AI 单请求 token 上限（Task 13 成本护栏；2026-12-03 适配各家模型上调）：
+/// 写入侧上限 393216（= DeepSeek 文档最大档；GLM-4.6 128K 亦被覆盖）。
+/// 缺省 4096；按模型精配走 ai_providers 里每家的 maxTokens 字段。
+pub const AI_MAX_TOKENS_LIMIT: u64 = 393216;
 
 /// AI 执行护栏（Ask Ottr 执行模式第三步：自动档）——三个键都在
 /// **写入侧**做范围校验（同步导入也走这里，超范围的档位写不进去）。

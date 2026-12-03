@@ -17,10 +17,11 @@ import type { RedactRule } from "./redact";
 /** AI 诊断输出尾部取多少字节（spec §6 定值 8KB）。 */
 export const TAIL_BYTES = 8 * 1024;
 
-/** 单请求 token 上限缺省与硬上限（与 Rust AI_MAX_TOKENS_LIMIT=32768 同口径；
- *  2026-12-03 从 1024/8192 上调，避免推理模型在思考阶段耗尽预算返回空正文）。 */
+/** 单请求 token 上限缺省与硬上限（与 Rust AI_MAX_TOKENS_LIMIT=393216 同口径；
+ *  2026-12-03 适配推理模型与各家模型上限（GLM-4.6 128K / DeepSeek 384K）：
+ *  从 1024/8192 上调缺省 4096；按模型精配走 ProviderMeta.maxTokens）。 */
 export const DEFAULT_MAX_TOKENS = 4096;
-export const AI_MAX_TOKENS_LIMIT = 32768;
+export const AI_MAX_TOKENS_LIMIT = 393216;
 
 /** 执行护栏缺省值（与 Rust 侧 settings.rs 的缺省同值）。
  *  写入侧范围：超时 5..=300s、步数 1..=100、总时长 30..=3600s。 */

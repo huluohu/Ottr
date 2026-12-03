@@ -677,7 +677,11 @@
       "autoMaxSteps": "라운드당 명령 수",
       "autoMaxStepsHint": "한 라운드에서 AI가 자동으로 실행할 수 있는 명령 수입니다. 기본값 10개.",
       "autoMaxDuration": "라운드 총 시간 한도(초)",
-      "autoMaxDurationHint": "한 라운드가 총 얼마나 실행될 수 있는지입니다(도달하면 정지). 기본값 300초."
+      "autoMaxDurationHint": "한 라운드가 총 얼마나 실행될 수 있는지입니다(도달하면 정지). 기본값 300초.",
+      "fieldMaxTokens": "1회 응답 토큰 상한",
+      "maxTokensHint": "이 모델이 1회 응답에서 생성할 수 있는 최대 토큰 수입니다. 모델별 차이가 크고(GLM-4.6 최대 128K, DeepSeek 최대 384K) 추론 과정도 이 한도를 소비합니다. 비워 두면 위의 전역 설정을 따릅니다.",
+      "maxTokensPlaceholder": "비움 = 전역 설정 따름",
+      "errMaxTokensRange": "1회 응답 상한은 {{min}}~{{max}} 사이의 정수이거나, 비워 두어 전역 설정을 따라야 합니다."
     },
     "followupBlockedPending": "지금은 입력할 수 없습니다: 위에 확인 대기 중인 명령이나 도구 호출이 있습니다.",
     "followupPlaceholder": "추가 질문… (Enter로 전송, Shift+Enter로 줄바꿈)",

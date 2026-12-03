@@ -47,9 +47,11 @@ export interface AISettingsProps {
   embedded?: boolean;
 }
 
-const MAX_TOKENS_LIMIT = 32768; // Rust AI_MAX_TOKENS_LIMIT 同口径（写入侧校验）
-
-
+const MAX_TOKENS_LIMIT = 393216; // Rust AI_MAX_TOKENS_LIMIT 同口径（写入侧校验）
+/** 按 Provider 精配回复上限的钳制区间（2026-12-03 用户需求）：下限 64 防误填 0，
+ *  上限 = DeepSeek 文档最大档 393216（GLM-4.6 128K 亦被覆盖）。 */
+export const PROVIDER_MAX_TOKENS_MIN = 64;
+export const PROVIDER_MAX_TOKENS_LIMIT = 393216;
 
 interface ProviderDraft {
   id: string;
@@ -59,6 +61,8 @@ interface ProviderDraft {
   model: string;
   /** 空串 = 保留现值（编辑态）/ 未配置（新建态）。 */
   apiKey: string;
+  /** 单次回复上限（tokens）：空串 = 跟随全局 ai.max_tokens。 */
+  maxTokens: string;
 }
 
 function emptyDraft(): ProviderDraft {
@@ -69,6 +73,7 @@ function emptyDraft(): ProviderDraft {
     baseURL: "",
     model: "",
     apiKey: "",
+    maxTokens: "",
   };
 }
 
@@ -187,6 +192,20 @@ export function AISettings({ open, onClose, embedded = false }: AISettingsProps)
     // on the configured scope」，不如在保存前说清。
     if (isRemotePlainHttp(d.baseURL.trim())) return t("ai.settings.errRemoteHttp");
     if (d.model.trim() === "") return t("ai.settings.errModel");
+    // 按 Provider 精配的回复上限（可选）：填了必须在合法区间内。
+    if (d.maxTokens.trim() !== "") {
+      const n = Number(d.maxTokens.trim());
+      if (
+        !Number.isInteger(n) ||
+        n < PROVIDER_MAX_TOKENS_MIN ||
+        n > PROVIDER_MAX_TOKENS_LIMIT
+      ) {
+        return t("ai.settings.errMaxTokensRange", {
+          min: PROVIDER_MAX_TOKENS_MIN,
+          max: PROVIDER_MAX_TOKENS_LIMIT,
+        });
+      }
+    }
     return null;
   }
 
@@ -202,12 +221,16 @@ export function AISettings({ open, onClose, embedded = false }: AISettingsProps)
     // 编辑态保留 enabled 现值（禁用中的 provider 改名/换端点不洗掉禁用）；
     // 新建无该字段 = 默认启用。
     const prev = providers.find((p) => p.id === draft.id);
+    const maxTokensTrimmed = draft.maxTokens.trim();
     const meta: ProviderMeta = {
       id: draft.id,
       name: draft.name.trim(),
       kind: draft.kind,
       baseURL: draft.baseURL.trim(),
       model: draft.model.trim(),
+      ...(maxTokensTrimmed !== ""
+        ? { maxTokens: Number(maxTokensTrimmed) }
+        : {}),
       ...(prev?.enabled !== undefined ? { enabled: prev.enabled } : {}),
     };
     try {
@@ -503,6 +526,7 @@ export function AISettings({ open, onClose, embedded = false }: AISettingsProps)
                 </span>
                 <span className="ai-provider-meta">
                   {p.kind === "anthropic" ? t("ai.settings.kindAnthropic") : p.kind === "mock" ? t("ai.settings.kindMock") : t("ai.settings.kindOpenai")} · {p.model}
+                  {p.maxTokens != null && ` · ${t("ai.settings.maxTokens")}: ${p.maxTokens}`}
                 </span>
                 <span className="ai-provider-actions">
                   {idx !== 0 && (
@@ -521,7 +545,15 @@ export function AISettings({ open, onClose, embedded = false }: AISettingsProps)
                     data-testid={`ai-provider-edit-${p.id}`}
                     onClick={() => {
                       setFormError(null);
-                      setDraft({ id: p.id, name: p.name, kind: p.kind, baseURL: p.baseURL, model: p.model, apiKey: "" });
+                      setDraft({
+                        id: p.id,
+                        name: p.name,
+                        kind: p.kind,
+                        baseURL: p.baseURL,
+                        model: p.model,
+                        apiKey: "",
+                        maxTokens: p.maxTokens != null ? String(p.maxTokens) : "",
+                      });
                     }}
                   >
                     {t("common.edit")}
@@ -629,6 +661,19 @@ export function AISettings({ open, onClose, embedded = false }: AISettingsProps)
                     value={draft.model}
                     placeholder="deepseek-chat"
                     onChange={(e) => setDraft({ ...draft, model: e.currentTarget.value })}
+                  />
+                </label>
+                <label>
+                  <span>{t("ai.settings.fieldMaxTokens")}</span>
+                  <InfoHint text={t("ai.settings.maxTokensHint")} />
+                  <input
+                    type="number"
+                    min={PROVIDER_MAX_TOKENS_MIN}
+                    max={PROVIDER_MAX_TOKENS_LIMIT}
+                    data-testid="ai-field-maxtokens"
+                    value={draft.maxTokens}
+                    placeholder={t("ai.settings.maxTokensPlaceholder")}
+                    onChange={(e) => setDraft({ ...draft, maxTokens: e.currentTarget.value })}
                   />
                 </label>
                 <label>

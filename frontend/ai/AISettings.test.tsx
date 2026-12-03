@@ -167,6 +167,49 @@ describe("provider 列表与 CRUD", () => {
     expect((screen.getByTestId("ai-field-model") as HTMLInputElement).value).toBe("");
   });
 
+  // 2026-12-03 用户需求：按模型精配单次回复上限（各模型上限差异巨大）。
+  it("按模型精配回复上限：填写后随 provider 落库；列表行展示数值", async () => {
+    render(<AISettings open onClose={() => {}} />);
+    fireEvent.click(await screen.findByTestId("ai-add-provider"));
+    fireEvent.change(screen.getByTestId("ai-field-name"), { target: { value: "GLM-4.6" } });
+    fireEvent.click(screen.getByTestId("ai-preset-zhipu"));
+    fireEvent.change(screen.getByTestId("ai-field-model"), { target: { value: "glm-4.6" } });
+    fireEvent.change(screen.getByTestId("ai-field-maxtokens"), { target: { value: "131072" } });
+    fireEvent.click(screen.getByTestId("ai-form-save"));
+    await waitFor(() => {
+      const setCall = mockedInvoke.mock.calls.find(([c]) => c === "settings_set");
+      expect(setCall?.[1].value[1]).toMatchObject({ name: "GLM-4.6", maxTokens: 131072 });
+    });
+    // 列表行 meta 区展示精配数值
+    expect(screen.getAllByText(/131072/).length).toBeGreaterThan(0);
+  });
+
+  it("回复上限留空 = 不落该字段（跟随全局）；越界值保存被拒并报区间错误", async () => {
+    render(<AISettings open onClose={() => {}} />);
+    fireEvent.click(await screen.findByTestId("ai-add-provider"));
+    fireEvent.change(screen.getByTestId("ai-field-name"), { target: { value: "NoCap" } });
+    fireEvent.click(screen.getByTestId("ai-preset-ollama"));
+    fireEvent.change(screen.getByTestId("ai-field-model"), { target: { value: "qwen2.5:7b" } });
+    fireEvent.click(screen.getByTestId("ai-form-save"));
+    await waitFor(() => {
+      const calls = mockedInvoke.mock.calls.filter(([c]) => c === "settings_set");
+      const last = calls[calls.length - 1]?.[1] as { value: { maxTokens?: number }[] } | undefined;
+      expect(last?.value[1]).toBeDefined();
+      expect(last!.value[1]).not.toHaveProperty("maxTokens");
+    });
+
+    fireEvent.click(screen.getByTestId("ai-add-provider"));
+    fireEvent.change(screen.getByTestId("ai-field-name"), { target: { value: "BadCap" } });
+    fireEvent.click(screen.getByTestId("ai-preset-ollama"));
+    fireEvent.change(screen.getByTestId("ai-field-model"), { target: { value: "qwen2.5:7b" } });
+    fireEvent.change(screen.getByTestId("ai-field-maxtokens"), { target: { value: "10" } });
+    fireEvent.click(screen.getByTestId("ai-form-save"));
+    expect(screen.getByTestId("ai-form-error").textContent).toContain("64");
+    const saves = mockedInvoke.mock.calls.filter(([c]) => c === "settings_set");
+    // 越界被拒：未新增第二次保存
+    expect(saves).toHaveLength(1);
+  });
+
   it("删除 provider → 列表移除 + secret_delete（防孤儿密文）", async () => {
     render(<AISettings open onClose={() => {}} />);
     fireEvent.click(await screen.findByTestId("ai-provider-delete-p1"));

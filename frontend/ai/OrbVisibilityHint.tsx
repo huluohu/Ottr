@@ -16,7 +16,7 @@ import { useToastStore } from "../ui/toastStore";
 import { useVaultLockStore } from "../security/VaultLockStore";
 import { useVaultInitGate } from "../security/VaultInitGate";
 import { useSessionStore } from "../session/SessionStore";
-import { captureAiTarget, isAiTargetLive, resolveFocusedTerminal } from "../session/aiTarget";
+import { captureAiTarget, isAiTargetLive, isTerminalSession, resolveFocusedTerminal } from "../session/aiTarget";
 import { useAiStore } from "./aiStore";
 import { useOrbStore } from "./orbStore";
 import { vaultApi } from "../vault/api";
@@ -35,6 +35,14 @@ export function OrbVisibilityHint() {
   const lockPhase = useVaultLockStore((s) => s.phase);
   const initPhase = useVaultInitGate((s) => s.phase);
   const focused = useSessionStore((s) => resolveFocusedTerminal(s));
+  // 聚焦会话原貌（只滤 ftp/ftps；不滤连接态）——与 AskOttrOrb 的置灰态判定
+  // 同源：未连接但有聚焦终端会话 = 球**置灰在场**（可见），不算被门挡住。
+  const focusedAny = useSessionStore((s) => {
+    const id = s.activeId != null ? (s.activePane[s.activeId] ?? s.activeId) : null;
+    if (id == null) return null;
+    const session = s.sessions.find((x) => x.id === id);
+    return session != null && isTerminalSession(session) ? session : null;
+  });
   const target = useMemo(() => (focused ? captureAiTarget(focused) : null), [focused]);
   const targetLive = useSessionStore((s) => (target ? isAiTargetLive(target, s) : false));
   const panelOpen = useAiStore((s) =>
@@ -90,7 +98,9 @@ export function OrbVisibilityHint() {
   } else if (mainView !== "terminal") {
     reason = t("ai.orbViewHint");
   } else if (!target || !targetLive) {
-    reason = t("ai.orbNoLiveSessionHint");
+    // 未连接但有聚焦终端会话 = 球置灰在场（可见），不算被挡；真正一颗球
+    // 都没有（空态 / ftp 纯文件会话 / 聚焦失效）才解释会话门。
+    if (focusedAny == null) reason = t("ai.orbNoLiveSessionHint");
   } else if (panelOpen) {
     reason = t("ai.orbPanelHint");
   } else if (activeModal !== null) {

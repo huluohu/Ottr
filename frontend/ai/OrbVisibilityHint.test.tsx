@@ -124,10 +124,16 @@ describe("OrbVisibilityHint（可见性诊断行）", () => {
     expect(screen.getByTestId("orb-visibility-reason").textContent).toBeTruthy();
   });
 
-  it("无已连接聚焦会话：显示会话门原因（断开会话形态）", () => {
+  it("无已连接聚焦会话但有终端会话在场：球置灰可见，不占诊断行（2026-12-04 同口径）", () => {
     useSessionStore.setState({
       sessions: [sess({ status: "disconnected", rustId: null })],
     });
+    render(<OrbVisibilityHint />);
+    expect(screen.queryByTestId("orb-visibility-reason")).toBeNull();
+  });
+
+  it("聚焦会话彻底不在（空态）：显示会话门原因", () => {
+    useSessionStore.setState({ sessions: [] });
     render(<OrbVisibilityHint />);
     expect(screen.getByTestId("orb-visibility-reason").textContent).toBeTruthy();
   });

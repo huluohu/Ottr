@@ -704,7 +704,8 @@
     "model": {
       "label": "切換模型"
     },
-    "reasoningTruncated": "模型思考耗盡了單次回覆上限（max_tokens={{maxTokens}}），未能輸出正文；請在「設定 → AI」調高單次回覆上限後重試。"
+    "reasoningTruncated": "模型思考耗盡了單次回覆上限（max_tokens={{maxTokens}}），未能輸出正文；請在「設定 → AI」調高單次回覆上限後重試。",
+    "orbDisconnectedTitle": "會話未連接——連接主機（或在終端按 Enter 重連）後懸浮球恢復可用"
   },
   "tabs": {
     "duplicate": "複製頁籤",

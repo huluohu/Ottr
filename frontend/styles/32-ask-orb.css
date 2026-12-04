@@ -17,6 +17,14 @@
   position: fixed;
 }
 
+/* 未连接置灰态（2026-12-04 用户报障「自动消失且无法唤回」的修复形态）：
+   聚焦终端会话掉线/未重连期间球留在原位但停用（disabled button 吞指针），
+   半透明表达「在但不可用」——连接成功由组件门自动恢复全彩。 */
+.ask-orb-wrap[data-disconnected="true"] .ask-orb {
+  opacity: 0.45;
+  cursor: default;
+}
+
 .ask-orb {
   position: relative; /* 问号徽标（absolute）的包含块；固定定位上移到 wrap */
   width: 44px;

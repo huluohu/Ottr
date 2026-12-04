@@ -164,14 +164,38 @@ describe("AskOttrOrb（可见性门——隐藏即卸载，不可聚焦）", () 
     expect(screen.queryByTestId("ask-ottr-orb")).toBeNull();
   });
 
-  it("活目标门：聚焦 pane 未连接（无 rustId）不渲染——不回退到其他已连接会话", () => {
+  it("活目标门：聚焦 pane 未连接 → 置灰停用态在场（2026-12-04：不再整颗消失）；不回退到其他已连接会话", () => {
     seedAllGatesOpen({
       sessions: [sess({ id: "tab-a", status: "disconnected", rustId: null }), sess({ id: "tab-b" })],
       activeId: "tab-a",
       activePane: { "tab-a": "tab-a", "tab-b": "tab-b" },
     });
     renderOrb();
-    expect(screen.queryByTestId("ask-ottr-orb")).toBeNull();
+    // 球留在原位：置灰（disabled）+ 悬停说明「会话未连接」，不渲染 ✕（无功能可隐藏）
+    const btn = screen.getByTestId("ask-ottr-orb") as HTMLButtonElement;
+    expect(btn.disabled).toBe(true);
+    expect(btn.getAttribute("title")).toBe(i18n.t("ai.orbDisconnectedTitle"));
+    expect(screen.queryByTestId("ask-ottr-orb-hide")).toBeNull();
+    const wrap = btn.closest(".ask-orb-wrap");
+    expect(wrap?.getAttribute("data-disconnected")).toBe("true");
+  });
+
+  it("置灰态随连接恢复：status 变 connected 后球恢复可点（同一元素原地）", () => {
+    seedAllGatesOpen({
+      sessions: [sess({ id: "tab-a", status: "disconnected", rustId: null })],
+      activeId: "tab-a",
+      activePane: { "tab-a": "tab-a" },
+    });
+    const { rerender } = renderOrb();
+    expect((screen.getByTestId("ask-ottr-orb") as HTMLButtonElement).disabled).toBe(true);
+    useSessionStore.setState({
+      sessions: [sess({ id: "tab-a" })],
+    });
+    rerender(<AskOttrOrb onAsk={vi.fn()} />);
+    const btn = screen.getByTestId("ask-ottr-orb") as HTMLButtonElement;
+    expect(btn.disabled).toBe(false);
+    expect(btn.getAttribute("title")).toBe(i18n.t("ai.orbLabel"));
+    expect(screen.getByTestId("ask-ottr-orb-hide")).toBeTruthy();
   });
 
   it("会话级隐藏门：dismissed=true 隐藏（球上 ✕ 写入；重启清零即恢复——不入持久面）", () => {

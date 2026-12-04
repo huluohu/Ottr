@@ -705,7 +705,8 @@
     "model": {
       "label": "Cambiar modelo"
     },
-    "reasoningTruncated": "El razonamiento del modelo agotó el límite de tokens por respuesta (max_tokens={{maxTokens}}) antes de generar texto; sube el límite en Ajustes → AI y vuelve a intentarlo."
+    "reasoningTruncated": "El razonamiento del modelo agotó el límite de tokens por respuesta (max_tokens={{maxTokens}}) antes de generar texto; sube el límite en Ajustes → AI y vuelve a intentarlo.",
+    "orbDisconnectedTitle": "Sesión sin conectar — la orbe vuelve a funcionar al conectar el host (o pulsa Enter en la terminal para reconectar)"
   },
   "tabs": {
     "duplicate": "Duplicar pestaña",

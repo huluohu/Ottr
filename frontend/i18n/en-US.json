@@ -705,7 +705,8 @@
     "model": {
       "label": "Switch model"
     },
-    "reasoningTruncated": "Model reasoning exhausted the per-reply token limit (max_tokens={{maxTokens}}) before producing an answer; raise Max reply tokens in Settings → AI and retry."
+    "reasoningTruncated": "Model reasoning exhausted the per-reply token limit (max_tokens={{maxTokens}}) before producing an answer; raise Max reply tokens in Settings → AI and retry.",
+    "orbDisconnectedTitle": "Session not connected — the orb works again once the host is connected (or press Enter in the terminal to reconnect)"
   },
   "tabs": {
     "duplicate": "Duplicate Tab",

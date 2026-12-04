@@ -704,7 +704,8 @@
     "model": {
       "label": "易模型"
     },
-    "reasoningTruncated": "模型思慮竭盡單次字數之限（max_tokens={{maxTokens}}），未及出文；請於「設定 → AI」增其限再試。"
+    "reasoningTruncated": "模型思慮竭盡單次字數之限（max_tokens={{maxTokens}}），未及出文；請於「設定 → AI」增其限再試。",
+    "orbDisconnectedTitle": "會未連——連主機（或於終端按 Enter 重連）後球復可用"
   },
   "tabs": {
     "duplicate": "謄頁籤",

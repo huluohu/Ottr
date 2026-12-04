@@ -705,7 +705,8 @@
     "model": {
       "label": "Cambia modello"
     },
-    "reasoningTruncated": "Il ragionamento del modello ha esaurito il limite di token per risposta (max_tokens={{maxTokens}}) prima di produrre testo; aumenta il limite in Impostazioni → AI e riprova."
+    "reasoningTruncated": "Il ragionamento del modello ha esaurito il limite di token per risposta (max_tokens={{maxTokens}}) prima di produrre testo; aumenta il limite in Impostazioni → AI e riprova.",
+    "orbDisconnectedTitle": "Sessione non connessa — l'orb torna utilizzabile una volta connesso l'host (o premi Invio nel terminale per riconnetterti)"
   },
   "tabs": {
     "duplicate": "Duplica scheda",

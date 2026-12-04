@@ -30,7 +30,7 @@ import { showToast, useToastStore } from "../ui/toastStore";
 import { useVaultLockStore } from "../security/VaultLockStore";
 import { useVaultInitGate } from "../security/VaultInitGate";
 import { useSessionStore } from "../session/SessionStore";
-import { captureAiTarget, isAiTargetLive, resolveFocusedTerminal } from "../session/aiTarget";
+import { captureAiTarget, isAiTargetLive, isTerminalSession, resolveFocusedTerminal } from "../session/aiTarget";
 import { useAiStore } from "./aiStore";
 import { ORB_DEFAULT_POSITION, useOrbStore, type OrbEdge, type OrbPosition } from "./orbStore";
 import { OttyMark } from "../ui/otty/OttyMark";
@@ -142,6 +142,13 @@ export function AskOttrOrb({ onAsk }: { onAsk: () => void }) {
   const lockPhase = useVaultLockStore((s) => s.phase);
   const initPhase = useVaultInitGate((s) => s.phase);
   const focused = useSessionStore((s) => resolveFocusedTerminal(s));
+  // 聚焦会话原貌（只滤 ftp/ftps 纯文件会话，不滤连接态）：未连接置灰态的判定面。
+  const focusedAny = useSessionStore((s) => {
+    const id = s.activeId != null ? (s.activePane[s.activeId] ?? s.activeId) : null;
+    if (id == null) return null;
+    const session = s.sessions.find((x) => x.id === id);
+    return session != null && isTerminalSession(session) ? session : null;
+  });
   const target = useMemo(() => (focused ? captureAiTarget(focused) : null), [focused]);
   const targetLive = useSessionStore((s) => (target ? isAiTargetLive(target, s) : false));
   const panelOpen = useAiStore((s) =>
@@ -237,12 +244,17 @@ export function AskOttrOrb({ onAsk }: { onAsk: () => void }) {
   // 手势监听随卸载收尾（拖拽中途弹窗顶掉球等场景不留全局监听）
   useEffect(() => cleanupGesture, [cleanupGesture]);
 
+  // 未连接置灰态（2026-12-04 用户报障「悬浮球自动消失且重置/开关均无法唤回」
+  // 的根因）：聚焦的是终端会话但尚未连接（重启恢复未自动重连 / 掉线重连中 /
+  // 等待提问应答）时，活目标门为关——此前球**整颗卸载**，而这块与悬浮球自身
+  // 设置毫无关系，设置里反复开关/重置自然「唤不回」；终端又看起来一切正常，
+  // 用户视角＝球凭空消失且坏了。现改为：球留在原位，置灰 + 停用 + 悬停说明，
+  // 连接成功原地恢复可用。空态/ftp 等真正无终端会话的形态仍卸载（不摆无意义控件）。
+  const dimmed = focusedAny != null && (!target || !targetLive);
   if (
     mainView !== "terminal" ||
     orbEnabled !== true ||
     orbDismissed ||
-    !target ||
-    !targetLive ||
     panelOpen ||
     activeModal !== null ||
     lockPhase === "locked" ||
@@ -252,10 +264,13 @@ export function AskOttrOrb({ onAsk }: { onAsk: () => void }) {
   ) {
     return null; // 隐藏即卸载：不留可聚焦的幽灵按钮
   }
+  if (!target || !targetLive) {
+    if (!dimmed) return null; // 无聚焦终端会话（空态/ftp/聚焦失效）：不摆球
+  }
 
   const pos = dragPos ?? orbPosition ?? ORB_DEFAULT_POSITION;
   const { x, y } = orbPointFor(pos, measureShell());
-  const label = t("ai.orbLabel");
+  const label = dimmed ? t("ai.orbDisconnectedTitle") : t("ai.orbLabel");
 
   return (
     // 包裹层（2026-11-27「主动关闭后就没了」修复）：定位（left/top）与 z 层
@@ -265,6 +280,7 @@ export function AskOttrOrb({ onAsk }: { onAsk: () => void }) {
     <div
       className={dragging ? "ask-orb-wrap dragging" : "ask-orb-wrap"}
       style={{ left: x, top: y }}
+      data-disconnected={dimmed ? "true" : undefined}
     >
       <button
         type="button"
@@ -272,8 +288,9 @@ export function AskOttrOrb({ onAsk }: { onAsk: () => void }) {
         data-testid="ask-ottr-orb"
         aria-label={label}
         title={label}
+        disabled={dimmed}
         onPointerDown={(e) => {
-          if (e.pointerType === "mouse" && e.button !== 0) return;
+          if (dimmed) return;
           const rect = measureShell();
           const base = orbPointFor(dragPos ?? orbPosition ?? ORB_DEFAULT_POSITION, rect);
           gestureRef.current = {
@@ -312,21 +329,25 @@ export function AskOttrOrb({ onAsk }: { onAsk: () => void }) {
           ?
         </span>
       </button>
-      <button
-        type="button"
-        className="ask-orb-close"
-        data-testid="ask-ottr-orb-hide"
-        aria-label={t("ai.orbHide")}
-        title={t("ai.orbHide")}
-        onClick={() => {
-          // 会话级隐藏 + 一条引导 toast（「怎么再打开」的可发现性答案）；
-          // 持久开关不被触碰（vault 真源不动）。
-          useOrbStore.getState().setDismissed(true);
-          showToast(t("ai.orbHiddenToast"));
-        }}
-      >
-        <span aria-hidden="true">✕</span>
-      </button>
+      {/* 置灰态不渲染 ✕：球本就不可用，再「隐藏」一次只会让重连后球被
+          dismissed 挡住（恢复面又少一条路）。 */}
+      {!dimmed && (
+        <button
+          type="button"
+          className="ask-orb-close"
+          data-testid="ask-ottr-orb-hide"
+          aria-label={t("ai.orbHide")}
+          title={t("ai.orbHide")}
+          onClick={() => {
+            // 会话级隐藏 + 一条引导 toast（「怎么再打开」的可发现性答案）；
+            // 持久开关不被触碰（vault 真源不动）。
+            useOrbStore.getState().setDismissed(true);
+            showToast(t("ai.orbHiddenToast"));
+          }}
+        >
+          <span aria-hidden="true">✕</span>
+        </button>
+      )}
     </div>
   );
 }

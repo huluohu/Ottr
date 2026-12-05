@@ -82,7 +82,16 @@ fn split_csv(content: &str) -> Vec<Vec<String>> {
 
 /// 解析：表头校验 + 行级字段数/端口校验（坏行进 errors 不中断）。
 pub fn parse(content: &str) -> CsvOutcome {
-    let rows = split_csv(content);
+    // 导出侧对公式样单元格前置了 `'`（表格公式中和，见 ottr_vault::export::
+    // neutralize_formula）——这里对称剥回，CSV 往返不失真。
+    let rows: Vec<Vec<String>> = split_csv(content)
+        .into_iter()
+        .map(|row| {
+            row.into_iter()
+                .map(|c| ottr_vault::export::unneutralize_formula(&c))
+                .collect()
+        })
+        .collect();
     let mut out = CsvOutcome {
         rows: Vec::new(),
         errors: Vec::new(),
@@ -362,6 +371,26 @@ mod tests {
         );
         assert!(out.rows.is_empty());
         assert_eq!(out.errors[0].code, "csv.port_not_number");
+    }
+
+    /// 导出侧的公式中和（前置 `'`）导入时对称剥回：往返不失真（2026-12-04）。
+    #[test]
+    fn parse_strips_export_side_formula_guard() {
+        let content = "name,username,address,port,group,tags,encoding,notes\n\
+                       '-web,'=root,10.0.0.1,22,'-prod,'-a|b,,\"'=HYPERLINK(\"\"x\"\")\"\n\
+                       'ops,root,10.0.0.2,22,,,,'-普通备注\n";
+        let out = parse(content);
+        assert!(out.errors.is_empty(), "{:?}", out.errors);
+        assert_eq!(out.rows.len(), 2);
+        let first = &out.rows[0];
+        assert_eq!(first.name, "-web");
+        assert_eq!(first.username.as_deref(), Some("=root"));
+        assert_eq!(first.group.as_deref(), Some("-prod"));
+        assert_eq!(first.tags, vec!["-a", "b"]);
+        assert_eq!(first.notes.as_deref(), Some("=HYPERLINK(\"x\")"));
+        let second = &out.rows[1];
+        assert_eq!(second.name, "'ops");
+        assert_eq!(second.notes.as_deref(), Some("-普通备注"));
     }
 
     #[test]

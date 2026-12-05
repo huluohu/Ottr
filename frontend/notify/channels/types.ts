@@ -119,14 +119,23 @@ export const defaultDeps: Required<Pick<ChannelDeps, "now">> & { fetchImpl: type
     try {
       return await outboundFetch(input, { ...(init ?? {}), signal: AbortSignal.timeout(15_000) });
     } catch (e) {
-      if (e instanceof DOMException && (e.name === "TimeoutError" || e.name === "AbortError")) {
-        // 文案走 i18n（2026-11-08 审计：此前写死中文，英文界面用户看到中文报错）。
-        throw new Error(i18n.t("notify.sendTimeout"));
-      }
-      throw e;
+      throw toDeliveryError(e);
     }
   },
 };
+
+/**
+ * fetch 拒绝 → 渠道错误：超时/中止转本地化文案，其余原样上抛。
+ * 「超时」的判定面是 DOMException（原生 fetch 的中止形态；Tauri 下由
+ * outboundFetch 归一得出——插件原本抛的是纯字符串「Request canceled」）。
+ */
+export function toDeliveryError(e: unknown): unknown {
+  if (e instanceof DOMException && (e.name === "TimeoutError" || e.name === "AbortError")) {
+    // 文案走 i18n（2026-11-08 审计：此前写死中文，英文界面用户看到中文报错）。
+    return new Error(i18n.t("notify.sendTimeout"));
+  }
+  return e;
+}
 
 /** 单渠道字段描述符（设置页表单渲染面）。 */
 export interface ChannelFieldSpec {

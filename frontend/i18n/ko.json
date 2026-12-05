@@ -1644,5 +1644,9 @@
   "hosts": {
     "bindingRepaired": "호스트 {{count}}개의 자격 증명 바인딩을 복구했습니다. 바인딩이 필요한 호스트: {{pending}}",
     "bindingRepairPending": "바인딩이 필요한 호스트: {{count}}"
+  },
+  "outbound": {
+    "scopeDenied": "보안을 위해 {{origin}} 접근을 차단했습니다: https 주소 또는 이 컴퓨터의 http 주소(localhost / 127.0.0.1)만 허용됩니다.",
+    "unreachable": "{{target}}에 연결할 수 없습니다: {{detail}}"
   }
 }

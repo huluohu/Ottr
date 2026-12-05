@@ -1644,5 +1644,9 @@
   "hosts": {
     "bindingRepaired": "Ripristinate le credenziali di {{count}} host. Ancora senza credenziale: {{pending}}.",
     "bindingRepairPending": "Questi host non hanno ancora una credenziale: {{count}}."
+  },
+  "outbound": {
+    "scopeDenied": "{{origin}} è stato bloccato per sicurezza: sono ammessi solo indirizzi https, oppure http su questo computer (localhost / 127.0.0.1).",
+    "unreachable": "Impossibile connettersi a {{target}}: {{detail}}"
   }
 }

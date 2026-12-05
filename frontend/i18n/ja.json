@@ -1644,5 +1644,9 @@
   "hosts": {
     "bindingRepaired": "{{count}} 台のホストの認証情報バインドを復元しました。バインドが必要なホスト：{{pending}}",
     "bindingRepairPending": "バインドが必要なホスト：{{count}}"
+  },
+  "outbound": {
+    "scopeDenied": "セキュリティのため {{origin}} へのアクセスを拒否しました：https アドレス、またはこの端末上の http アドレス（localhost / 127.0.0.1）のみ許可されます。",
+    "unreachable": "{{target}} に接続できませんでした：{{detail}}"
   }
 }

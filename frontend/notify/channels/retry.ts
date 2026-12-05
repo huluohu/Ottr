@@ -2,7 +2,9 @@
 // → 重试(3 次退避)」）：包在适配器 send 外层——12 个适配器本体零改动。
 //
 // * 重试判定（isRetryableDeliveryError）：只重试传输面故障——
-//   - 网络错：fetch 拒绝（运行时形态即 TypeError）；
+//   - 网络错：fetch 拒绝（运行时形态即 TypeError；Tauri 下 http 插件原本抛的是
+//     纯字符串，由 outboundFetch 在出口处归一成 TypeError——去掉那层归一，
+//     打包版里网络故障就回到「一次不重试」）；
 //   - HTTP 5xx：HttpError.status >= 500（服务端暂态，重试有意义）。
 //   其余一律不重试直接终局：HTTP 4xx（鉴权/参数错，重试无意义）、业务码错
 //   （钉钉 errcode≠0、飞书 code≠0、Telegram ok=false 等——适配器在 HTTP 200

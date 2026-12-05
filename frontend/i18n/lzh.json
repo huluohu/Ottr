@@ -1641,5 +1641,9 @@
   "hosts": {
     "bindingRepaired": "已自動恢復 {{count}} 臺主機之憑據綁定；尚須手動綁定：{{pending}}。",
     "bindingRepairPending": "尚須手動綁定憑據之主機：{{count}}。"
+  },
+  "outbound": {
+    "scopeDenied": "蓋為安計，已拒 {{origin}}：唯許 https 之址，或本機 http 之址（localhost / 127.0.0.1）。",
+    "unreachable": "不能連至 {{target}}：{{detail}}"
   }
 }

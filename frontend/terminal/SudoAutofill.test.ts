@@ -42,6 +42,46 @@ describe("SudoPromptDetector", () => {
     }
   });
 
+  it("多语言提示命中（2026-12-05：此前只认英文，中文等系统的服务器永不触发）", () => {
+    const prompts = [
+      "[sudo] muniu 的密码：", // zh-CN（全角冒号）
+      "[sudo] muniu 的密碼：", // zh-TW
+      "[sudo] 密码：", // zh 旧版无用户名形
+      "[sudo] muniu のパスワード:", // ja
+      "[sudo] muniu의 암호:", // ko
+      "[sudo] Mot de passe de muniu : ", // fr
+      "[sudo] Passwort für muniu:", // de
+      "[sudo] contraseña para muniu:", // es
+      "[sudo] senha para muniu:", // pt-BR
+      "[sudo] пароль для muniu:", // ru
+    ];
+    for (const line of prompts) {
+      const d = new SudoPromptDetector();
+      expect(d.feed(`${line}`, 1_000), line).toBe(true);
+      // 跨 chunk 切在多字节字符中间（传输按字节切片、解码后按字符拼）
+      const d2 = new SudoPromptDetector();
+      const half = Math.floor(line.length / 2);
+      expect(d2.feed(line.slice(0, half), 1_000), line).toBe(false);
+      expect(d2.feed(line.slice(half), 1_001), line).toBe(true);
+    }
+  });
+
+  it("多语言不放宽误判面：含 [sudo] 的普通输出/日志行不命中（误判 = 明文密码进终端）", () => {
+    const noise = [
+      "[sudo] password policy: see /etc/sudoers\n",
+      "[sudo] Error password is: \n",
+      "[sudo] muniu : command not allowed ; TTY=pts/0\n",
+      "[sudo] 密码错误次数：3\n",
+      "[sudo] muniu 的密码错误次数：3\n",
+      "Nov  5 09:00:00 host sudo:  muniu : TTY=pts/0 ; COMMAND=/bin/ls\n",
+      "[sudo] muniu : 1 incorrect password attempt\n",
+    ];
+    for (const line of noise) {
+      const d = new SudoPromptDetector();
+      expect(d.feed(line, 1_000), line).toBe(false);
+    }
+  });
+
   it("冷却窗内重复命中折叠为 false；窗外再次提示（错密重试）再触发", () => {
     const d = new SudoPromptDetector();
     expect(d.feed(FIXTURE_PROMPT, 1_000)).toBe(true);

@@ -1644,5 +1644,9 @@
   "hosts": {
     "bindingRepaired": "Restored credential bindings for {{count}} host(s). Still need a credential: {{pending}}.",
     "bindingRepairPending": "These hosts still need a credential: {{count}}."
+  },
+  "outbound": {
+    "scopeDenied": "Blocked {{origin}} for security: only https addresses are allowed, or http on this machine (localhost / 127.0.0.1).",
+    "unreachable": "Could not reach {{target}}: {{detail}}"
   }
 }

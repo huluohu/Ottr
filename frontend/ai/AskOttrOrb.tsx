@@ -172,6 +172,17 @@ export function AskOttrOrb({ onAsk }: { onAsk: () => void }) {
     window.addEventListener("resize", bump);
     return () => window.removeEventListener("resize", bump);
   }, [bump]);
+  // app-body 自身尺寸变化同样要重算（2026-12-04 全项目审计）：侧栏展开/收起/
+  // 拖宽只改 app-body 的矩形，不触发 window resize——左贴边的球会留在旧像素
+  // 位（悬在终端区里，或压在刚展开的侧栏上），直到某次无关的重渲染才归位。
+  useEffect(() => {
+    if (typeof ResizeObserver === "undefined") return; // jsdom / 旧内核
+    const el = document.querySelector(".app-body");
+    if (!el) return;
+    const observer = new ResizeObserver(() => bump());
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [bump]);
 
   // window 级跟踪（捕获被夺/指针滑出按钮仍收尾；jsdom 经冒泡同样命中）。
   // 四个处理器必须恒为同一实例（useCallback []）：pointerdown 挂上的监听与
@@ -281,6 +292,9 @@ export function AskOttrOrb({ onAsk }: { onAsk: () => void }) {
       className={dragging ? "ask-orb-wrap dragging" : "ask-orb-wrap"}
       style={{ left: x, top: y }}
       data-disconnected={dimmed ? "true" : undefined}
+      // 置灰说明同时挂在包裹层：Chromium 系（Windows WebView2）不给 disabled
+      // 按钮派发鼠标事件，按钮自己的 title 悬停不出来——包裹层兜住。
+      title={dimmed ? label : undefined}
     >
       <button
         type="button"

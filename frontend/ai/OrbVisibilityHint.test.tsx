@@ -146,10 +146,29 @@ describe("OrbVisibilityHint（可见性诊断行）", () => {
     expect(screen.getByTestId("orb-visibility-reason").textContent).toBeTruthy();
   });
 
-  it("弹窗在场：显示弹窗门原因", () => {
+  it("非设置弹窗在场：显示弹窗门原因", () => {
+    useModalStore.setState({ active: "hostKey" as never });
+    render(<OrbVisibilityHint />);
+    expect(screen.getByTestId("orb-visibility-reason").textContent).toContain(
+      i18nText("ai.orbModalHint"),
+    );
+  });
+
+  it("设置窗自身不算门：健康态在设置页不占行（2026-12-04 全项目审计）", () => {
     useModalStore.setState({ active: "settings" as never });
     render(<OrbVisibilityHint />);
-    expect(screen.getByTestId("orb-visibility-reason").textContent).toBeTruthy();
+    expect(screen.queryByTestId("orb-visibility-reason")).toBeNull();
+  });
+
+  it("设置窗在场不再遮住后面的门：AI 面板开着时显示的是面板门原因", () => {
+    useModalStore.setState({ active: "settings" as never });
+    useAiStore.setState({
+      sessions: { "tab-a": { request: { kind: "ask", sessionId: "tab-a" } } } as never,
+    });
+    render(<OrbVisibilityHint />);
+    const text = screen.getByTestId("orb-visibility-reason").textContent ?? "";
+    expect(text).toContain(i18nText("ai.orbPanelHint"));
+    expect(text).not.toContain(i18nText("ai.orbModalHint"));
   });
 
   it("toast 在场（瞬态避让）：显示暂避原因", () => {

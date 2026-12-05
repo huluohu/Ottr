@@ -1641,5 +1641,9 @@
   "hosts": {
     "bindingRepaired": "已自動恢復 {{count}} 台主機的憑據綁定；仍需手動綁定：{{pending}}。",
     "bindingRepairPending": "仍需手動綁定憑據的主機：{{count}}。"
+  },
+  "outbound": {
+    "scopeDenied": "基於安全考量，已拒絕存取 {{origin}}：僅支援 https 位址，或本機的 http 位址（localhost / 127.0.0.1）。",
+    "unreachable": "無法連線至 {{target}}：{{detail}}"
   }
 }

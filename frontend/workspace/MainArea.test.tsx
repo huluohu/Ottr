@@ -410,8 +410,15 @@ describe("MainArea：面板视图行让位契约（ui2 T1，审计 48/49）", ()
     expect(container.querySelector('[data-testid="terminal-toolbar"]')).toBeTruthy();
     // 2026-12-03 用户反馈：非终端视图（文件/进程/监控/插件）不显示分屏/问 Ottr/编码控件
     expect(screen.getByTestId("terminal-toolbar").getAttribute("data-terminal-controls")).toBe("false");
+    // 2026-12-05 全项目审计：录制钮隐藏时它前面的分隔线必须同进同退
+    // （此前子页签工具行右端悬着一根孤零零的 `|`）
+    expect(container.querySelector(".toolbar-sep")).toBeNull();
     fireEvent.click(screen.getByTestId("view-terminal"));
     expect(screen.getByTestId("terminal-toolbar").getAttribute("data-terminal-controls")).toBe("true");
+    // 终端视图：分隔线 + 录制钮成对在场
+    const sep = container.querySelector(".toolbar-sep");
+    expect(sep).toBeTruthy();
+    expect(sep?.nextElementSibling?.querySelector("button, [role='button']") || sep?.nextElementSibling?.tagName).toBeTruthy();
     expect(holder.contains(screen.getByTestId("view-terminal"))).toBe(false);
     fireEvent.click(screen.getByTestId("view-processes"));
     expect(screen.getByTestId("terminal-toolbar").getAttribute("data-terminal-controls")).toBe("false");

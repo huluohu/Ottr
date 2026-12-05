@@ -6,7 +6,8 @@
 // 开关关着或球本应在场时不占行。
 //
 // 与 AskOttrOrb 的可见性门保持同一读法与同一顺序（两处需同改——门列表
-// 见 AskOttrOrb.tsx 文件头注释）。
+// 见 AskOttrOrb.tsx 文件头注释）。例外：本行住在设置窗里，设置窗自身占着的
+// 弹窗槽不算门（否则健康态也恒占一行，且遮住后面的门）。
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useWorkspaceStore } from "../workspace/workspaceStore";
@@ -103,7 +104,10 @@ export function OrbVisibilityHint() {
     if (focusedAny == null) reason = t("ai.orbNoLiveSessionHint");
   } else if (panelOpen) {
     reason = t("ai.orbPanelHint");
-  } else if (activeModal !== null) {
+  } else if (activeModal !== null && activeModal !== "settings") {
+    // 本诊断行就住在设置窗里：设置窗自身恒占着弹窗槽，把它算作一扇门的话
+    // 健康态也会常驻一行「弹窗关闭后回到终端」，还把后面的门（瞬态避让）全
+    // 遮住（2026-12-04 全项目审计）。
     reason = t("ai.orbModalHint");
   } else if (lockPhase === "locked") {
     reason = t("ai.orbLockHint");

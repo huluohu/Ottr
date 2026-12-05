@@ -50,11 +50,51 @@ pub fn hosts_csv(vault: &Vault) -> Result<String> {
 }
 
 /// 单字段转义：危险字符（`,` `"` CR LF）任一出现即整体加引号、内部引号翻倍。
+/// 先过 [`neutralize_formula`]（表格公式中和）。
 fn csv_field(v: &str) -> String {
+    let v = neutralize_formula(v);
+    let v = v.as_str();
     if v.contains(',') || v.contains('"') || v.contains('\n') || v.contains('\r') {
         format!("\"{}\"", v.replace('"', "\"\""))
     } else {
         v.to_string()
+    }
+}
+
+/// 表格公式中和（2026-12-04 全项目审计，CWE-1236）：name/username/address/
+/// group/tags/notes 都是自由文本，首个非空白字符是 `= + - @` 时，Excel /
+/// Numbers / WPS 打开导出的 CSV 会把它当公式算（`=HYPERLINK(...)`、`+cmd|…`）。
+/// 导出侧前置一个 `'`（表格软件显示为文本）；导入侧
+/// [`unneutralize_formula`] 对称剥回，CSV 往返不失真。
+pub fn neutralize_formula(v: &str) -> String {
+    let head = v.trim_start_matches([' ', '\t', '\r', '\n']);
+    let is_formula = |c: char| matches!(c, '=' | '+' | '-' | '@');
+    let formula_like = head.chars().next().is_some_and(is_formula);
+    // 本来就带 `'` 的公式样值（`'=x`）再垫一层：导入只剥一层，往返才能原样
+    // 回来；表格软件显示时吃掉最前面那个 `'`，正好露出原值。
+    let already_guarded = head.starts_with('\'') && {
+        let rest = head[1..].trim_start_matches([' ', '\t', '\r', '\n']);
+        rest.chars()
+            .next()
+            .is_some_and(|c| c == '\'' || is_formula(c))
+    };
+    if formula_like || already_guarded {
+        format!("'{v}")
+    } else {
+        v.to_string()
+    }
+}
+
+/// [`neutralize_formula`] 的逆：`'` 后面（允许空白）紧跟 `' = + - @` 才剥掉
+/// **一个** `'`——其余以 `'` 开头的值原样保留（它本来就是用户数据）。
+pub fn unneutralize_formula(v: &str) -> String {
+    let Some(rest) = v.strip_prefix('\'') else {
+        return v.to_string();
+    };
+    let head = rest.trim_start_matches([' ', '\t', '\r', '\n']);
+    match head.chars().next() {
+        Some('\'' | '=' | '+' | '-' | '@') => rest.to_string(),
+        _ => v.to_string(),
     }
 }
 
@@ -196,5 +236,42 @@ mod tests {
         assert_eq!(super::csv_field("he said \"hi\""), "\"he said \"\"hi\"\"\"");
         assert_eq!(super::csv_field("line\nbreak"), "\"line\nbreak\"");
         assert_eq!(super::csv_field("carriage\rreturn"), "\"carriage\rreturn\"");
+    }
+
+    /// 表格公式中和（CWE-1236）：`= + - @` 开头（含前置空白/制表 evasion）
+    /// 前置 `'`；其余不动；导入侧对称剥回，往返不失真。
+    #[test]
+    fn formula_like_cells_are_neutralized_and_round_trip() {
+        for raw in [
+            "=HYPERLINK(\"http://x\")",
+            "+8613800000000 是运维电话",
+            "-dev",
+            "@admin",
+            "  =1+1",
+            "\t=cmd",
+        ] {
+            let out = super::neutralize_formula(raw);
+            assert!(out.starts_with('\''), "{raw:?} → {out:?}");
+            assert_eq!(super::unneutralize_formula(&out), raw, "round trip {raw:?}");
+        }
+        for plain in ["plain", "web-01", "10.0.0.1", "", "a,b", "'ops"] {
+            assert_eq!(super::neutralize_formula(plain), plain);
+            assert_eq!(super::unneutralize_formula(plain), plain);
+        }
+        // 本来就以 `'` + 公式符开头的值：导出再垫一层、导入只剥一层——**本工具
+        // 导出的文件**往返原样。只有手工写的外来 CSV 里这种值才会在导入时少
+        // 一个 `'`（无从区分「导出加的」和「本来就有的」，可接受的已知边界）。
+        for raw in ["'=x", "''=x", "  '-dev"] {
+            let once = super::neutralize_formula(raw);
+            assert_eq!(
+                super::unneutralize_formula(&once),
+                raw,
+                "round trip {raw:?}"
+            );
+        }
+        assert_eq!(super::neutralize_formula("'=x"), "''=x");
+        assert_eq!(super::unneutralize_formula("'=x"), "=x");
+        // 非公式符开头的值剥回时不动
+        assert_eq!(super::unneutralize_formula("'ops"), "'ops");
     }
 }

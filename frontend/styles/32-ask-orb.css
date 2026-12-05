@@ -25,6 +25,11 @@
   cursor: default;
 }
 
+/* 停用态不给「可按」的悬停放大反馈（下方 .ask-orb:hover 的放大只属于可用态）。 */
+.ask-orb-wrap[data-disconnected="true"] .ask-orb:hover {
+  transform: none;
+}
+
 .ask-orb {
   position: relative; /* 问号徽标（absolute）的包含块；固定定位上移到 wrap */
   width: 44px;

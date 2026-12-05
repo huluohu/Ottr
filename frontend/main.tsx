@@ -3,6 +3,12 @@ import ReactDOM from "react-dom/client";
 // i18n 初始化必须在 App 渲染前完成（词典加载同步，首帧即有译文）
 import "./i18n";
 import App from "./App";
+import { installExternalLinkOpener } from "./ui/externalLinks";
+
+// 外链交给系统浏览器（2026-12-04 全项目审计）：打包版 webview 对
+// target="_blank" 无人处理（关于页/更新面板/AI 回复里的链接点了没反应）。
+// 仅 Tauri 环境安装——浏览器 dev / 无头检查保持默认行为。
+if ("__TAURI_INTERNALS__" in window) installExternalLinkOpener();
 
 // WebView 原生右键菜单屏蔽（2026-10-16 用户反馈）：Linux WebKitGTK 在无
 // 自定义右键处理的区域弹出「Reload」等原生项——Reload 会整页重载前端，

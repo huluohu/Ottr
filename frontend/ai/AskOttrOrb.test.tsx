@@ -178,6 +178,9 @@ describe("AskOttrOrb（可见性门——隐藏即卸载，不可聚焦）", () 
     expect(screen.queryByTestId("ask-ottr-orb-hide")).toBeNull();
     const wrap = btn.closest(".ask-orb-wrap");
     expect(wrap?.getAttribute("data-disconnected")).toBe("true");
+    // 说明同时挂在包裹层（2026-12-04）：Chromium 系不给 disabled 按钮派发
+    // 鼠标事件，按钮自己的 title 悬停不出来
+    expect(wrap?.getAttribute("title")).toBe(i18n.t("ai.orbDisconnectedTitle"));
   });
 
   it("置灰态随连接恢复：status 变 connected 后球恢复可点（同一元素原地）", () => {
@@ -196,6 +199,8 @@ describe("AskOttrOrb（可见性门——隐藏即卸载，不可聚焦）", () 
     expect(btn.disabled).toBe(false);
     expect(btn.getAttribute("title")).toBe(i18n.t("ai.orbLabel"));
     expect(screen.getByTestId("ask-ottr-orb-hide")).toBeTruthy();
+    // 恢复后包裹层不再带置灰说明（球上 ✕ 有自己的 title，不被外层遮）
+    expect(btn.closest(".ask-orb-wrap")?.getAttribute("title")).toBeNull();
   });
 
   it("会话级隐藏门：dismissed=true 隐藏（球上 ✕ 写入；重启清零即恢复——不入持久面）", () => {
@@ -445,5 +450,42 @@ describe("AskOttrOrb（几何钳制）", () => {
     const after = parseFloat(wrap.style.top);
     expect(after).toBeLessThan(before);
     expect(after + ORB_SIZE).toBeLessThanOrEqual(300);
+  });
+
+  it("侧栏展开/收起（只变 app-body 矩形，不触发 window resize）：左贴边球即时归位（2026-12-04）", () => {
+    // jsdom 无 ResizeObserver：打桩收集回调，手动模拟 app-body 尺寸变化通知
+    let notify: (() => void) | null = null;
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(cb: () => void) {
+          notify = cb;
+        }
+        observe() {}
+        disconnect() {}
+      },
+    );
+    try {
+      seedAllGatesOpen();
+      useOrbStore.setState({ position: { edge: "left", fraction: 0.5 } });
+      renderOrb();
+      const wrap = screen.getByTestId("ask-ottr-orb").closest(".ask-orb-wrap") as HTMLElement;
+      expect(parseFloat(wrap.style.left)).toBe(ORB_MARGIN);
+      // 侧栏展开：app-body 左缘右移 240px——球必须跟着贴新左缘
+      // （此前留在旧像素位 = 压在刚展开的侧栏上）
+      shellRect.left = 240;
+      act(() => {
+        notify?.();
+      });
+      expect(parseFloat(wrap.style.left)).toBe(240 + ORB_MARGIN);
+      // 收起同理
+      shellRect.left = 0;
+      act(() => {
+        notify?.();
+      });
+      expect(parseFloat(wrap.style.left)).toBe(ORB_MARGIN);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

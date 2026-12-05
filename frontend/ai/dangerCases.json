@@ -44,6 +44,17 @@
     { "cmd": "sh -c 'rm -rf /tmp/x'", "jsLevel": "green", "rustClass": "escape" },
     { "cmd": "sudo ls /root", "jsLevel": "yellow", "rustClass": "escape" },
     { "cmd": "echo $(whoami)", "jsLevel": "green", "rustClass": "escape" },
-    { "cmd": "frobnicate --all", "jsLevel": "green", "rustClass": "unknown" }
+    { "cmd": "frobnicate --all", "jsLevel": "green", "rustClass": "unknown" },
+    { "cmd": "git push origin main --force", "jsLevel": "red", "rustClass": "red" },
+    { "cmd": "git push origin +main", "jsLevel": "red", "rustClass": "red" },
+    { "cmd": "git -C repo push -f", "jsLevel": "red", "rustClass": "red" },
+    { "cmd": "git push -u origin main -f", "jsLevel": "red", "rustClass": "red" },
+    { "cmd": "git push origin main -fu", "jsLevel": "red", "rustClass": "red" },
+    { "cmd": "git push --force-with-lease origin main", "jsLevel": "red", "rustClass": "red" },
+    { "cmd": "git push origin \"+refs/heads/main:refs/heads/main\"", "jsLevel": "red", "rustClass": "red" },
+    { "cmd": "git push origin feature-x", "jsLevel": "green", "rustClass": "write:git" },
+    { "cmd": "git push -u origin feature-x", "jsLevel": "green", "rustClass": "write:git" },
+    { "cmd": "git push --follow-tags origin main", "jsLevel": "green", "rustClass": "write:git" },
+    { "cmd": "git push origin my-f", "jsLevel": "green", "rustClass": "write:git" }
   ]
 }

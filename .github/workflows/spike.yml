@@ -109,6 +109,70 @@ jobs:
       - name: cargo clippy --workspace --all-targets -D warnings
         run: cargo clippy --workspace --all-targets -- -D warnings
 
+  # 单测门（2026-12-05 全项目审计）：此前 PR 门只有 fmt/clippy/构建/布局守卫——
+  # 前端两千多个单测只在 tag 的 release.yml 才跑（合入之后才发现红），Rust
+  # 单测更是从不在 CI 跑。PR 阶段就跑全量，带真夹具（release.yml 同款配方）。
+  unit-tests:
+    if: ${{ github.event_name != 'push' || !startsWith(github.event.head_commit.message, 'chore(release):') }}
+    runs-on: ubuntu-24.04
+    # 测试僵死不许拖满 6 小时默认上限（本地 cargo test 僵死事故同款纪律）
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install Linux system dependencies
+        run: |
+          sudo apt-get update && sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev build-essential curl wget file \
+            libxdo-dev libssl-dev libgtk-3-dev \
+            libayatana-appindicator3-dev librsvg2-dev python3-venv
+
+      # 前端测试的全套真夹具（release.yml 同款）：spike-sshd.sh = ottr-sshd
+      # （127.0.0.1:2222，密钥/known_hosts 现场生成）；spike-dufs.sh =
+      # ottr-dufs（127.0.0.1:15773，Basic user:pass）。trzsz/WebDAV/双设备
+      # 同步端到端测试 fail-loud 依赖它们，缺了就红。
+      - name: Start test fixtures
+        run: |
+          bash scripts/spike-sshd.sh
+          bash scripts/spike-dufs.sh
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Type check
+        run: npx tsc
+
+      # e2e.dualdevice 会编译 desktop → tauri build.rs 校验 externalBin 的
+      # sidecar 文件，前制备料防拒编（release.yml 同款）。
+      - name: Run frontend tests (full suite with real fixtures)
+        run: |
+          node scripts/prepare-mcp-sidecar.mjs
+          npm test
+
+      # Rust 全工作区单测 + 集成测试（传输/密钥/录制/定时等夹具测试依赖
+      # sshd 容器与宿主进程 ftpd）。**首轮先观察**：Linux runner 上有没有
+      # 环境性红尚未验证过，continue-on-error 不拦 PR；首个跑绿的 PR 之后
+      # 去掉这一行，转为强制门。
+      - name: Run Rust tests (workspace)
+        continue-on-error: true
+        run: |
+          bash scripts/spike-ftpd.sh
+          cargo test --workspace
+
   build:
     if: ${{ github.event_name != 'push' || !startsWith(github.event.head_commit.message, 'chore(release):') }}
     strategy:

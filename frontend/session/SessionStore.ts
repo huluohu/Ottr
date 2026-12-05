@@ -321,12 +321,17 @@ const connectSeq = new Map<string, number>();
 let connectSeqCounter = 0;
 
 /**
- * 登记一个交互式认证问询：没有正在显示的问询就直接显示；有则排队。
+ * 登记一个交互式认证问询：没有问询在显示就直接显示；有则排队。
  * （弹窗是模态唯一槽，并发问询靠队列逐个弹出，不互相顶掉。）
+ *
+ * 「有则排队」连**另一类**（host-key 确认）正在显示也算（2026-12-04 全项目
+ * 审计）：原实现各看各的单槽——认证问询一到就把显示中的密钥确认挤下去，
+ * 而密钥确认框被顶掉后永不重回，那条连接只能等 Rust 侧 60s 超时按拒绝
+ * 收尾，用户眼里是「没让我确认就连不上」。补位见 settleAskModal。
  */
 function enqueuePromptAsk(ask: PromptAsk): void {
   const st = useSessionStore.getState();
-  if (st.promptAsk == null) {
+  if (st.promptAsk == null && st.hostKeyAsk == null) {
     useSessionStore.setState({ promptAsk: ask });
     useModalStore.getState().open("promptAsk");
     return;
@@ -335,18 +340,49 @@ function enqueuePromptAsk(ask: PromptAsk): void {
 }
 
 /**
- * 登记一个 host-key 问询：没有正在显示的问询就直接显示；有则排队。
- * （弹窗是模态唯一槽，并发问询靠队列逐个弹出、不互相顶掉——原实现单槽直
- * 覆盖，被顶掉的第一条问询 UI 永久消失、其会话卡到 Rust 侧 60s 超时。）
+ * 登记一个 host-key 问询：没有问询在显示就直接显示；有则排队（含另一类
+ * 交互式认证问询正在显示——同 enqueuePromptAsk）。
  */
 function enqueueHostKeyAsk(ask: HostKeyAsk): void {
   const st = useSessionStore.getState();
-  if (st.hostKeyAsk == null) {
+  if (st.hostKeyAsk == null && st.promptAsk == null) {
     useSessionStore.setState({ hostKeyAsk: ask });
     useModalStore.getState().open("hostKey");
     return;
   }
   useSessionStore.setState({ hostKeyAskQueue: [...st.hostKeyAskQueue, ask] });
+}
+
+/**
+ * 显示中的问询走完后的槽位交接（2026-12-04 全项目审计）：两个显示槽都空
+ * 时，从**任一类**的队列头补位（先密钥确认——安全确认优先；再认证），然后
+ * 把模态槽对齐到当前显示中的那一类；两类都空才释放槽位。
+ * 只在「显示中的问询刚被移除」的路径上调用——它会认领槽位，无关时刻调用
+ * 会把用户叠在上面的别的弹窗（如托盘菜单打开的设置）顶掉。
+ */
+function settleAskModal(): void {
+  const st = useSessionStore.getState();
+  if (st.hostKeyAsk == null && st.promptAsk == null) {
+    if (st.hostKeyAskQueue.length > 0) {
+      useSessionStore.setState({
+        hostKeyAsk: st.hostKeyAskQueue[0],
+        hostKeyAskQueue: st.hostKeyAskQueue.slice(1),
+      });
+    } else if (st.promptAskQueue.length > 0) {
+      useSessionStore.setState({
+        promptAsk: st.promptAskQueue[0],
+        promptAskQueue: st.promptAskQueue.slice(1),
+      });
+    }
+  }
+  const now = useSessionStore.getState();
+  const modal = useModalStore.getState();
+  if (now.hostKeyAsk != null) modal.open("hostKey");
+  else if (now.promptAsk != null) modal.open("promptAsk");
+  else {
+    modal.close("hostKey");
+    modal.close("promptAsk");
+  }
 }
 const attachWatchdogs = new Map<string, ReturnType<typeof setTimeout>>();
 
@@ -609,8 +645,9 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
             : st.searchSessionId,
       };
     });
-    if (promoted) useModalStore.getState().open("promptAsk");
-    if (keyPromoted) useModalStore.getState().open("hostKey");
+    // 显示中的问询随标签消亡 → 槽位交接（本类队头 → 另一类等待中的问询；
+    // 都空则释放）。
+    if (askDoomed || hostKeyDoomed) settleAskModal();
   },
 
   setActive: (id) => set({ activeId: id }),
@@ -886,14 +923,14 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
     const st0 = get();
     const ask = st0.hostKeyAsk;
     if (!ask) return;
-    // 裁定完当前 → 队列头接棒（并发问询不丢，answerPrompt/onPromptTimeout 同款）。
+    // 裁定完当前 → 队列头接棒（并发问询不丢，answerPrompt/onPromptTimeout 同款）；
+    // 另一类问询在等则交接给它（settleAskModal）。
     const next = st0.hostKeyAskQueue[0] ?? null;
     set({
       hostKeyAsk: next,
       hostKeyAskQueue: next ? st0.hostKeyAskQueue.slice(1) : [],
     });
-    if (next) useModalStore.getState().open("hostKey");
-    else useModalStore.getState().close("hostKey");
+    settleAskModal();
     try {
       await invoke("host_key_decision", {
         hostId: ask.host_id,
@@ -950,8 +987,7 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
         hostKeyAsk: next,
         hostKeyAskQueue: next ? st0.hostKeyAskQueue.slice(1) : [],
       });
-      if (next) useModalStore.getState().open("hostKey");
-      else useModalStore.getState().close("hostKey");
+      settleAskModal();
     } else {
       // 队列里的：直接从队列里摘掉（没显示过，弹窗不受影响）。
       set({ hostKeyAskQueue: st0.hostKeyAskQueue.filter((a) => a !== queued) });
@@ -1032,8 +1068,7 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
         promptAsk: next,
         promptAskQueue: next ? st0.promptAskQueue.slice(1) : [],
       });
-      if (next) useModalStore.getState().open("promptAsk");
-      else useModalStore.getState().close("promptAsk");
+      settleAskModal();
     } else {
       // 队列里的：直接从队列里摘掉（没显示过，弹窗不受影响）。
       set({
@@ -1055,14 +1090,14 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
     const st0 = get();
     const ask = st0.promptAsk;
     if (!ask) return;
-    // 作答完当前这个 → 把队列里下一个顶上（并发问询不丢）。
+    // 作答完当前这个 → 把队列里下一个顶上（并发问询不丢）；另一类问询在等
+    // 则交接给它（settleAskModal）。
     const next = st0.promptAskQueue[0] ?? null;
     set({
       promptAsk: next,
       promptAskQueue: next ? st0.promptAskQueue.slice(1) : [],
     });
-    if (next) useModalStore.getState().open("promptAsk");
-    else useModalStore.getState().close("promptAsk");
+    settleAskModal();
     try {
       await invoke("kbd_interactive_answer", { askId: ask.ask_id, answers });
     } catch (e) {
@@ -1247,6 +1282,8 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
       st.promptAsk?.sessionId === sessionId && survivingQueue.length > 0
         ? survivingQueue[0]
         : null;
+    const promptShowingDoomed = st.promptAsk?.sessionId === sessionId;
+    const keyShowingDoomed = st.hostKeyAsk?.sessionId === sessionId;
     if (st.promptAsk?.sessionId === sessionId) {
       void invoke("kbd_interactive_answer", {
         askId: st.promptAsk.ask_id,
@@ -1286,8 +1323,8 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
       promptAsk: st.promptAsk?.sessionId === sessionId ? promoted : s0.promptAsk,
       promptAskQueue: promoted ? survivingQueue.slice(1) : survivingQueue,
     }));
-    if (promoted) useModalStore.getState().open("promptAsk");
-    if (keyPromoted) useModalStore.getState().open("hostKey");
+    // 显示中的问询随 pane 消亡 → 槽位交接（同 closeTab）。
+    if (promptShowingDoomed || keyShowingDoomed) settleAskModal();
     if (next === null) {
       // 树空了（关掉最后一个 pane）→ 标签一并消亡；closeTab 幂等收尾剩余状态
       get().closeTab(tabId);

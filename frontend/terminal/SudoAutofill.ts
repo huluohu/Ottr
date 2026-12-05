@@ -1,6 +1,7 @@
 // sudo 密码自动填充（Phase 3 Task 6，B9；安全敏感——默认关）：
 //   * 检测：终端输出行命中 `[sudo] password for <user>:`（sudo 的交互提示写
 //     stderr，PTY 场景混入同一输出流——本模块只看流文本，不区分 fd）；
+//     多语言形态（中/日/韩/法/德/西/葡/俄）见 SUDO_PROMPT_FORMS；
 //   * 填充：该 host 绑定的 password 凭据（key/totp/ftp 不适用）+ 回车，走
 //     writeToSession 同一写入路径（密码进 PTY——安全面评估见 task-6 报告）；
 //   * 纪律：设置默认关 + 开启须确认框（SecuritySettings）+ password（主密码）
@@ -17,9 +18,44 @@
  * 开关与 Terminal 运行时 gate 共用）。 */
 export const SUDO_AUTOFILL_SETTING_KEY = "security.sudo_autofill";
 
-/** sudo 密码提示（英文 sudo 1.8.4+ 默认形态；本地化提示不在检测面——挂账）。
- * 用户名段排除冒号（"spike: " 的冒号是提示符，不属于名字）；尾部空白可选。 */
-export const SUDO_PROMPT_RE = /\[sudo\]\s+password(?:\s+for\s+[^\s:]+)?\s*:\s?/i;
+/** sudo 密码提示的多语言形态（2026-12-05 全项目审计：此前只认英文——服务器
+ * 是中文/日文等系统时 sudo 提示是「[sudo] 用户 的密码：」，功能永不触发；
+ * 原实现留的「本地化提示挂账」）。每条对应 sudo 源码 po 里 "password for %s:"
+ * 的译文；冒号兼容全角（中文系统用 U+FF1A）。
+ *
+ * **误判面不放宽**（误判 = 明文密码打进普通提示符）：关键词必须紧跟
+ * `[sudo] `，之后只允许「介词 + 一个用户名」再接冒号——不像泛化写法那样
+ * 在关键词和冒号之间放任意字符（那会把「[sudo] password policy:」也当成
+ * 提示）。中日韩的用户名在关键词**前面**，允许前置一个不含空格/冒号的词。 */
+const SUDO_PROMPT_FORMS = [
+  // en（真夹具金样；无用户名形 "[sudo] password:" 兼容）
+  String.raw`password(?:\s+for\s+[^\s:]+)?`,
+  // fr：Mot de passe de muniu :
+  String.raw`mot de passe(?:\s+(?:de|du|des)\s+[^\s:]+)?`,
+  // de：Passwort für muniu:
+  String.raw`passwort\s+f[üu]r\s+[^\s:]+`,
+  // es：contraseña para muniu:
+  String.raw`contrase[ñn]a\s+para\s+[^\s:]+`,
+  // pt-BR：senha para muniu:
+  String.raw`senha\s+(?:para|de)\s+[^\s:]+`,
+  // ru：пароль для muniu:
+  String.raw`пароль\s+для\s+[^\s:]+`,
+  // zh-CN / zh-TW：muniu 的密码： / muniu 的密碼：（旧版无用户名：密码：）
+  String.raw`(?:[^\s:：]{1,64}\s*)?的[密][码碼]`,
+  String.raw`[密][码碼]`,
+  // ja：muniu のパスワード:
+  String.raw`(?:[^\s:：]{1,64}\s*)?のパスワード`,
+  String.raw`パスワード`,
+  // ko：muniu의 암호:（用户名与「의」之间无空格）
+  String.raw`(?:[^\s:：]{1,64}\s*)?의\s*암호`,
+  String.raw`암호`,
+];
+
+/** sudo 密码提示（多语言，见 SUDO_PROMPT_FORMS；尾部空白可选）。 */
+export const SUDO_PROMPT_RE = new RegExp(
+  String.raw`\[sudo\]\s+(?:${SUDO_PROMPT_FORMS.join("|")})\s*[:：]\s?`,
+  "i",
+);
 
 /** 检测窗口：保留最近 200 字符（提示串 ≤ 60 字符，足够跨 chunk 拼接）。 */
 const TAIL_KEEP = 200;

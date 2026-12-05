@@ -50,6 +50,24 @@
   margin-left: 4px;
 }
 
+/* 工具行右簇（2026-12-05 全项目审计）：视图切换器 + 录制 + 编码徽标包成一个
+   可内部折行、**靠右对齐**的簇（TerminalToolbar 的 .term-toolbar-tail）。
+   AI 面板在场把终端列压窄时工具行会折行——此前编码徽标是工具行最后一个
+   独立 flex 项，被单独折到第二行最左，像个错位的孤块；现在簇内折行仍在
+   右侧收口。外层工具行照旧 flex-wrap：簇整体都放不下时才整体换行。
+   margin-left:auto 是「整簇靠右的推手」（取代 .view-switch 自己的 auto——
+   两者同向不冲突：簇内 auto 只吃簇内余量）。 */
+.term-toolbar-tail {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 6px;
+  row-gap: 4px;
+  margin-left: auto;
+  min-width: 0;
+}
+
 /* 终端隐藏常驻（Task 10）：visibility 而非卸载——xterm 缓冲不丢。
  * hidden 时 absolute+inset 保持原尺寸（回到终端视图无需 refit）。 */
 .term-area-holder {

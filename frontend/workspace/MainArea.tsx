@@ -419,8 +419,12 @@ export function MainArea({
                   </div>
                   {/* 录制钮（会话域，2026-10-18 裁定不常驻；「正在录」例外保留
                       指示+停止入口——悄悄进行比红点消失更糟）；前置分隔线与
-                      切换器组区隔（2026-10-19 用户反馈） */}
-                  {!filesOnly && (sessionViewActive || anyRecording) && (
+                      切换器组区隔（2026-10-19 用户反馈）。
+                      分隔线必须和录制钮同进同退（2026-12-05 全项目审计）：子页签
+                      （文件/进程/监控/插件）里录制钮不可开始、又没在录时组件
+                      返回 null，此前只剩分隔线——工具行右端悬着一根孤零零的
+                      `|`。 */}
+                  {!filesOnly && (mainView === "terminal" || anyRecording) && (
                     <>
                       <span className="toolbar-sep" aria-hidden="true" />
                       <RecordToggle

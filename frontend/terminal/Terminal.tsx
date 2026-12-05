@@ -1185,26 +1185,33 @@ export function TerminalToolbar({
           {t("ai.askEntry")}
         </button>
       )}
-      {toolbarExtra}
-      {terminalControls && activeEncoding != null && focusedPane != null && (
-        <button
-          className="encoding-badge"
-          data-testid="encoding-badge"
-          data-encoding={activeEncoding}
-          aria-label={t("terminal.encodingBadgeAria", { encoding: encodingName(activeEncoding) })}
-          title={t("terminal.encodingBadgeAria", { encoding: encodingName(activeEncoding) })}
-          // 间距走 .term-toolbar .encoding-badge（CSS 单源）——此前的内联
-          // margin-left:auto 与 view-switch 的 auto 平分剩余空间，造成右侧
-          // 组悬空三段（2026-10-19 用户反馈「不靠右」的根因之一）。
-          onClick={() =>
-            useSessionStore
-              .getState()
-              .setSessionEncoding(focusedPane as string, nextEncoding(activeEncoding))
-          }
-        >
-          {encodingName(activeEncoding)}
-        </button>
-      )}
+      {/* 右簇（2026-12-05 全项目审计）：视图切换器 + 录制 + 编码徽标包成一个
+          可内部折行、靠右对齐的簇。此前编码徽标是工具行的最后一个独立 flex
+          项——AI 面板在场把终端列压窄时它被单独折到第二行**最左**，像个错位
+          的孤块；现在簇内折行仍在右侧收口。外层工具行照旧 flex-wrap：簇自己
+          都放不下时整体换行。 */}
+      <div className="term-toolbar-tail">
+        {toolbarExtra}
+        {terminalControls && activeEncoding != null && focusedPane != null && (
+          <button
+            className="encoding-badge"
+            data-testid="encoding-badge"
+            data-encoding={activeEncoding}
+            aria-label={t("terminal.encodingBadgeAria", { encoding: encodingName(activeEncoding) })}
+            title={t("terminal.encodingBadgeAria", { encoding: encodingName(activeEncoding) })}
+            // 间距走 .term-toolbar .encoding-badge（CSS 单源）——此前的内联
+            // margin-left:auto 与 view-switch 的 auto 平分剩余空间，造成右侧
+            // 组悬空三段（2026-10-19 用户反馈「不靠右」的根因之一）。
+            onClick={() =>
+              useSessionStore
+                .getState()
+                .setSessionEncoding(focusedPane as string, nextEncoding(activeEncoding))
+            }
+          >
+            {encodingName(activeEncoding)}
+          </button>
+        )}
+      </div>
     </div>
   );
 }

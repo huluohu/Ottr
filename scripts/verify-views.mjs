@@ -164,6 +164,16 @@ const CHECKS = {
         }
       }
     }
+    // 2c) 分隔线不悬空（2026-12-05 全项目审计）：录制钮在子页签里不渲染，
+    //     它前面的分隔线必须同进同退——.term-toolbar 里任何「后面没有可见
+    //     兄弟」的 .toolbar-sep 即红（此前文件/进程/监控/插件视图的工具行右端
+    //     悬着一根孤零零的 `|`，几何断言与单测都没覆盖）。
+    for (const sep of document.querySelectorAll(".term-toolbar .toolbar-sep")) {
+      const next = sep.nextElementSibling;
+      if (!next || next.getClientRects().length === 0) {
+        failures.push("工具行分隔线后没有可见控件（录制钮已隐藏，分隔线悬空）");
+      }
+    }
     // 3) 活动面板：高度对比**整个主区**（健康 ≈90%：主区减页签行/工具行；
     //    50/50 均分的半屏态 ≈50%）。基准用主区而不是面板自己的父容器——
     //    面板被挪出包裹层时，它在旧槽位里照样「自洽」，只有对主区的占比
@@ -808,22 +818,27 @@ const CHECKS = {
 async function main() {
   const { chromium } = resolvePlaywright();
   const server = await ensureServer();
-  mkdirSync(OUT_DIR, { recursive: true });
-  const browser = await chromium.launch();
-  const context = await browser.newContext({
-    viewport: VIEWPORT,
-    deviceScaleFactor: 1,
-    locale: "zh-CN",
-  });
-  const page = await context.newPage();
+  // 服务起好后，后面任何一步失败（典型：无头浏览器可执行文件缺失）都必须
+  // 收掉自起的 vite。此前 try/finally 只包了视图循环，launch 抛错时进程直接
+  // 退出，1420 端口被孤儿 vite 占着（2026-12-05 本机复现：之后每次
+  // `npm run dev` 都报端口被占，且后续守卫静默复用这个旧进程）。
+  let browser = null;
   const results = [];
   let hadPageError = false;
-  page.on("pageerror", (e) => {
-    hadPageError = true;
-    process.stderr.write(`[pageerror] ${String(e.message)}\n`);
-  });
-
   try {
+    mkdirSync(OUT_DIR, { recursive: true });
+    browser = await chromium.launch();
+    const context = await browser.newContext({
+      viewport: VIEWPORT,
+      deviceScaleFactor: 1,
+      locale: "zh-CN",
+    });
+    const page = await context.newPage();
+    page.on("pageerror", (e) => {
+      hadPageError = true;
+      process.stderr.write(`[pageerror] ${String(e.message)}\n`);
+    });
+
     for (const view of VIEWS) {
       // 库级视图跑两轮（2026-11-12 补强）：空态（?empty=1）与有内容态。
       // 空态看不出列表密度下的排版问题，有内容态看不出空态的按钮悬空问题。
@@ -860,7 +875,7 @@ async function main() {
       }
     }
   } finally {
-    await browser.close();
+    await browser?.close().catch(() => {});
     server.close();
   }
 

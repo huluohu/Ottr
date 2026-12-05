@@ -84,7 +84,15 @@ export const DANGER_RULES: readonly DangerRule[] = [
   { kind: "kill9-init", level: "red", re: /\bkill\s+(-9|--sigkill|-s\s+sigkill)\s+(-1|1)\b/i },
   { kind: "perm-open-recursive-root", level: "red", re: /\bchmod\s+-R\s+777\s+\/(\s|$)/i },
   { kind: "owner-change-root", level: "red", re: /\bchown\s+(-R\s+)?[\w.-]+\s+\/(\s|$)/i },
-  { kind: "force-push", level: "red", re: /\bgit\s+push\s+(-f|--force|--force-with-lease)(\s|$)/i },
+  // 强推：旗标出现在任意位置都算（2026-12-04 全项目审计：原写法只认紧跟
+  // push 的那一个——`git push origin main --force` / `git push origin +main` /
+  // `git -C repo push -f` / 合并短旗标 `-fu` 全部漏网）。按 token 判：
+  // 短旗标簇含 f、--force、--force-with-lease、`+` 开头的 refspec。
+  {
+    kind: "force-push",
+    level: "red",
+    re: /\bgit(?:\s+-C\s+\S+|\s+-c\s+\S+)*\s+push\s(?:[^\n|;&]*?\s)?(?:-[A-Za-z]*f[A-Za-z]*(?:[^A-Za-z0-9_-]|$)|--force(?:[^A-Za-z0-9_-]|$)|--force-with-lease|["']?\+[^\s]+)/i,
+  },
   { kind: "hard-reset", level: "red", re: /\bgit\s+reset\s+--hard\b/i },
   { kind: "sql-drop", level: "red", re: /\bdrop\s+(table|database|schema)\b/i },
   // 重定向直写块设备（> 覆盖写 /dev/sdX 等，与 dd of= 同级灾难）

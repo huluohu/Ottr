@@ -419,7 +419,7 @@ describe("插终端三档确认状态机", () => {
   });
 
   it("yellow：第一击确认文案，第二击才插", async () => {
-    reset(REQ, { status: "done", answer: "```bash\nsudo reboot\n```" });
+    reset(REQ, { status: "done", answer: "```bash\nsudo systemctl restart nginx\n```" });
     render(<DiagnosePanel sessionId="tab-1" onOpenSettings={() => {}} inserter={inserter} />);
     const btn = screen.getByTestId("ai-insert");
     fireEvent.click(btn);
@@ -427,12 +427,12 @@ describe("插终端三档确认状态机", () => {
     expect(btn.getAttribute("data-stage")).toBe("confirm");
     fireEvent.click(btn);
     await vi.waitFor(() => {
-      expect(inserter).toHaveBeenCalledWith("pty-9", "sudo reboot");
+      expect(inserter).toHaveBeenCalledWith("pty-9", "sudo systemctl restart nginx");
     });
   });
 
   it("red：两击（armed 红字）才插", async () => {
-    reset(REQ, { status: "done", answer: "```bash\nrm -rf /tmp/build\n```" });
+    reset(REQ, { status: "done", answer: "```bash\nrm -rf /var\n```" });
     render(<DiagnosePanel sessionId="tab-1" onOpenSettings={() => {}} inserter={inserter} />);
     const btn = screen.getByTestId("ai-insert");
     fireEvent.click(btn);
@@ -440,7 +440,7 @@ describe("插终端三档确认状态机", () => {
     expect(btn.getAttribute("data-stage")).toBe("armed");
     fireEvent.click(btn);
     await vi.waitFor(() => {
-      expect(inserter).toHaveBeenCalledWith("pty-9", "rm -rf /tmp/build");
+      expect(inserter).toHaveBeenCalledWith("pty-9", "rm -rf /var");
     });
   });
 

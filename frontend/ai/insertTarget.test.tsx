@@ -120,7 +120,7 @@ it("危险命令（yellow）第二击才插；绑定换新（scopeId 变）→ �
   seedFocus("pane-a");
   const scopeInserter: ScopeInserter = vi.fn().mockResolvedValue(undefined);
   const view = render(
-    <CodeBlockRow code="sudo reboot" rustId={null} inserter={vi.fn()} insertTarget={BINDING_A} scopeInserter={scopeInserter} />,
+    <CodeBlockRow code="sudo systemctl restart nginx" rustId={null} inserter={vi.fn()} insertTarget={BINDING_A} scopeInserter={scopeInserter} />,
   );
   fireEvent.click(screen.getByTestId("ai-insert"));
   expect(scopeInserter).not.toHaveBeenCalled();
@@ -128,7 +128,7 @@ it("危险命令（yellow）第二击才插；绑定换新（scopeId 变）→ �
   // 换绑定（新 run 新 scope）：remount → 状态机复位
   view.rerender(
     <CodeBlockRow
-      code="sudo reboot"
+      code="sudo systemctl restart nginx"
       rustId={null}
       inserter={vi.fn()}
       insertTarget={{ ...BINDING_A, scopeId: "scope-2", runId: "run-2" }}
@@ -142,7 +142,7 @@ it("危险命令（yellow）第二击才插；绑定换新（scopeId 变）→ �
   await vi.waitFor(() => {
     expect(scopeInserter).toHaveBeenCalledWith(
       { target: TARGET_A, scopeId: "scope-2", runId: "run-2", blockIndex: 0 },
-      "sudo reboot",
+      "sudo systemctl restart nginx",
     );
   });
 });

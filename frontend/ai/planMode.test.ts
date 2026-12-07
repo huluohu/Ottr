@@ -292,7 +292,7 @@ describe("plan 模式：执行类动作只产计划", () => {
             {
               text: "我先看磁盘",
               toolCalls: [
-                toolCall("call_1", "ottr_exec_command", '{"command":"rm -rf /tmp/build"}'),
+                toolCall("call_1", "ottr_exec_command", '{"command":"rm -rf /var"}'),
               ],
             },
           ]
@@ -305,12 +305,12 @@ describe("plan 模式：执行类动作只产计划", () => {
     // 后端收到的是 plan 档（闸门在后端），且是唯一一次执行类调用
     const execCalls = calls("ai_scope_exec");
     expect(execCalls).toHaveLength(1);
-    expect(execCalls[0]?.[1]).toMatchObject({ command: "rm -rf /tmp/build", mode: "plan" });
+    expect(execCalls[0]?.[1]).toMatchObject({ command: "rm -rf /var", mode: "plan" });
     // 计划清单：命令 + 危险等级 + 状态
     expect(slice()?.plan).toHaveLength(1);
     expect(slice()?.plan?.[0]).toMatchObject({
       id: "step-1",
-      command: "rm -rf /tmp/build",
+      command: "rm -rf /var",
       danger: "red",
       status: "planned",
     });

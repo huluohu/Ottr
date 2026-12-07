@@ -182,7 +182,7 @@ describe("BatchPanel", () => {
   it("red armed：两击红字确认后执行", () => {
     render(<BatchPanel onClose={() => {}} />);
     selectHost(1);
-    fireEvent.change(screen.getByTestId("batch-body"), { target: { value: "rm -rf /tmp/x" } });
+    fireEvent.change(screen.getByTestId("batch-body"), { target: { value: "rm -rf /var" } });
     expect(screen.getByTestId("batch-level").className).toContain("ai-level-red");
     const btn = screen.getByTestId("batch-execute");
     fireEvent.click(btn);
@@ -195,10 +195,10 @@ describe("BatchPanel", () => {
   it("修改命令/选择后确认状态机复位", () => {
     render(<BatchPanel onClose={() => {}} />);
     selectHost(1);
-    fireEvent.change(screen.getByTestId("batch-body"), { target: { value: "sudo reboot" } });
+    fireEvent.change(screen.getByTestId("batch-body"), { target: { value: "sudo systemctl restart nginx" } });
     fireEvent.click(screen.getByTestId("batch-execute"));
     expect(screen.getByTestId("batch-execute").dataset.stage).toBe("confirm");
-    fireEvent.change(screen.getByTestId("batch-body"), { target: { value: "sudo reboot -f" } });
+    fireEvent.change(screen.getByTestId("batch-body"), { target: { value: "sudo systemctl restart nginx apache2" } });
     expect(screen.getByTestId("batch-execute").dataset.stage).toBe("idle");
   });
 
@@ -206,12 +206,12 @@ describe("BatchPanel", () => {
     render(<BatchPanel onClose={() => {}} />);
     selectHost(1);
     fireEvent.change(screen.getByTestId("batch-body"), { target: { value: "rm -rf {{p}}" } });
-    fireEvent.change(screen.getByTestId("batch-var-1-p"), { target: { value: "/tmp/x" } });
+    fireEvent.change(screen.getByTestId("batch-var-1-p"), { target: { value: "/etc" } });
     const btn = screen.getByTestId("batch-execute");
     fireEvent.click(btn);
     expect(btn.dataset.stage).toBe("armed");
     expect(execCalls()).toHaveLength(0);
-    // armed 后只改变量（/tmp/x → /）也必须重走确认——否则一击即执行新命令串
+    // armed 后只改变量（/etc → /）也必须重走确认——否则一击即执行新命令串
     fireEvent.change(screen.getByTestId("batch-var-1-p"), { target: { value: "/" } });
     expect(btn.dataset.stage).toBe("idle");
     fireEvent.click(btn);

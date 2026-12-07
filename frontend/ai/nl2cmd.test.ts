@@ -173,9 +173,9 @@ describe("nlStore 运行链（Mock provider）", () => {
     expect(sent.messages[0].content).toContain("当前目录: /var/log");
   });
 
-  it("done：围栏产物 sanitize + danger 红档（rm -rf）", async () => {
+  it("done：围栏产物 sanitize + danger 红档（rm -rf 系统目录）", async () => {
     mockBackend();
-    script = ["```bash\nrm -rf /tmp/build\n```"];
+    script = ["```bash\nrm -rf /var\n```"];
     useNlStore.getState().begin(null);
     useNlStore.getState().setInput("清掉构建目录");
     await useNlStore.getState().submit();
@@ -183,7 +183,7 @@ describe("nlStore 运行链（Mock provider）", () => {
       expect(useNlStore.getState().status).toBe("done");
     });
     const st = useNlStore.getState();
-    expect(st.command).toBe("rm -rf /tmp/build");
+    expect(st.command).toBe("rm -rf /var");
     expect(st.level).toBe("red");
   });
 

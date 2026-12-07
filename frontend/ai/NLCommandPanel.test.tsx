@@ -218,7 +218,7 @@ describe("结果面（公共 InsertRow 三档确认）", () => {
   it("done red：危险徽标 + 两击确认（armed → 插入，scope 通道）", async () => {
     useNlStore.setState({
       status: "done",
-      command: "rm -rf /tmp/build",
+      command: "rm -rf /var",
       level: "red",
       target: {
         paneSessionId: "tab-1",
@@ -242,7 +242,7 @@ describe("结果面（公共 InsertRow 三档确认）", () => {
       expect(mockedInvoke).toHaveBeenCalledWith("ai_scope_insert", {
         scopeId: "scope-nl",
         actionId: "run-2:0",
-        text: "rm -rf /tmp/build",
+        text: "rm -rf /var",
       });
     });
   });

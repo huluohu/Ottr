@@ -1172,7 +1172,7 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
       if (!host) continue; // 主机已删除：跳过（持久化随下次开关标签自愈）
       // restored 标记驱动终端「未连接」横幅 + 重连浮层（2026-10-14 用户反馈：
       // 恢复标签静默空终端 + 光标闪烁被误读为卡死——必须显式给状态与出口）
-      get().openTab(host, { autoConnect: false, restored: true });
+      get().openTab(host, { autoConnect: false, restored: true, forceNew: true });
       restored++;
     }
     return restored;

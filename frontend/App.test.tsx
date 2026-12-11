@@ -2,6 +2,7 @@
 // ⌘K 面板并入 palette 迁移至此）：主页骨架渲染 + Ctrl+K 呼出命令面板 +
 // refresh 失败横幅。
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { StrictMode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { useToastStore } from "./ui/toastStore";
@@ -242,6 +243,44 @@ describe("App 主页布局（集成）", () => {
     expect(attach).toHaveBeenCalledTimes(3);
     expect(first.getAttribute("data-status")).toBe("connected");
     expect(second.getAttribute("data-status")).toBe("connected");
+  });
+
+  it("启动按保存顺序恢复同一主机的多个独立终端页签", async () => {
+    const webWithEncoding: Host = { ...web, encoding_override: "gbk" };
+    const db: Host = { ...web, id: 2, name: "db-01" };
+    const store = useSessionStore.getState();
+    store.openTab(webWithEncoding, { autoConnect: false });
+    store.openTab(db, { autoConnect: false });
+    store.openTab(webWithEncoding, { autoConnect: false, forceNew: true });
+    const saved = JSON.stringify([web.id, db.id, web.id]);
+    expect(localStorage.getItem(OPEN_TABS_KEY)).toBe(saved);
+    useSessionStore.setState({ sessions: [], activeId: null, trees: {}, activePane: {} });
+
+    mockedInvoke.mockImplementation((cmd: string) => {
+      if (cmd === "vault_init_status") return Promise.resolve({ status: "ready" });
+      if (cmd === "hosts_list") return Promise.resolve([webWithEncoding, db]);
+      if (cmd === "credentials_list" || cmd === "host_groups_list" || cmd === "jc_list") {
+        return Promise.resolve([]);
+      }
+      if (cmd === "settings_get") return Promise.resolve(null);
+      return Promise.reject(new Error(`unexpected command: ${cmd}`));
+    });
+
+    render(<StrictMode><App /></StrictMode>);
+    await waitFor(() => expect(screen.getAllByTestId("tab-web-01")).toHaveLength(2));
+    const { sessions, activeId } = useSessionStore.getState();
+    expect(sessions.map((session) => session.hostId)).toEqual([web.id, db.id, web.id]);
+    expect(new Set(sessions.map((session) => session.id)).size).toBe(3);
+    expect(sessions.map((session) => session.encoding)).toEqual(["gbk", "utf-8", "gbk"]);
+    expect(sessions.every((session) => session.restored && session.status === "disconnected")).toBe(true);
+    expect(activeId).toBe(sessions[2].id);
+    expect(localStorage.getItem(OPEN_TABS_KEY)).toBe(saved);
+    expect(mockedInvoke.mock.calls.some(([cmd]) => cmd === "attach_host_session")).toBe(false);
+
+    const [first, last] = screen.getAllByTestId("tab-web-01");
+    fireEvent.click(first);
+    expect(first.getAttribute("aria-selected")).toBe("true");
+    expect(last.getAttribute("aria-selected")).toBe("false");
   });
 
   it("默认落地总览（2026-10-14 用户裁定）：有主机打开即总览；空库保留欢迎页", async () => {

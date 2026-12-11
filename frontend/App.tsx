@@ -148,6 +148,11 @@ function HomeLayout() {
   // 2026-10-16 总览标签化：总览入口统一走 openOverview（开置顶标签 + 激活）。
   const openOverview = useWorkspaceStore((s) => s.openOverview);
   const openMainView = useWorkspaceStore((s) => s.openMainView);
+  const openHostInNewTerminal = (host: Host) => {
+    openTab(host, { forceNew: true });
+    openMainView("terminal");
+  };
+
   // A12：面板动作需要当前主题/语言（toggle 循环用）
   const { mode: themeMode, setMode } = useTheme();
   const { lang } = useLanguage();
@@ -788,17 +793,8 @@ function HomeLayout() {
             newGroupSignal={newGroupSignal}
             selectedId={selectedId}
             onSelect={(host) => setSelectedId(host.id)}
-            // 打开主机默认进终端（2026-10-19 用户需求）：在子视图（文件/进程/
-            // 监控/插件）里双击另一台主机也回终端面——连接入口的语义是「看终端」。
-            onOpen={(host) => {
-              openTab(host);
-              openMainView("terminal");
-            }}
-            onConnect={(host) => {
-              // 右键「连接主机」（2026-10-20）：同主机多开——forceNew 跳过去重。
-              openTab(host, { forceNew: true });
-              openMainView("terminal");
-            }}
+            onOpen={openHostInNewTerminal}
+            onConnect={openHostInNewTerminal}
             onEdit={(host) => {
               setForm({ mode: "edit", host });
               openModal("hostForm");

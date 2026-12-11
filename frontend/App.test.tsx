@@ -1,14 +1,14 @@
 // App 布局集成测试（原 QuickConnect.test.tsx 的 App 集成面，Task 14 随
 // ⌘K 面板并入 palette 迁移至此）：主页骨架渲染 + Ctrl+K 呼出命令面板 +
 // refresh 失败横幅。
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { useToastStore } from "./ui/toastStore";
 import { useModalStore } from "./ui/modalStore";
 import { save } from "@tauri-apps/plugin-dialog";
 
-vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(), Channel: class {} }));
 // CSV 导出的原生保存框（2026-10-09 交互优化：导出前选落盘路径）。
 const saveDialog = save;
 vi.mock("@tauri-apps/plugin-dialog", () => ({ save: vi.fn() }));
@@ -48,6 +48,7 @@ import "./i18n";
 import App from "./App";
 import { useVaultStore } from "./vault/store";
 import { useSessionStore, type Session } from "./session/SessionStore";
+import { OPEN_TABS_KEY } from "./session/retry";
 import { useWorkspaceStore } from "./workspace/workspaceStore";
 import type { Host } from "./vault/api";
 
@@ -128,6 +129,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  localStorage.removeItem(OPEN_TABS_KEY);
   vi.unstubAllGlobals();
 });
 
@@ -163,6 +165,83 @@ describe("App 主页布局（集成）", () => {
     expect(paletteEl.textContent).toContain("Hosts");
     fireEvent.keyDown(window, { key: "k", ctrlKey: true });
     expect(screen.queryByTestId("command-palette")).toBeNull();
+  });
+
+  it("主机行每次双击都打开独立终端，单击和行内控件不连接", async () => {
+    const attach = vi.fn()
+      .mockResolvedValueOnce("pty-1")
+      .mockResolvedValueOnce("pty-2")
+      .mockRejectedValueOnce(new Error("stub connection failed"));
+    mockedInvoke.mockImplementation((cmd: string, args: unknown) => {
+      if (cmd === "hosts_list") return Promise.resolve([web]);
+      if (cmd === "credentials_list" || cmd === "host_groups_list" || cmd === "jc_list") {
+        return Promise.resolve([]);
+      }
+      if (cmd === "attach_host_session") return attach(args);
+      if (cmd === "settings_get") return Promise.resolve(null);
+      return Promise.reject(new Error(`unexpected command: ${cmd}`));
+    });
+
+    render(<App />);
+    await screen.findByTestId("overview-panel");
+    const sidebar = within(screen.getByTestId("app-sidebar"));
+    const host = sidebar.getByRole("button", { name: /^web-01/ });
+    fireEvent.click(host);
+    expect(host.closest("li")?.getAttribute("data-selected")).toBe("true");
+
+    const edit = screen.getByRole("button", { name: "Edit host web-01" });
+    fireEvent.click(edit);
+    fireEvent.dblClick(edit);
+    const form = screen.getByRole("dialog", { name: "Edit Host" });
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(form.isConnected).toBe(false));
+
+    const remove = screen.getByRole("button", { name: "Delete host web-01" });
+    fireEvent.dblClick(remove);
+    fireEvent.click(remove);
+    expect(screen.getByText("Click again to confirm")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByTestId("tab-web-01")).toBeNull();
+    expect(attach).toHaveBeenCalledTimes(0);
+
+    fireEvent.dblClick(host);
+    await waitFor(() => {
+      const tab = screen.getByTestId("tab-web-01");
+      expect(tab.getAttribute("aria-selected")).toBe("true");
+      expect(tab.getAttribute("data-status")).toBe("connected");
+    });
+    expect(attach).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(host);
+    fireEvent.click(host);
+    fireEvent.dblClick(host);
+    await waitFor(() => {
+      const [first, second] = screen.getAllByTestId("tab-web-01");
+      expect(first.getAttribute("aria-selected")).toBe("false");
+      expect(second.getAttribute("aria-selected")).toBe("true");
+      expect(second.getAttribute("data-status")).toBe("connected");
+    });
+    const [first, second] = screen.getAllByTestId("tab-web-01");
+    expect(screen.getAllByTestId("tab-web-01")).toHaveLength(2);
+    expect(attach).toHaveBeenCalledTimes(2);
+    expect(attach).toHaveBeenNthCalledWith(1, expect.objectContaining({ hostId: web.id }));
+    expect(attach).toHaveBeenNthCalledWith(2, expect.objectContaining({ hostId: web.id }));
+    expect(useSessionStore.getState().sessions.map((session) => session.rustId)).toEqual(["pty-1", "pty-2"]);
+    fireEvent.click(first);
+    expect(first.getAttribute("aria-selected")).toBe("true");
+    expect(first.getAttribute("data-status")).toBe("connected");
+
+    fireEvent.dblClick(host);
+    await waitFor(() => {
+      const active = useSessionStore.getState().sessions.find(
+        (session) => session.id === useSessionStore.getState().activeId,
+      );
+      expect(active).toMatchObject({ status: "disconnected", lastError: "stub connection failed" });
+    });
+    expect(screen.getAllByTestId("tab-web-01")).toHaveLength(3);
+    expect(attach).toHaveBeenCalledTimes(3);
+    expect(first.getAttribute("data-status")).toBe("connected");
+    expect(second.getAttribute("data-status")).toBe("connected");
   });
 
   it("默认落地总览（2026-10-14 用户裁定）：有主机打开即总览；空库保留欢迎页", async () => {

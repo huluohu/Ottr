@@ -179,7 +179,7 @@ interface SessionStore {
   /** 搜索栏打开时目标会话 id（null = 关闭；右键菜单「搜索」/⌘F 置位）。 */
   searchSessionId: string | null;
 
-  /** 双击主机树/⌘K 选中：开新标签并立即连接（同主机已开则只激活）。返回标签 id。 */
+  /** 打开并连接主机会话，返回标签 id。默认复用同主机标签，forceNew 每次新建。 */
   openTab: (
     host: Host,
     opts?: { autoConnect?: boolean; restored?: boolean; forceNew?: boolean },
@@ -444,7 +444,7 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
 
   openTab: (host, opts) => {
     // forceNew（2026-10-20 用户需求「主机支持打开多个」）：跳过同主机去重，
-    // 每次都开新标签（双击/⌘K 语义不变 = 复用已开标签）。
+    // 每次都开新标签（主机行双击与右键连接）；⌘K 仍复用已开标签。
     if (opts?.forceNew !== true) {
       const existing = get().sessions.find((s) => s.hostId === host.id);
       if (existing) {

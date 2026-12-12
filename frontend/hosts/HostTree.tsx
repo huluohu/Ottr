@@ -50,7 +50,7 @@ export interface HostTreeProps {
   /** 双击主机行：打开会话标签并连接（Task 7 A6）。 */
   onOpen: (host: Host) => void;
   /** 右键菜单「连接主机」（2026-10-20 用户需求：主机支持打开多个）——
-   * 跳过同主机去重，每次开新标签（与双击的复用语义互补）。可选：缺省
+   * 与主机行双击一样，每次开新标签。可选：缺省
    * （批量选择面等）不渲染该菜单项。 */
   onConnect?: (host: Host) => void;
   onEdit: (host: Host) => void;

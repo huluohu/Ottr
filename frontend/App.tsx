@@ -148,6 +148,11 @@ function HomeLayout() {
   // 2026-10-16 总览标签化：总览入口统一走 openOverview（开置顶标签 + 激活）。
   const openOverview = useWorkspaceStore((s) => s.openOverview);
   const openMainView = useWorkspaceStore((s) => s.openMainView);
+  const openHostInNewTerminal = (host: Host) => {
+    openTab(host, { forceNew: true });
+    openMainView("terminal");
+  };
+
   // A12：面板动作需要当前主题/语言（toggle 循环用）
   const { mode: themeMode, setMode } = useTheme();
   const { lang } = useLanguage();
@@ -310,6 +315,7 @@ function HomeLayout() {
   // 挂一次即覆盖全部弹窗（含 role=alertdialog 的问询/审批框）。
   useGlobalFocusTrap();
 
+  const didRestoreTabs = useRef(false);
   // 首屏（vault 就绪后走 T11 既有启动链）：锁定状态机 → vault 数据 → 会话事件
   // 监听 → 标签恢复（不自动连接，安全考虑见 SessionStore.restoreTabs）。恢复依
   // 赖 hosts 就位，故排在 refresh 之后。T11：锁定状态机先查 status（password 模
@@ -371,7 +377,11 @@ function HomeLayout() {
         }
       }
       void remountChannels();
-      useSessionStore.getState().restoreTabs(useVaultStore.getState().hosts);
+      // StrictMode 会重跑启动 effect，每份保存记录只恢复一次。
+      if (!didRestoreTabs.current) {
+        didRestoreTabs.current = true;
+        useSessionStore.getState().restoreTabs(useVaultStore.getState().hosts);
+      }
       // 默认落地总览（2026-10-14 用户裁定「打开 app 默认进总览」）：库内有主机
       // 且启动后无会话标签 → 打开即落总览页（2026-10-16 总览标签化：走
       // openOverview，置顶标签同步在场）。空库保留欢迎页（首启引导更完整）；
@@ -788,17 +798,8 @@ function HomeLayout() {
             newGroupSignal={newGroupSignal}
             selectedId={selectedId}
             onSelect={(host) => setSelectedId(host.id)}
-            // 打开主机默认进终端（2026-10-19 用户需求）：在子视图（文件/进程/
-            // 监控/插件）里双击另一台主机也回终端面——连接入口的语义是「看终端」。
-            onOpen={(host) => {
-              openTab(host);
-              openMainView("terminal");
-            }}
-            onConnect={(host) => {
-              // 右键「连接主机」（2026-10-20）：同主机多开——forceNew 跳过去重。
-              openTab(host, { forceNew: true });
-              openMainView("terminal");
-            }}
+            onOpen={openHostInNewTerminal}
+            onConnect={openHostInNewTerminal}
             onEdit={(host) => {
               setForm({ mode: "edit", host });
               openModal("hostForm");

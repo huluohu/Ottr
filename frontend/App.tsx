@@ -148,6 +148,9 @@ function HomeLayout() {
   // 2026-10-16 总览标签化：总览入口统一走 openOverview（开置顶标签 + 激活）。
   const openOverview = useWorkspaceStore((s) => s.openOverview);
   const openMainView = useWorkspaceStore((s) => s.openMainView);
+  // 主机行双击（onOpen）与右键菜单「连接主机」（onConnect）共用的连接入口：
+  // 每次都为该主机强制新开一个终端页签（forceNew，不复用已有页签）并切到
+  // 终端视图；命令面板连接走 openTab(host) 默认行为，已有页签就切过去。
   const openHostInNewTerminal = (host: Host) => {
     openTab(host, { forceNew: true });
     openMainView("terminal");

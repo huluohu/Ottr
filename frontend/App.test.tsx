@@ -245,6 +245,54 @@ describe("App 主页布局（集成）", () => {
     expect(second.getAttribute("data-status")).toBe("connected");
   });
 
+  it("右键菜单「连接主机」新开并选中终端页签；已有页签时再连接仍每次新开", async () => {
+    const attach = vi.fn()
+      .mockResolvedValueOnce("pty-1")
+      .mockResolvedValueOnce("pty-2");
+    mockedInvoke.mockImplementation((cmd: string, args: unknown) => {
+      if (cmd === "hosts_list") return Promise.resolve([web]);
+      if (cmd === "credentials_list" || cmd === "host_groups_list" || cmd === "jc_list") {
+        return Promise.resolve([]);
+      }
+      if (cmd === "attach_host_session") return attach(args);
+      if (cmd === "settings_get") return Promise.resolve(null);
+      return Promise.reject(new Error(`unexpected command: ${cmd}`));
+    });
+
+    render(<App />);
+    await screen.findByTestId("overview-panel");
+    const sidebar = within(screen.getByTestId("app-sidebar"));
+    const host = sidebar.getByRole("button", { name: /^web-01/ });
+
+    // 右键主机行 → 点「连接主机」：新开并选中该主机页签、发起一次连接，菜单收回
+    fireEvent.contextMenu(host, { clientX: 40, clientY: 60 });
+    await screen.findByTestId("host-ctx-menu");
+    fireEvent.click(screen.getByTestId("host-ctx-connect"));
+    expect(screen.queryByTestId("host-ctx-menu")).toBeNull();
+    await waitFor(() => {
+      const tab = screen.getByTestId("tab-web-01");
+      expect(tab.getAttribute("aria-selected")).toBe("true");
+      expect(tab.getAttribute("data-status")).toBe("connected");
+    });
+    expect(attach).toHaveBeenCalledTimes(1);
+    expect(attach).toHaveBeenNthCalledWith(1, expect.objectContaining({ hostId: web.id }));
+
+    // 该主机已有页签时再右键连接：仍每次新开（不复用），两个页签各自独立
+    fireEvent.contextMenu(host, { clientX: 40, clientY: 60 });
+    await screen.findByTestId("host-ctx-menu");
+    fireEvent.click(screen.getByTestId("host-ctx-connect"));
+    expect(screen.queryByTestId("host-ctx-menu")).toBeNull();
+    await waitFor(() => {
+      const [first, second] = screen.getAllByTestId("tab-web-01");
+      expect(first.getAttribute("aria-selected")).toBe("false");
+      expect(second.getAttribute("aria-selected")).toBe("true");
+      expect(second.getAttribute("data-status")).toBe("connected");
+    });
+    expect(screen.getAllByTestId("tab-web-01")).toHaveLength(2);
+    expect(attach).toHaveBeenCalledTimes(2);
+    expect(useSessionStore.getState().sessions.map((session) => session.rustId)).toEqual(["pty-1", "pty-2"]);
+  });
+
   it("启动按保存顺序恢复同一主机的多个独立终端页签", async () => {
     const webWithEncoding: Host = { ...web, encoding_override: "gbk" };
     const db: Host = { ...web, id: 2, name: "db-01" };

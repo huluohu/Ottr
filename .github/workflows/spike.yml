@@ -271,6 +271,306 @@ jobs:
           name: ftpd-fixture-diagnostics
           path: ${{ runner.temp }}/ftpd-diag/
 
+      # ===== 临时诊断（拿到数据后、合并前删除）=====
+      # 失败 A：ftps_explicit_transfer_sha256_matches（断言在 ftp_test.rs 的 sha256
+      # 比较，上传、下载两个调用都已返回）。用例失败时不清理，源文件/服务端落盘
+      # 文件/下载件都留在 runner 上，这里直接比。四段只取数据，不影响 job 结论：
+      # A1 三方比对；A2 runner 自带 curl 显式 FTPS 上传/下载对照；A2b python ftplib
+      # 数据连接三种收尾方式对照；A3 这条用例单独连跑 5 次（同夹具另两条用例各跑
+      # 1 次对照），之后再比一次三段文件。
+      - name: "[temp-diag] Failure A: FTPS upload integrity"
+        if: always()
+        continue-on-error: true
+        run: |
+          set +e
+          SRC=/tmp/ottr-t5-ftps-a.local
+          DL=/tmp/ottr-t5-ftps-b.local
+          HOMEDIR="$GITHUB_WORKSPACE/fixtures/ftpd/home"
+          SRV="$HOMEDIR/ottr-t5-ftps-a.bin"
+          WORK="$RUNNER_TEMP/rust-test-diag/ftps"
+          mkdir -p "$WORK"
+          cat > "$WORK/analyze.py" <<'EOF'
+          """A1：源文件 / 服务端落盘文件 / 下载件 三方比对（字节数、sha256、首个不同偏移、缺尾还是中间坏）。"""
+          import hashlib
+          import os
+          import sys
+
+
+          def load(path):
+              if not os.path.isfile(path):
+                  return None
+              with open(path, "rb") as f:
+                  data = f.read()
+              return data, hashlib.sha256(data).hexdigest()
+
+
+          def resync(na, a, nb, b, off):
+              """差异点之后，双方各自跳过一段能否重新对齐（单段错位的探测）。"""
+              probe = a[off:off + 256]
+              j = b.find(probe, off)
+              if j > off:
+                  print("  %s[%d:] reappears in %s at %d: %s carries %d extra bytes before it"
+                        % (na, off, nb, j, nb, j - off))
+              probe = b[off:off + 256]
+              i = a.find(probe, off)
+              if i > off:
+                  print("  %s[%d:] reappears in %s at %d: %s carries %d extra bytes before it"
+                        % (nb, off, na, i, na, i - off))
+
+
+          def compare(na, a, nb, b):
+              print("--- %s vs %s" % (na, nb))
+              if a == b:
+                  print("  identical")
+                  return
+              n = min(len(a), len(b))
+              off = next((i for i in range(n) if a[i] != b[i]), None)
+              print("  size delta (%s - %s) = %+d" % (nb, na, len(b) - len(a)))
+              if off is None:
+                  short, long_, name = (a, b, na) if len(a) < len(b) else (b, a, nb)
+                  prefix = long_[:len(short)] == short
+                  print("  first differing offset: none within the first %d bytes" % n)
+                  print("  shorter file (%s) is an exact prefix of the longer one: %s" % (name, prefix))
+                  print("  => %s" % ("the TAIL is missing from %s, nothing changed before it" % name
+                                     if prefix else "not a clean truncation"))
+                  return
+              print("  first differing offset: %d (0-based)" % off)
+              region_a, region_b = a[off:n], b[off:n]
+              print("  differing bytes within the first %d: %d" % (n, sum(x != y for x, y in zip(region_a, region_b))))
+              print("  zero bytes in that region: %s=%d, %s=%d" % (na, region_a.count(0), nb, region_b.count(0)))
+              print("  %s[%d:%d] = %r" % (na, off, off + 32, a[off:off + 32]))
+              print("  %s[%d:%d] = %r" % (nb, off, off + 32, b[off:off + 32]))
+              resync(na, a, nb, b, off)
+
+
+          def main():
+              files = []
+              for arg in sys.argv[1:]:
+                  name, path = arg.split("=", 1)
+                  loaded = load(path)
+                  files.append((name, loaded))
+                  if loaded is None:
+                      print("%s: MISSING (%s)" % (name, path))
+                  else:
+                      print("%s: %d bytes, sha256 %s (%s)" % (name, len(loaded[0]), loaded[1], path))
+              for (na, a), (nb, b) in zip(files, files[1:]):
+                  if a is not None and b is not None:
+                      compare(na, a[0], nb, b[0])
+              if files[0][1] is not None and files[2][1] is not None:
+                  compare(files[0][0], files[0][1][0], files[2][0], files[2][1][0])
+
+
+          if __name__ == "__main__":
+              main()
+          EOF
+          cat > "$WORK/counters.py" <<'EOF'
+          """内核计数器里跟「带未读数据关闭」相关的那几项（/proc/net/netstat 的 TcpExt 段）。"""
+          import sys
+
+          KEYS = ("TCPAbortOnClose", "TCPAbortOnData", "TCPAbortOnTimeout", "TCPAbortOnMemory", "TCPAbortOnLinger")
+
+
+          def main():
+              with open(sys.argv[1] if len(sys.argv) > 1 else "/proc/net/netstat") as f:
+                  rows = [line.split() for line in f.read().splitlines()]
+              for i in range(0, len(rows) - 1, 2):
+                  if rows[i][0] == "TcpExt:":
+                      values = dict(zip(rows[i][1:], map(int, rows[i + 1][1:])))
+                      print(" ".join("%s=%d" % (key, values[key]) for key in KEYS if key in values))
+
+
+          if __name__ == "__main__":
+              main()
+          EOF
+          cat > "$WORK/ftplib_probe.py" <<'EOF'
+          """A2b：python 标准库 ftplib 对同一夹具做显式 FTPS 上传，数据连接三种收尾方式对照。
+
+          - storbinary：标准库自己收尾（发 close_notify 并等对端的 close_notify，即规范关闭）；
+          - abrupt：数据发完直接 close，不做 TLS 层关闭；
+          - unwrap：数据发完只调 unwrap()（发 close_notify 并等对端），再 close。
+          """
+          import ftplib
+          import hashlib
+          import os
+          import ssl
+          import sys
+          import time
+
+          MODE_STORBINARY = "storbinary (std lib: close_notify sent and awaited)"
+          MODE_ABRUPT = "close() right after the last byte, no TLS shutdown"
+          MODE_UNWRAP = "unwrap() (close_notify sent and awaited), then close()"
+
+
+          def netstat():
+              with open("/proc/net/netstat") as f:
+                  rows = [line.split() for line in f.read().splitlines()]
+              for i in range(0, len(rows) - 1, 2):
+                  if rows[i][0] == "TcpExt:":
+                      return dict(zip(rows[i][1:], map(int, rows[i + 1][1:])))
+              return {}
+
+
+          def server_state(homedir, name):
+              with open(os.path.join(homedir, name), "rb") as f:
+                  data = f.read()
+              return len(data), hashlib.sha256(data).hexdigest()
+
+
+          def connect():
+              ctx = ssl.create_default_context()
+              ctx.check_hostname = False   # 夹具是自签证书
+              ctx.verify_mode = ssl.CERT_NONE
+              ftps = ftplib.FTP_TLS(context=ctx)
+              ftps.connect("127.0.0.1", 990, timeout=60)
+              ftps.auth()                  # AUTH TLS（显式 FTPS）
+              ftps.login("spike", "spike-pass")
+              ftps.prot_p()                # PROT P：数据通道走 TLS
+              return ftps
+
+
+          def upload(path, homedir, name, close_mode):
+              print("--- %s | data connection closed by: %s" % (name, close_mode))
+              with open(path, "rb") as f:
+                  src_sha = hashlib.sha256(f.read()).hexdigest()
+              ftps = connect()
+              print("  control channel TLS: %s, cipher %s" % (ftps.sock.version(), ftps.sock.cipher()[0]))
+              before = netstat()
+              reply = None
+              try:
+                  if close_mode == MODE_STORBINARY:
+                      with open(path, "rb") as fp:
+                          reply = ftps.storbinary("STOR " + name, fp, blocksize=65536)
+                  else:
+                      ftps.voidcmd("TYPE I")
+                      conn, _ = ftps.ntransfercmd("STOR " + name)
+                      print("  data channel TLS: %s, cipher %s" % (conn.version(), conn.cipher()[0]))
+                      with open(path, "rb") as fp:
+                          while True:
+                              chunk = fp.read(65536)
+                              if not chunk:
+                                  break
+                              conn.sendall(chunk)
+                      if close_mode == MODE_UNWRAP:
+                          conn = conn.unwrap()
+                      conn.close()
+                      reply = ftps.voidresp()
+              except Exception as e:   # 一种收尾方式出错不影响其余对照，异常原样打出
+                  print("  raised %r" % (e,))
+              after = netstat()
+              print("  final reply on the control channel: %r" % (reply,))
+              print("  kernel TCPAbortOnClose delta during the upload: %+d"
+                    % (after["TCPAbortOnClose"] - before["TCPAbortOnClose"]))
+              try:
+                  ftps.quit()
+              except Exception as e:
+                  print("  quit() raised %r" % (e,))
+              time.sleep(1.0)              # 给服务端落盘
+              size, sha = server_state(homedir, name)
+              print("  server file %s: %d bytes, sha256 %s, %s"
+                    % (name, size, sha, "== source" if sha == src_sha else "!= source"))
+
+
+          def main():
+              path, homedir = sys.argv[1], sys.argv[2]
+              upload(path, homedir, "ottr-t5-py-storbinary.bin", MODE_STORBINARY)
+              upload(path, homedir, "ottr-t5-py-abrupt.bin", MODE_ABRUPT)
+              upload(path, homedir, "ottr-t5-py-unwrap.bin", MODE_UNWRAP)
+
+
+          if __name__ == "__main__":
+              main()
+          EOF
+          section() { echo; echo "===== $1 ====="; }
+
+          section "A0 environment"
+          uname -r
+          curl --version | head -n 3
+          python3 --version
+          openssl version
+          pgrep -af ftpd-entrypoint || echo "ftpd fixture: NOT RUNNING"
+          echo "ftpd.log (last 20 lines):"; tail -n 20 fixtures/ftpd/ftpd.log
+
+          compare_three() {
+            echo "--- size and sha256"
+            for f in "$SRC" "$SRV" "$DL"; do
+              if [ -f "$f" ]; then stat -c '%s bytes  %n' "$f"; sha256sum "$f"; else echo "MISSING  $f"; fi
+            done
+            cmp "$SRC" "$SRV" 2>&1; echo "cmp source server   -> rc=$?"
+            cmp "$SRC" "$DL" 2>&1; echo "cmp source download -> rc=$?"
+            cmp "$SRV" "$DL" 2>&1; echo "cmp server download -> rc=$?"
+            echo "--- first differing bytes (offset source_octal server_octal), up to 10:"
+            cmp -l "$SRC" "$SRV" 2>/dev/null | head -n 10
+            python3 -I "$WORK/analyze.py" "source=$SRC" "server=$SRV" "download=$DL"
+          }
+
+          section "A1 files left by the failed test: source / server copy / download"
+          compare_three
+          for f in "$SRC" "$SRV" "$DL"; do [ -f "$f" ] && cp "$f" "$WORK/from-full-run--$(basename "$f")"; done
+
+          section "A2 control: the runner's own curl, explicit FTPS, same fixture"
+          FTPS="ftp://127.0.0.1:990"
+          AUTH=(--ssl-reqd --insecure --user spike:spike-pass)
+          for i in 1 2 3; do
+            name="ottr-t5-curl-$i.bin"
+            curl -sS "${AUTH[@]}" -T "$SRC" "$FTPS/$name" -o /dev/null > "$WORK/curl-upload-$i.log" 2>&1
+            echo "curl upload #$i -> rc=$?"
+            stat -c '%s bytes  %n' "$HOMEDIR/$name"; sha256sum "$HOMEDIR/$name"
+          done
+          curl -v "${AUTH[@]}" -T "$SRC" "$FTPS/ottr-t5-curl-verbose.bin" -o /dev/null > "$WORK/curl-upload-verbose.log" 2>&1
+          echo "curl verbose upload -> rc=$?"
+          grep -n 'SSL connection\|SSL\|AUTH\|PBSZ\|PROT\|STOR\|150\|226\|Connection left\|Closing' "$WORK/curl-upload-verbose.log" | cut -c1-220
+          stat -c '%s bytes  %n' "$HOMEDIR/ottr-t5-curl-verbose.bin"; sha256sum "$HOMEDIR/ottr-t5-curl-verbose.bin"
+          echo "source for comparison:"; stat -c '%s bytes  %n' "$SRC"; sha256sum "$SRC"
+          echo "--- curl downloads of what is on the server now"
+          TMPD=$(mktemp -d)
+          curl -sS "${AUTH[@]}" -o "$TMPD/dl-of-rust-upload.bin" "$FTPS/ottr-t5-ftps-a.bin"; echo "curl download of the Rust upload -> rc=$?"
+          curl -sS "${AUTH[@]}" -o "$TMPD/dl-of-curl-upload.bin" "$FTPS/ottr-t5-curl-1.bin"; echo "curl download of the curl upload -> rc=$?"
+          sha256sum "$SRC" "$SRV" "$TMPD/dl-of-rust-upload.bin" "$TMPD/dl-of-curl-upload.bin"
+
+          section "A2b control: python ftplib, three ways of closing the TLS data connection"
+          echo "kernel counters before: $(python3 -I "$WORK/counters.py")"
+          python3 -I "$WORK/ftplib_probe.py" "$SRC" "$HOMEDIR"
+          echo "kernel counters after:  $(python3 -I "$WORK/counters.py")"
+
+          section "A3 the failing test alone, 5 runs in a row"
+          FTP_BIN=$(cargo test -p ottr-transfer --test ftp_test --no-run --message-format=json 2> "$WORK/ftp-build.log" \
+            | jq -r 'select(.profile.test == true and .executable != null) | .executable' | head -n 1)
+          echo "test binary: ${FTP_BIN:-NOT BUILT}"
+          [ -n "$FTP_BIN" ] || tail -n 40 "$WORK/ftp-build.log"
+          run_test() {  # $1 = 用例名，$2 = 连跑几次
+            for i in $(seq 1 "$2"); do
+              before=$(python3 -I "$WORK/counters.py")
+              s=$(date +%s%N)
+              "$FTP_BIN" --exact "$1" > "$WORK/$1-run-$i.log" 2>&1; rc=$?
+              e=$(date +%s%N)
+              echo "--- $1 run $i: rc=$rc, $(( (e - s) / 1000000 )) ms"
+              echo "    kernel counters before: $before"
+              echo "    kernel counters after:  $(python3 -I "$WORK/counters.py")"
+              if [ "$1" = ftps_explicit_transfer_sha256_matches ]; then
+                if [ -f "$SRV" ]; then
+                  stat -c '    server file: %s bytes' "$SRV"; sha256sum "$SRV" | sed 's/^/    /'
+                else
+                  echo "    server file: MISSING (the test passed and cleaned up)"
+                fi
+              fi
+              tail -n 8 "$WORK/$1-run-$i.log" | sed 's/^/    | /'
+            done
+          }
+          if [ -n "$FTP_BIN" ]; then
+            run_test ftps_explicit_transfer_sha256_matches 5
+            echo "--- control: two sibling tests on the same fixture, 1 run each"
+            run_test plain_ftp_transfer_and_panel_ops 1
+            run_test ftps_explicit_handshake_and_policy 1
+          fi
+          for f in "$SRC" "$SRV" "$DL"; do [ -f "$f" ] && cp "$f" "$WORK/after-A3--$(basename "$f")"; done
+
+          section "A4 files left by the last A3 run: source / server copy / download"
+          compare_three
+          echo "--- fixture home directory"
+          ls -l "$HOMEDIR"
+          echo "===== end of temp-diag A ====="
+          exit 0
+
       # 包 A（终端输入埋点/测试驱动，2026-12-14）：驱动代码平时无人编译，
       # 坏了要到测量时才发现——PR 门带开关编译并跑驱动/钥匙串单测/启动
       # 一致性判定用例。

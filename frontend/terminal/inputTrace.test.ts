@@ -192,7 +192,7 @@ describe("InputTrace 按键链路", () => {
     trace.dispose();
   });
 
-  it("Esc 消费改判 esc 类别，⇧→ 消费改判 accept 并记候选文本", () => {
+  it("⇧→ 消费改判 accept 并记候选文本", () => {
     const term = fakeTerm();
     const trace = InputTrace.attach({ sessionId: "trace-consume", term, hostEl: document.createElement("div") });
     const fake = fakeDecoration();
@@ -211,14 +211,11 @@ describe("InputTrace 按键链路", () => {
     fake.fire(document.createElement("div"));
     trace.markOnData("c");
     trace.markAfterGhost();
-    trace.markOnData("\x1b");
-    trace.markGhostConsumed("\x1b");
-    expect(trace.keystrokes[1].category).toBe("esc");
     trace.markOnData("\x1b[1;2C");
     trace.markGhostConsumed("\x1b[1;2C");
-    expect(trace.keystrokes[2].category).toBe("accept");
-    expect(trace.keystrokes[2].candidate.accepted).toBe(true);
-    expect(trace.keystrokes[2].candidate.suffix).toBe("eckout main");
+    expect(trace.keystrokes[1].category).toBe("accept");
+    expect(trace.keystrokes[1].candidate.accepted).toBe(true);
+    expect(trace.keystrokes[1].candidate.suffix).toBe("eckout main");
     trace.dispose();
   });
 });

@@ -647,7 +647,7 @@ export const SessionTerminal = memo(function SessionTerminal({ sessionId }: { se
       observeDangerInput(d);
       trace?.markAfterDanger(); // T2：规则扫描结束（测量构建专用）
       if (ghost.handleData(d)) {
-        trace?.markGhostConsumed(d); // T3 + Esc 吞掉 / ⇧→ 采纳判定
+        trace?.markGhostConsumed(d); // T3 + ⇧→ 采纳判定
         return; // Shift+→ 采纳已消费，不进 PTY
       }
       trace?.markAfterGhost(); // T3：灰字前置处理返回（测量构建专用）

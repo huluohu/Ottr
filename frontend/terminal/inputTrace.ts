@@ -456,18 +456,14 @@ export class InputTrace {
     r.candidate.cleared = this.decorationClearedInKey;
   }
 
-  /** T3 + 消费判定（handleData 返回 true 的路径）：Esc 吞掉 = 撤下候选；
-   * ⇧→ 采纳 = accept 类别 + 记候选文本。 */
+  /** T3 + 采纳判定（handleData 返回 true 的路径，只在 ⇧→ 采纳成功时被调）：
+   * accept 类别 + 记候选文本。Esc 不被灰字层消费，不会走到这里。 */
   markGhostConsumed(data: string): void {
     const now = performance.now();
     const r = this.currentKey();
     if (!r) return;
     r.t3 = now;
     r.candidate.cleared = this.decorationClearedInKey;
-    if (data === ESC_KEY) {
-      r.category = "esc";
-      return;
-    }
     if (data === ACCEPT_SEQUENCE) {
       r.category = "accept";
       r.candidate.accepted = true;

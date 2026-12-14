@@ -17,80 +17,6 @@ use ottr_lib::mcp_client::McpClient;
 /// mock 模式的环境变量开关。
 const MOCK_ENV: &str = "OTTR_TEST_MCP_MOCK";
 
-// ---- 临时诊断（拿到数据后、合并前删除）----
-
-/// 临时诊断：留存目录，设了才启用；没设时与原用例行为一致。
-const TRACE_DIR_ENV: &str = "OTTR_TEST_MCP_TRACE_DIR";
-
-/// 临时诊断：夹在 mock 子进程前面的三通脚本。子进程写到 stdout 的每一块原样
-/// 转给父进程，同时按块落盘——用来看「父进程实际读到的字节」。
-const TAP_SCRIPT: &str = r#"
-import os
-import subprocess
-import sys
-import time
-
-trace, exe = sys.argv[1], sys.argv[2]
-t0 = time.monotonic()
-log = open(trace, 'ab', buffering=0)
-
-
-def note(text):
-    stamp = '\n[t+%.3fs tap pid=%d] %s\n' % (time.monotonic() - t0, os.getpid(), text)
-    log.write(stamp.encode())
-
-
-child = subprocess.Popen([exe], stdout=subprocess.PIPE)
-note('child pid=%d started' % child.pid)
-out = child.stdout.fileno()
-while True:
-    chunk = os.read(out, 65536)
-    if not chunk:
-        break
-    note('chunk of %d bytes, forwarded verbatim:' % len(chunk))
-    log.write(chunk)
-    os.write(1, chunk)
-rc = child.wait()
-note('child exited, returncode=%s' % rc)
-sys.exit(rc)
-"#;
-
-/// 临时诊断：留存目录（环境变量为空也算未设置）。
-fn trace_dir() -> Option<std::path::PathBuf> {
-    std::env::var_os(TRACE_DIR_ENV)
-        .filter(|value| !value.is_empty())
-        .map(std::path::PathBuf::from)
-}
-
-/// 临时诊断：一步的结果。出错时先停掉子进程、等读循环记下死因，再把
-/// 「卡在哪一步、距拉起多久、死因」落盘后 panic。
-async fn checked<T, E: std::fmt::Display>(
-    step: &str,
-    since: std::time::Instant,
-    client: &McpClient,
-    result: Result<T, E>,
-) -> T {
-    match result {
-        Ok(value) => value,
-        Err(e) => {
-            client.shutdown();
-            tokio::time::sleep(std::time::Duration::from_millis(800)).await;
-            let report = format!(
-                "step={step} {:.3}s after spawn; error={e}; dead_reason={:?}",
-                since.elapsed().as_secs_f64(),
-                client.dead_reason()
-            );
-            if let Some(dir) = trace_dir() {
-                let _ = std::fs::write(
-                    dir.join(format!("timeout-{}.txt", std::process::id())),
-                    &report,
-                );
-            }
-            panic!("{report}");
-        }
-    }
-}
-
 /// 进入 mock 模式：按 MCP 基础三方法应答，然后退出。
 fn run_mock_server() {
     let stdin = std::io::stdin();
@@ -139,22 +65,13 @@ fn run_mock_server() {
 }
 
 fn mock_command() -> (String, Vec<String>) {
-    let exe = std::env::current_exe()
-        .expect("current test exe")
-        .to_string_lossy()
-        .to_string();
-    // 临时诊断：经三通脚本拉起，留存子进程 stdout 的原始字节
-    if let Some(dir) = trace_dir() {
-        let trace = dir
-            .join(format!("stream-{}.log", std::process::id()))
+    (
+        std::env::current_exe()
+            .expect("current test exe")
             .to_string_lossy()
-            .to_string();
-        return (
-            "/usr/bin/python3".to_string(),
-            vec!["-c".to_string(), TAP_SCRIPT.to_string(), trace, exe],
-        );
-    }
-    (exe, vec![])
+            .to_string(),
+        vec![],
+    )
 }
 
 #[tokio::test]
@@ -168,13 +85,10 @@ async fn spawns_real_process_lists_tools_and_calls_tool() {
         std::time::Duration::from_secs(10),
     )
     .expect("spawn mock MCP server");
-    let spawned = std::time::Instant::now();
 
-    let initialized = client.initialize().await;
-    checked("initialize", spawned, &client, initialized).await;
+    client.initialize().await.expect("initialize");
 
-    let listed = client.list_tools().await;
-    let tools = checked("tools/list", spawned, &client, listed).await;
+    let tools = client.list_tools().await.expect("tools/list");
     assert_eq!(tools.len(), 1, "应列出 1 个工具");
     assert_eq!(tools[0].name, "echo");
     assert!(
@@ -183,10 +97,10 @@ async fn spawns_real_process_lists_tools_and_calls_tool() {
         tools[0].description
     );
 
-    let called = client
+    let result = client
         .call_tool("echo", serde_json::json!({ "text": "你好 ottr" }))
-        .await;
-    let result = checked("tools/call", spawned, &client, called).await;
+        .await
+        .expect("tools/call");
     assert!(!result.is_error, "工具不应报错");
     assert!(
         result.text.contains("echo: 你好 ottr"),

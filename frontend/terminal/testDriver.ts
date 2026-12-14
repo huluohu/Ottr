@@ -210,6 +210,18 @@ const TARGET_READY_TIMEOUT_MS = 600000;
 const TARGET_POLL_INTERVAL_MS = 200;
 // vault 后台初始化等待上限（与 VaultInitGate watchdog 同数量级）。
 const VAULT_READY_WAIT_MS = 30000;
+/** 合法步骤类型（parseScenario 逐字段校验用）。 */
+const STEP_TYPES: ReadonlySet<string> = new Set([
+  "press",
+  "type",
+  "wait",
+  "waitFor",
+  "capture",
+  "prediction",
+  "paste",
+  "focus",
+  "openLocal",
+]);
 const DEFAULT_WAIT_TIMEOUT_MS = 10000;
 const DEFAULT_TYPE_INTERVAL_MS = 50;
 const DRIVER_ERROR_BANNER_ID = "ottr-driver-error-banner";
@@ -442,7 +454,7 @@ export async function bootDriver(): Promise<void> {
       return;
     }
     showDriverError(message);
-    await invoke("driver_finish");
+    await invoke("driver_finish", { code: 1 });
   };
 
   let scenarioPayload: { path: string | null; content: string | null };
@@ -519,7 +531,8 @@ export async function bootDriver(): Promise<void> {
       await writeResult(result);
     }
   } catch (e) {
-    result.errors.push(`步骤执行失败：${String(e)}`);
+    // 步骤错误统一经 failFast 记录（里面 push errors）——这里不再重复 push，
+    // 否则结果 JSON 里同一条错误出现两次（真机实测发现）。
     result.predictionEnabled = predictionNow;
     result.milestones = trace?.export().milestones ?? null;
     result.keystrokes = trace?.export().keystrokes ?? null;
@@ -533,7 +546,8 @@ export async function bootDriver(): Promise<void> {
 
   result.finishedAt = finishAt();
   await writeResult(result);
-  await invoke("driver_finish");
+  // 无人值守脚本按进程退出码判断成败：errors 非空 = 非零退出。
+  await invoke("driver_finish", { code: result.errors.length > 0 ? 1 : 0 });
 }
 
 /** 等目标会话 id 可解析（会话列表是异步建立的）。 */
@@ -557,15 +571,77 @@ export function parseScenario(raw: string): DriverScenario {
   const obj = parsed as Record<string, unknown>;
   if (obj.version !== 1) throw new Error(`场景 version 必须是 1（当前 ${String(obj.version)}）`);
   if (!Array.isArray(obj.steps)) throw new Error("场景缺少 steps 数组");
-  const allowedTypes = new Set(["press", "type", "wait", "waitFor", "capture", "prediction", "paste", "focus", "openLocal"]);
   for (const step of obj.steps) {
     if (typeof step !== "object" || step === null) throw new Error("步骤必须是对象");
-    const type = (step as Record<string, unknown>).type;
-    if (typeof type !== "string" || !allowedTypes.has(type)) {
-      throw new Error(`未知步骤类型：${String(type)}`);
-    }
+    validateStep(step as Record<string, unknown>);
   }
   return parsed as DriverScenario;
+}
+
+/** 单步字段校验：缺必填字段 / 类型不对一律报错（写结果文件后退出）。
+ * 静默的无效步骤比失败更糟——press 缺 key 会在终端上毫无痕迹地少一个键。 */
+function validateStep(step: Record<string, unknown>): void {
+  const type = step.type;
+  if (typeof type !== "string" || !STEP_TYPES.has(type)) {
+    throw new Error(`未知步骤类型：${String(type)}`);
+  }
+  const optNum = (name: string): void => {
+    const v = step[name];
+    if (v !== undefined && (typeof v !== "number" || !Number.isFinite(v))) {
+      throw new Error(`${type} 步骤的 ${name} 必须是数字（当前 ${String(v)}）`);
+    }
+  };
+  const optStr = (name: string): void => {
+    const v = step[name];
+    if (v !== undefined && typeof v !== "string") {
+      throw new Error(`${type} 步骤的 ${name} 必须是字符串（当前 ${String(v)}）`);
+    }
+  };
+  const reqStr = (name: string): void => {
+    if (typeof step[name] !== "string") {
+      throw new Error(`${type} 步骤缺必填字段 ${name}（须为字符串）`);
+    }
+  };
+  const reqNum = (name: string): void => {
+    if (typeof step[name] !== "number" || !Number.isFinite(step[name])) {
+      throw new Error(`${type} 步骤缺必填字段 ${name}（须为数字）`);
+    }
+  };
+  switch (type) {
+    case "press":
+      reqStr("key");
+      break;
+    case "type":
+    case "paste":
+      reqStr("text");
+      optNum("intervalMs");
+      break;
+    case "wait":
+      reqNum("ms");
+      break;
+    case "waitFor":
+      reqStr("event");
+      if (typeof step.event === "string" && !["prompt-start", "command-done", "echo-parsed"].includes(step.event)) {
+        throw new Error(`waitFor 的 event 必须是 prompt-start/command-done/echo-parsed（当前 ${String(step.event)}）`);
+      }
+      optNum("timeoutMs");
+      break;
+    case "capture":
+      optStr("label");
+      break;
+    case "prediction":
+      reqStr("value");
+      if (typeof step.value === "string" && !["on", "off", "toggle"].includes(step.value)) {
+        throw new Error(`prediction 的 value 必须是 on/off/toggle（当前 ${String(step.value)}）`);
+      }
+      break;
+    case "focus":
+      optNum("tab");
+      optNum("pane");
+      break;
+    case "openLocal":
+      break;
+  }
 }
 
 /** 当前灰字文本（代理抓到的活跃装饰内容）。 */

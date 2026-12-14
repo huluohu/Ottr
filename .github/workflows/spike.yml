@@ -174,12 +174,13 @@ jobs:
           cargo test --workspace
 
       # 包 A（终端输入埋点/测试驱动，2026-12-14）：驱动代码平时无人编译，
-      # 坏了要到测量时才发现——PR 门带开关编译并跑驱动/钥匙串单测。
+      # 坏了要到测量时才发现——PR 门带开关编译并跑驱动/钥匙串单测/启动
+      # 一致性判定用例。
       - name: Compile with input-trace-driver and run driver unit tests
         run: |
           node scripts/prepare-mcp-sidecar.mjs
           cargo test -p ottr-vault --features measurement-keychain measurement
-          cargo test -p ottr --features input-trace-driver driver::tests
+          cargo test -p ottr --features input-trace-driver -- driver::tests startup
           cargo check -p ottr --features input-trace-driver
 
       # 发布产物泄漏检查（包 A，2026-12-14）：默认构建产物必须无驱动标记；

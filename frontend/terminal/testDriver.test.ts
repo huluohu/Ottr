@@ -62,7 +62,7 @@ vi.stubGlobal(
 );
 
 describe("synthKey → 真 xterm onData", () => {
-  it("小写字母经 keydown、空格与大写字母经 keypress、Enter 经 keydown", () => {
+  it("小写字母经 keydown、空格与大写字母经 keypress、Enter 经 keydown", (ctx) => {
     const term = new XTerm({ allowProposedApi: true });
     const host = document.createElement("div");
     document.body.appendChild(host);
@@ -79,26 +79,28 @@ describe("synthKey → 真 xterm onData", () => {
       const ta = term.textarea;
       if (!ta) {
         // textarea 只在 open 成功后存在；jsdom 走不到就在真机验。
+        // 明确标记跳过（报告里显示 skipped）——不能静默算通过，CI 要能
+        // 区分「真验过」和「环境不支持没验成」。
         expect(opened).toBe(false);
-        console.warn("[test] jsdom 下 xterm textarea 不可用：真机最小场景覆盖");
-        return;
+        ctx.skip();
+      } else {
+        synthKey(ta, "a", new Set());
+        synthKey(ta, " ", new Set());
+        synthKey(ta, "A", new Set(["shift"]));
+        synthKey(ta, "Enter", new Set());
+        // '-' 的 ASCII 45 = Insert keyCode：码位直给会被 xterm 当 Insert 产出
+        // \x1b[2~（真机实测）；标点须走 keypress 的 charCode。
+        synthKey(ta, "-", new Set());
+        synthKey(ta, ".", new Set());
+        expect(received).toEqual(["a", " ", "A", "\r", "-", "."]);
       }
-      synthKey(ta, "a", new Set());
-      synthKey(ta, " ", new Set());
-      synthKey(ta, "A", new Set(["shift"]));
-      synthKey(ta, "Enter", new Set());
-      // '-' 的 ASCII 45 = Insert keyCode：码位直给会被 xterm 当 Insert 产出
-      // \x1b[2~（真机实测）；标点须走 keypress 的 charCode。
-      synthKey(ta, "-", new Set());
-      synthKey(ta, ".", new Set());
-      expect(received).toEqual(["a", " ", "A", "\r", "-", "."]);
     } finally {
       term.dispose();
       host.remove();
     }
   });
 
-  it("修饰键合成：⇧→ 由 xterm 键盘映射产出 ESC 序列", () => {
+  it("修饰键合成：⇧→ 由 xterm 键盘映射产出 ESC 序列", (ctx) => {
     const term = new XTerm({ allowProposedApi: true });
     const host = document.createElement("div");
     document.body.appendChild(host);
@@ -111,9 +113,11 @@ describe("synthKey → 真 xterm onData", () => {
       const received: string[] = [];
       term.onData((d) => received.push(d));
       const ta = term.textarea;
-      if (!ta) return; // 真机兜底
-      synthKey(ta, "ArrowRight", new Set(["shift"]));
-      expect(received).toEqual(["\x1b[1;2C"]);
+      if (!ta) ctx.skip(); // 真机兜底：明确标记跳过，不静默算通过
+      else {
+        synthKey(ta, "ArrowRight", new Set(["shift"]));
+        expect(received).toEqual(["\x1b[1;2C"]);
+      }
     } finally {
       term.dispose();
       host.remove();
@@ -128,6 +132,18 @@ describe("场景解析", () => {
     );
     expect(() => parseScenario('{"version":2,"steps":[]}')).toThrow(/version/);
     expect(() => parseScenario('{"version":1}')).toThrow(/steps/);
+  });
+
+  it("步骤缺必填字段或类型不对报错（不能静默成无效步骤）", () => {
+    expect(() => parseScenario('{"version":1,"steps":[{"type":"press"}]}')).toThrow(/press.*key/);
+    expect(() => parseScenario('{"version":1,"steps":[{"type":"type","text":42}]}')).toThrow(/type.*text/);
+    expect(() => parseScenario('{"version":1,"steps":[{"type":"wait"}]}')).toThrow(/wait.*ms/);
+    expect(() => parseScenario('{"version":1,"steps":[{"type":"prediction","value":"maybe"}]}')).toThrow(
+      /on\/off\/toggle/,
+    );
+    expect(() => parseScenario('{"version":1,"steps":[{"type":"waitFor","event":"meh"}]}')).toThrow(
+      /prompt-start/,
+    );
   });
 
   it("合法场景通过解析", () => {

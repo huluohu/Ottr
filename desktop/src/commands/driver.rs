@@ -116,9 +116,11 @@ pub fn driver_write_result(json: String) -> Result<(), String> {
 }
 
 /// 场景执行结束（跑完或致命错误都经此退出）：测量构建不留窗口打扰业主。
+/// code = 0 表示跑完无错误，非零表示结果 errors 非空——无人值守脚本按退出码
+/// 判断成败。
 #[tauri::command]
-pub fn driver_finish() {
-    std::process::exit(0);
+pub fn driver_finish(code: i32) {
+    std::process::exit(code);
 }
 
 #[cfg(test)]
@@ -147,9 +149,11 @@ mod tests {
     }
 
     /// 读取成功时载荷要带回真实路径（前端结果 JSON 的 scenarioPath 依赖它）。
+    /// 目录名带测试名：并行测试各用各的临时目录（同 pid 共名会互相 remove）。
     #[test]
     fn read_scenario_includes_real_path_in_payload() {
-        let dir = std::env::temp_dir().join(format!("ottr-driver-test-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("ottr-driver-test-read-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("scenario.json");
         std::fs::write(&path, "{\"version\":1,\"steps\":[]}").unwrap();
@@ -174,10 +178,12 @@ mod tests {
         assert!(write_result_to(None, "{}").is_err());
     }
 
-    /// 结果路径有效：写入成功（临时文件，测完即删）。
+    /// 结果路径有效：写入成功（临时文件，测完即删）。目录名带测试名：并行
+    /// 测试各用各的临时目录（同 pid 共名会互相 remove）。
     #[test]
     fn write_result_writes_file() {
-        let dir = std::env::temp_dir().join(format!("ottr-driver-test-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("ottr-driver-test-write-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("result.json");
         write_result_to(Some(path.clone()), "{\"ok\":true}").unwrap();

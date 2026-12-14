@@ -337,6 +337,10 @@ jobs:
         run: |
           bins=$(ls target/release/ottr target/release/ottr.exe \
                       target/*/release/ottr target/*/release/ottr.exe 2>/dev/null || true)
+          if [ -z "$bins" ]; then
+            echo "::error::发布产物泄漏检查找不到任何 Rust 二进制——检查面不完整，按失败处理"
+            exit 1
+          fi
           scripts/check-release-artifacts.sh dist $bins
 
       - name: Upload packages

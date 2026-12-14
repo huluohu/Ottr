@@ -182,6 +182,20 @@ const TAB_KEY = "\t";
 const BACKSPACE_KEY = "\x7f";
 const ALT_BACKSPACE_KEY = "\b";
 const ENTER_KEY = "\r";
+/** 纯修饰键（单独按下不产生 onData，keydown 捕获时不应记 pendingT0）。 */
+const MODIFIER_ONLY_KEYS: ReadonlySet<string> = new Set([
+  "Shift",
+  "Control",
+  "Alt",
+  "Meta",
+  "CapsLock",
+  "NumLock",
+  "ScrollLock",
+  "Fn",
+  "FnLock",
+  "Symbol",
+  "SymbolLock",
+]);
 const LF_KEY = "\n";
 const CTRL_C = "\x03";
 const CTRL_D = "\x04";
@@ -488,6 +502,9 @@ export class InputTrace {
     if (!this.hostEl) return;
     const handler = (e: KeyboardEvent) => {
       if (e.isComposing) return; // 输入法组字：无 onData，不入键记录
+      // 纯修饰键不产生 onData，记了 pendingT0 会残留到下一个非按键路径
+      // （比如紧跟的 paste 步骤）被误用——只对真正能转成数据的键记 T0。
+      if (MODIFIER_ONLY_KEYS.has(e.key)) return;
       this.pendingT0 = { t0: performance.now(), key: e.key, mods: this.modsOf(e) };
     };
     this.hostEl.addEventListener("keydown", handler, true);
@@ -564,9 +581,9 @@ export class InputTrace {
         return term.registerMarker(cursorYOffset);
       },
       registerDecoration(options: GhostDecorationOptions): GhostDecoration | undefined {
-        const at = performance.now();
         const deco = term.registerDecoration(options);
-        trace.noteDecorationRegistered(at);
+        // P2 的语义是「装饰登记或更新完」——取调用返回后的时刻。
+        trace.noteDecorationRegistered(performance.now());
         if (!deco) return deco;
         return {
           onRender(cb) {

@@ -185,7 +185,9 @@ jobs:
           echo "$ftpd_rc" | tee "$diag/spike-ftpd.exitcode"
           # 夹具起不来照旧以脚本退出码失败（cargo test 不跑），行为不变
           [ "$ftpd_rc" -eq 0 ] || exit "$ftpd_rc"
-          cargo test --workspace
+          # --no-fail-fast：一个测试目标失败不中断，一轮拿全量信号；任一目标
+          # 失败时退出码仍非零，不掩盖失败（与构建矩阵 fail-fast: false 同取向）
+          cargo test --workspace --no-fail-fast
 
       # ftpd 夹具诊断留存（临时，根因定位后删除）：上一步成败与否都执行，把
       # 「夹具起不来」的现场打印进日志并落盘，供下一步上传。ftpd 是宿主进程直跑

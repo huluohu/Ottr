@@ -129,7 +129,9 @@ pub fn driver_finish(code: i32) {
 #[tauri::command]
 pub fn driver_read_secret(name: String) -> Result<String, String> {
     if !name.starts_with("OTTR_DRIVER_") {
-        return Err(format!("环境变量名必须以 OTTR_DRIVER_ 开头（拒绝读取：{name}）"));
+        return Err(format!(
+            "环境变量名必须以 OTTR_DRIVER_ 开头（拒绝读取：{name}）"
+        ));
     }
     std::env::var(&name).map_err(|_| format!("环境变量 {name} 未设置"))
 }

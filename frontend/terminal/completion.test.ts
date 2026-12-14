@@ -145,12 +145,19 @@ function makeCell(chars: string, width: number): GhostCellView {
   };
 }
 
-/** 单元格行视图：cells 为逐格 [chars, width] 序列（宽字符一格计 2 列）。 */
+/** 单元格行视图：cells 为逐格 [chars, width] 序列（宽字符一格计 2 列），序尾之外
+    都是没有内容的空单元格。裁剪语义对齐 xterm 6.0.0 BufferLine：trimRight 只裁
+    右边没有内容的单元格，被写上空格字符的格子算有内容、不裁；范围内的空单元格
+    读作空格。 */
 function cellLineView(cells: Array<[string, number]>): GhostBufferLine {
   return {
     translateToString(trimRight: boolean): string {
-      let text = cells.map(([c]) => c).join("");
-      if (trimRight) text = text.replace(/\s+$/, "");
+      let end = cells.length;
+      while (trimRight && end > 0 && cells[end - 1][0] === "") end--;
+      let text = "";
+      for (let x = 0; x < end; x += cells[x][1] || 1) {
+        text += cells[x][0] === "" ? " " : cells[x][0];
+      }
       return text;
     },
     getCell(x: number): GhostCellView | undefined {
@@ -290,9 +297,11 @@ describe("SuggestionController：影子输入、回显对账与按键语义", ()
     return { term, controller, onAccept, host, flags };
   }
 
-  /** 模拟回显：行内容变成「提示符 + input」，光标停在 input 第 cursor 字符后。 */
-  function echo(term: ReturnType<typeof fakeTerm>, input: string, cursor = input.length) {
-    term.setRow(0, cellLineView([...("root@h:~$ " + input)].map((ch) => [ch, 1])));
+  /** 模拟回显：行内容变成「提示符 + input」，光标停在 input 第 cursor 字符后。
+      blanks = 光标右边被写上的空格数（zsh 用空格字符盖掉旧字，留在行上）。 */
+  function echo(term: ReturnType<typeof fakeTerm>, input: string, cursor = input.length, blanks = 0) {
+    const row = "root@h:~$ " + input + " ".repeat(blanks);
+    term.setRow(0, cellLineView([...row].map((ch): [string, number] => [ch, 1])));
     term.buffer.active.cursorX = INPUT_COL + cursor;
   }
 
@@ -797,6 +806,95 @@ describe("SuggestionController：影子输入、回显对账与按键语义", ()
     echo(term, "doc");
     controller.handleWriteParsed();
     expect(shownGhost(term)).toBe("ker ps -a");
+  });
+
+  // --- zsh 改行：用空格字符盖掉旧字，被写上的空格留在光标右边（有内容，xterm 的
+  // translateToString(true) 不裁；bash 的 CSI K 清成空单元格，无此形态）。光标右边
+  // 只剩空白即行尾：照常出灰字、可采纳；右边有非空白字符照旧行中不出 ---
+
+  it("zsh 退格：回显到齐后光标右边一格是被写上的空格，照常按缩短后的输入重出", () => {
+    const { term, controller, onAccept } = visible();
+    expect(controller.handleData("\x7f")).toBe(false);
+    expect(liveDecorations(term)).toHaveLength(0);
+    echo(term, "do", 2, 1);
+    controller.handleWriteParsed();
+    expect(shownGhost(term)).toBe("cker ps -a");
+    expect(lastOption(term).x).toBe(INPUT_COL + cellWidthOf("do"));
+    expect(controller.handleData(accept)).toBe(true);
+    expect(onAccept).toHaveBeenCalledWith("cker ps -a");
+  });
+
+  it("zsh 连续退格后重打：右边留着更长的空格，按下即出、回显到齐按现读重算", () => {
+    const { term, controller } = setup(["docker ps -a", "dokku apps:list"]);
+    type(controller, [..."doc"]);
+    echo(term, "doc");
+    controller.handleWriteParsed();
+    for (let i = 0; i < 3; i++) expect(controller.handleData("\x7f")).toBe(false);
+    echo(term, "", 0, 3);
+    controller.handleWriteParsed();
+    expect(liveDecorations(term)).toHaveLength(0); // 行空：没有建议
+    expect(type(controller, ["d"])).toEqual(["d"]);
+    expect(shownGhost(term)).toBe("ocker ps -a"); // 影子输入：不等回显
+    expect(lastOption(term).x).toBe(INPUT_COL + cellWidthOf("d"));
+    echo(term, "d", 1, 2);
+    controller.handleWriteParsed();
+    expect(shownGhost(term)).toBe("ocker ps -a");
+    expect(type(controller, ["o"])).toEqual(["o"]);
+    echo(term, "do", 2, 1);
+    controller.handleWriteParsed();
+    expect(shownGhost(term)).toBe("cker ps -a");
+    expect(type(controller, ["k"])).toEqual(["k"]);
+    expect(shownGhost(term)).toBe("ku apps:list");
+  });
+
+  it("zsh 清行（Ctrl-A、Ctrl-K）：光标右边一串被写上的空格，第一个键回显确认后出灰字，之后的键按下即出", () => {
+    const { term, controller, onAccept } = visible();
+    for (const key of ["\x01", "\x0b"]) expect(controller.handleData(key)).toBe(false);
+    echo(term, "", 0, 3);
+    controller.handleWriteParsed();
+    expect(liveDecorations(term)).toHaveLength(0);
+    expect(type(controller, ["d"])).toEqual(["d"]);
+    expect(liveDecorations(term)).toHaveLength(0); // 第一个键：回显确认前不出
+    echo(term, "d", 1, 2);
+    controller.handleWriteParsed();
+    expect(shownGhost(term)).toBe("ocker ps -a");
+    expect(type(controller, ["o"])).toEqual(["o"]);
+    expect(shownGhost(term)).toBe("cker ps -a"); // 之后的键：按下即出
+    expect(controller.handleData(accept)).toBe(true);
+    expect(onAccept).toHaveBeenCalledWith("cker ps -a");
+  });
+
+  it.each([
+    ["doc", "ddoc"],
+    ["  doc", "d  doc"],
+  ] as const)("zsh 行中：光标右边「%s」有非空白字符，不出灰字、⇧→ 不采纳", (before, after) => {
+    const { term, controller, onAccept } = visible();
+    expect(controller.handleData("\x01")).toBe(false); // Ctrl-A：光标回输入起点
+    echo(term, before, 0);
+    controller.handleWriteParsed();
+    expect(type(controller, ["d"])).toEqual(["d"]);
+    echo(term, after, 1);
+    controller.handleWriteParsed();
+    expect(liveDecorations(term)).toHaveLength(0);
+    expect(controller.handleData(accept)).toBe(false);
+    expect(onAccept).not.toHaveBeenCalled();
+  });
+
+  it("光标右边只有不换行空格（U+00A0）：是占位的内容字符，不算行尾，不出灰字、⇧→ 不采纳", () => {
+    const { term, controller, onAccept } = visible();
+    expect(controller.handleData("\x01")).toBe(false); // Ctrl-A：光标回输入起点
+    const row = (input: string): GhostBufferLine =>
+      cellLineView([...("root@h:~$ " + input)].map((ch): [string, number] => [ch, 1]));
+    term.setRow(0, row("\u00a0"));
+    term.buffer.active.cursorX = INPUT_COL;
+    controller.handleWriteParsed();
+    expect(type(controller, ["d"])).toEqual(["d"]);
+    term.setRow(0, row("d\u00a0"));
+    term.buffer.active.cursorX = INPUT_COL + 1;
+    controller.handleWriteParsed();
+    expect(liveDecorations(term)).toHaveLength(0);
+    expect(controller.handleData(accept)).toBe(false);
+    expect(onAccept).not.toHaveBeenCalled();
   });
 
   // --- 有效性：行中不出、非命令行不出、失焦撤下、冷启动门控 ---

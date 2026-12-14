@@ -9,13 +9,17 @@
 /** 外部写入通知的监听方（SessionTerminal 装配时登记）。 */
 export type ExternalInputListener = () => void;
 
-const listeners = new Map<string, ExternalInputListener>();
-
 /** 登记某会话的外部写入监听（SessionTerminal 挂载建议控制器时调用）。 */
-export function registerExternalInputListener(_sessionId: string, _listener: ExternalInputListener): void {}
+export function registerExternalInputListener(sessionId: string, listener: ExternalInputListener): void {
+  listeners.set(sessionId, listener);
+}
 
 /** 摘除某会话的监听（SessionTerminal 卸载时调用）。 */
-export function unregisterExternalInputListener(_sessionId: string): void {}
+export function unregisterExternalInputListener(sessionId: string): void {
+  listeners.delete(sessionId);
+}
 
 /** 某会话的 PTY 输入行被非按键外部写入：写入方在发出写入的同时调用。 */
-export function noteExternalInput(_sessionId: string): void {}
+export function noteExternalInput(sessionId: string): void {
+  listeners.get(sessionId)?.();
+}

@@ -184,6 +184,22 @@ describe("场景解析（主机夹具与三步骤）", () => {
     ).toThrow(/username/);
   });
 
+  it("port 超范围报错（1-65535 整数，不等连接时才失败）", () => {
+    expect(() =>
+      parseScenario('{"version":1,"hosts":[{"name":"a","address":"h","username":"u","port":0}],"steps":[]}'),
+    ).toThrow(/1-65535/);
+    expect(() =>
+      parseScenario(
+        '{"version":1,"hosts":[{"name":"a","address":"h","username":"u","port":65536}],"steps":[]}',
+      ),
+    ).toThrow(/1-65535/);
+    expect(() =>
+      parseScenario(
+        '{"version":1,"hosts":[{"name":"a","address":"h","username":"u","port":2222.5}],"steps":[]}',
+      ),
+    ).toThrow(/1-65535/);
+  });
+
   it("凭据密值必须 secret/envVar 二选一，kind 只支持 password", () => {
     expect(() =>
       parseScenario(

@@ -151,14 +151,14 @@ export interface DriverResult {
   }>;
   errors: string[];
   /** 目标会话的埋点数据（会话未就绪等致命错误时为 null）。多会话场景下
-   * keystrokes/captures 是所有路由到过的会话的合并（sessionId 区分归属，
+   * keystrokes/captures 是所有路由到过的会话的合并（sessionId 标注归属，
    * 按时间排序）；milestones/renders/decorationFrames/summary 保持目标
    * 会话（主口径）不变。 */
   milestones: ReturnType<InputTrace["export"]>["milestones"] | null;
-  keystrokes: Array<KeystrokeRecord & { sessionId?: string }> | null;
+  keystrokes: Array<KeystrokeRecord & { sessionId: string }> | null;
   renders: ReturnType<InputTrace["export"]>["renders"] | null;
   decorationFrames: ReturnType<InputTrace["export"]>["decorationFrames"] | null;
-  captures: Array<CaptureRecord & { sessionId?: string }> | null;
+  captures: Array<CaptureRecord & { sessionId: string }> | null;
   /** 各段延迟统计（中位 + P95；口径见测试人员文档）。 */
   summary: KeystrokeLatencySummary | null;
 }
@@ -380,6 +380,15 @@ async function waitHandleRegistered(sessionId: string, timeoutMs = HANDLE_READY_
   }
 }
 
+/** 等某会话的首个提示符（OSC 133 A，since=0）：改路由步骤（openSsh/split）
+ * 返回前保证 shell 已就绪，下一步按键不会敲在 shell 起来之前（#66 踩过的坑，
+ * 测量数据有效性靠它）。超时由调用方按步骤错误 failFast。 */
+async function awaitFirstPrompt(sessionId: string): Promise<void> {
+  const trace = InputTrace.forSession(sessionId);
+  if (!trace) throw new Error(`会话（${sessionId}）未装配埋点实例，等不到首个提示符`);
+  await waitForTraceEvent(trace, "prompt-start", FIRST_PROMPT_WAIT_MS, 0);
+}
+
 /** 等 SSH 会话连上。首连的主机密钥问询由驱动自动裁定接受——自动信任只对
  * 驱动自己打开的连接生效（按会话认：问询归属本会话才裁定）；第二次连接
  * 走 TOFU 已落账不再问询，直接等到 connected（不能因没等到问询报错）。 */
@@ -393,6 +402,8 @@ async function waitSessionConnected(sessionId: string): Promise<void> {
     lastStatus = s.status;
     if (s.status === "connected") return;
     if (s.status === "waiting_host_key" && st.hostKeyAsk?.sessionId === sessionId) {
+      // decideHostKey 的出队 set 先于 Rust 调用（同步清问询），200ms 轮询
+      // 不会对同一次问询重复裁定——无需防重入。
       await st.decideHostKey(true);
     } else if (s.status === "disconnected" && s.lastError && s.nextRetryAt == null) {
       // 无挂起重连的失败才是最终失败；自动重连还在排程的失败继续等
@@ -403,9 +414,9 @@ async function waitSessionConnected(sessionId: string): Promise<void> {
   throw new Error(`openSsh 连接 ${SSH_CONNECT_TIMEOUT_MS / 1000} 秒未就绪（最后状态：${lastStatus}）`);
 }
 
-/** openSsh 步骤：按主机名查夹具 → 强制新开页签（openHostInNewTerminal 同款
- * 入口）→ 等连接（首连自动信任主机密钥，复连直接就绪）。夹具由启动阶段
- * 建好，这里只查。 */
+/** openSsh 步骤：按主机名查夹具 → 强制新开页签并连接（每次新页签，主机条目
+ * 不重建）→ 等连接就绪（首连自动信任主机密钥，复连直接就绪）→ 等首个提示
+ * 符（shell 未就绪时下一步按键会敲空）。夹具由启动阶段建好，这里只查。 */
 async function runOpenHostTab(hostName: string): Promise<string> {
   const host = useVaultStore.getState().hosts.find((x) => x.name === hostName);
   if (!host) throw new Error(`openSsh 找不到主机「${hostName}」（顶层 hosts 未声明或未建立）`);
@@ -413,11 +424,14 @@ async function runOpenHostTab(hostName: string): Promise<string> {
   useWorkspaceStore.getState().openMainView("terminal");
   await waitSessionConnected(tabId);
   await waitHandleRegistered(tabId);
+  terminals.get(tabId)?.term.focus();
+  await awaitFirstPrompt(tabId);
   return `openSsh ${hostName} 已连接（新页签）`;
 }
 
 /** split 步骤：走 store.splitPane（新窗格连同一主机并自动聚焦）。splitPane
- * 对上限/过小守卫只弹 toast 不抛错——以活动窗格是否变化判定成败。 */
+ * 对上限/过小守卫只弹 toast 不抛错——以活动窗格是否变化判定成败。分屏后
+ * 同样等终端装配 + 首个提示符，下一步按键落在就绪的新窗格上。 */
 async function runSplit(dir: "row" | "column"): Promise<string> {
   const tabId = useSessionStore.getState().activeId;
   if (!tabId) throw new Error("split 需要已打开的活动页签");
@@ -426,6 +440,8 @@ async function runSplit(dir: "row" | "column"): Promise<string> {
   const after = useSessionStore.getState().activePane[tabId] ?? tabId;
   if (after === before) throw new Error("split 未生效（窗格数上限或窗格过小被拦截）");
   await waitHandleRegistered(after);
+  terminals.get(after)?.term.focus();
+  await awaitFirstPrompt(after);
   return `split ${dir}（新窗格已聚焦）`;
 }
 
@@ -436,51 +452,73 @@ let aiInsertSeq = 0;
  * captureAiTarget 定格目标 → ai_scope_open 开 scope（登记簿，用完即撤防
  * 上限堆积）→ defaultScopeInserter（与按钮 proceed 同一函数）→ revoke →
  * 定向还焦点（DiagnosePanel 同款）。 */
-async function runAiInsert(text: string, sessionId: string): Promise<string> {
+async function runAiInsert(text: string, sessionId: string, trace: InputTrace | null): Promise<string> {
   const session = useSessionStore.getState().sessions.find((s) => s.id === sessionId);
   if (!session) throw new Error(`aiInsert 找不到活动窗格会话（${sessionId}）`);
   const target = captureAiTarget(session); // 未连接 / ftp/ftps 在此抛错（进结果 errors）
   const requestId = `driver-aiinsert-${++aiInsertSeq}-${Date.now()}`;
   const scope = await aiSessionApi.open(target, "driver", requestId);
   try {
+    // 整段 text 作为单块插入（InsertRow「确认后插入」同款一次一块）：
+    // actionId = runId:blockIndex，后端 claim-once 防重放——runId 每次自增
+    // 唯一，blockIndex 恒 0（驱动不存在「回答里的多块」概念）。
     await defaultScopeInserter({ target, scopeId: scope.scopeId, runId: requestId, blockIndex: 0 }, text);
   } finally {
     await aiSessionApi.revoke(scope.scopeId);
   }
   useTerminalFocus.getState().request(target.paneSessionId);
-  return `aiInsert "${text}"（scope 已撤销）`;
+  // 插入后的即时灰字快照（审计「插入后旧建议还在不在」；即时读，不等回显）。
+  const ghost = currentGhostOf(trace);
+  return `aiInsert ${text.length} 字符（scope 已撤销；插入后${ghost !== null ? `灰字「${ghost}」` : "无灰字"}）`;
 }
 
-/** 主机夹具建立：按 name 幂等（已有同名主机跳过——同主机多页签只建一份）。
- * 凭据只做建凭据条目一条路（密码认证）；密值来自场景文件或 OTTR_DRIVER_
+/** 主机夹具建立：按 name 幂等，但**同名不同实报错**——已有主机的地址/端口/
+ * 用户名与场景不一致时抛错（场景写错主机名比静默连错机器更早暴露）。凭据
+ * 按「driver:主机名」查重，重跑不堆同名凭据。密值来自场景文件或 OTTR_DRIVER_
  * 前缀环境变量（Rust 侧 driver_read_secret 读取），结果文件不落密值。 */
 async function ensureHostFixtures(hosts: DriverHostFixture[]): Promise<void> {
   for (const h of hosts) {
-    if (useVaultStore.getState().hosts.some((x) => x.name === h.name)) continue;
+    const port = h.port ?? 22;
+    const existing = useVaultStore.getState().hosts.find((x) => x.name === h.name);
+    if (existing) {
+      if (existing.address !== h.address || existing.port !== port || existing.username !== h.username) {
+        throw new Error(
+          `主机「${h.name}」已存在但与场景不一致（已有 ${existing.address}:${existing.port} ` +
+            `${existing.username ?? ""}，场景 ${h.address}:${port} ${h.username}）`,
+        );
+      }
+      continue;
+    }
     let credentialId: number | null = null;
     if (h.credential) {
-      const secret =
-        h.credential.secret ??
-        (h.credential.envVar
-          ? await invoke<string>("driver_read_secret", { name: h.credential.envVar })
-          : null);
-      if (!secret) throw new Error(`主机「${h.name}」的凭据密值为空（secret/envVar 二选一）`);
-      const cred = await useVaultStore.getState().createCredential({
-        kind: "password",
-        name: `driver:${h.name}`,
-        secret,
-        key_pub: null,
-        passphrase: null,
-        totp_secret: null,
-      });
-      credentialId = cred.id;
+      const credName = `driver:${h.name}`;
+      const existingCred = useVaultStore.getState().credentials.find((x) => x.name === credName);
+      if (existingCred) {
+        credentialId = existingCred.id;
+      } else {
+        const secret =
+          h.credential.secret ??
+          (h.credential.envVar
+            ? await invoke<string>("driver_read_secret", { name: h.credential.envVar })
+            : null);
+        if (!secret) throw new Error(`主机「${h.name}」的凭据密值为空（secret/envVar 二选一）`);
+        const cred = await useVaultStore.getState().createCredential({
+          kind: "password",
+          name: credName,
+          secret,
+          key_pub: null,
+          passphrase: null,
+          totp_secret: null,
+        });
+        credentialId = cred.id;
+      }
     }
     await useVaultStore.getState().createHost({
       name: h.name,
       group_id: null,
       tags: [],
       address: h.address,
-      port: h.port ?? 22,
+      port,
       username: h.username,
       protocol: "ssh",
       credential_id: credentialId,
@@ -494,19 +532,19 @@ async function ensureHostFixtures(hosts: DriverHostFixture[]): Promise<void> {
   }
 }
 
-/** 合并所有路由到过的会话的逐键与抓取记录（sessionId 区分归属，按时间排序）。
+/** 合并所有路由到过的会话的逐键与抓取记录（sessionId 标注归属，按时间排序）。
  * 主会话没有埋点实例时返回 null（保持「未就绪 = null」语义）。 */
 function collectSessionTraceData(
   touched: ReadonlySet<string>,
   mainSessionId: string,
   mainTrace: InputTrace | null,
 ): {
-  keystrokes: Array<KeystrokeRecord & { sessionId?: string }> | null;
-  captures: Array<CaptureRecord & { sessionId?: string }> | null;
+  keystrokes: Array<KeystrokeRecord & { sessionId: string }> | null;
+  captures: Array<CaptureRecord & { sessionId: string }> | null;
 } {
   if (!mainTrace) return { keystrokes: null, captures: null };
-  const keystrokes: Array<KeystrokeRecord & { sessionId?: string }> = [];
-  const captures: Array<CaptureRecord & { sessionId?: string }> = [];
+  const keystrokes: Array<KeystrokeRecord & { sessionId: string }> = [];
+  const captures: Array<CaptureRecord & { sessionId: string }> = [];
   for (const id of touched) {
     const t = id === mainSessionId ? mainTrace : InputTrace.forSession(id);
     const snap = t?.export();
@@ -622,7 +660,7 @@ async function runStep(
     case "split":
       return runSplit(step.dir);
     case "aiInsert":
-      return runAiInsert(step.text, ctx.sessionId);
+      return runAiInsert(step.text, ctx.sessionId, ctx.trace);
     case "paste": {
       ctx.handle.term.paste(step.text);
       return `paste ${step.text.length} 字符`;
@@ -637,9 +675,12 @@ async function runStep(
       const paneId = paneIds[step.pane ?? 0];
       if (!paneId) throw new Error(`focus 目标窗格不存在（pane=${step.pane ?? 0}）`);
       // 活动窗格是路由事实源：切窗格同时激活标签（真人点选语义），否则按键
-      // 路由切了、画面停在别的页签。
+      // 路由切了、画面停在别的页签。先激活再等装配（目标窗格可能因标签未
+      // 激活而未挂载，等要先有激活才有着落），把输入框焦点带过去。
       store.setActive(tabSession.id);
       store.setActivePane(tabSession.id, paneId);
+      await waitHandleRegistered(paneId);
+      terminals.get(paneId)?.term.focus();
       return `focus tab=${step.tab ?? 0} pane=${step.pane ?? 0}`;
     }
   }
@@ -747,6 +788,8 @@ export async function bootDriver(): Promise<void> {
     useSessionStore.getState().setActivePane(rootTab, targetId);
     handle = terminals.get(targetId);
     if (!handle) throw new Error(`目标会话的终端未注册（${targetId}）`);
+    // 输入框焦点尽量为真（enabled() 的焦点条件；测量构建另有跳过，见 #68）。
+    handle.term.focus();
   } catch (e) {
     await failFast(result, `${String(e)}`);
     return;
@@ -968,6 +1011,9 @@ function validateHostFixtures(obj: Record<string, unknown>): void {
     }
     if (h.port !== undefined && (typeof h.port !== "number" || !Number.isFinite(h.port))) {
       throw new Error(`主机「${name}」的 port 必须是数字（当前 ${String(h.port)}）`);
+    }
+    if (typeof h.port === "number" && (!Number.isInteger(h.port) || h.port < 1 || h.port > 65535)) {
+      throw new Error(`主机「${name}」的 port 必须是 1-65535 的整数（当前 ${String(h.port)}）`);
     }
     if (typeof h.username !== "string" || h.username === "") {
       throw new Error(`主机「${name}」缺 username（字符串）`);

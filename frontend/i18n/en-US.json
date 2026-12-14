@@ -418,7 +418,7 @@
     "restoredHint": "Tabs from your last session were restored (not connected). Press Enter, double-click a host in the sidebar, or click Connect, to start.",
     "notConnected": "Not connected",
     "copyOnSelect": "Copy on select",
-    "completion": "Input suggestions (Tab accepts)",
+    "completion": "Input suggestions (Shift+→ accepts)",
     "searchPlaceholder": "Search terminal…",
     "searchPrev": "Previous",
     "searchNext": "Next",

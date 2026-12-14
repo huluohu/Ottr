@@ -418,7 +418,7 @@
     "restoredHint": "Se han restaurado las pestañas de tu última sesión (sin conexión). Pulsa Enter, haz doble clic en un host de la barra lateral o haz clic en Conectar para empezar.",
     "notConnected": "Sin conexión",
     "copyOnSelect": "Copiar al seleccionar",
-    "completion": "Sugerencias de entrada (Tab acepta)",
+    "completion": "Sugerencias de entrada (Shift+→ acepta)",
     "searchPlaceholder": "Buscar en la terminal…",
     "searchPrev": "Anterior",
     "searchNext": "Siguiente",

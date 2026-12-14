@@ -417,7 +417,7 @@
     "restoredHint": "既復上回之席（未連）。按回車、雙擊左側諸機，或點「連」以啟。",
     "notConnected": "未連",
     "copyOnSelect": "擇即謄",
-    "completion": "輸入補全建議（Tab 採納）",
+    "completion": "輸入補全建議（Shift+→ 採納）",
     "searchPlaceholder": "尋終端文…",
     "searchPrev": "上一個",
     "searchNext": "下一個",

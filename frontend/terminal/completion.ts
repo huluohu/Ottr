@@ -1,29 +1,4 @@
-// 智能补全（Phase 2 Task 8，B8）：fish 风格 ghost text。
-//
-// 分层（可测性裁定）：
-//   1. 纯引擎 suggest()：当前行文本 + 光标位置 + 历史缓存（host 优先/全局/内置
-//      表）→ 补全建议（suffix = 追加在光标后的灰字）或 null。无 DOM、无 xterm
-//      依赖，TDD 钉死前缀匹配/两段式回退/排序/去重/空输入/超长行。
-//   2. GhostController：xterm 6 decoration 渲染 + onData 按键语义。xterm 6 无
-//      原生 ghost text——用 registerDecoration 自绘灰字，**纯视觉层，绝不污染
-//      PTY 流**：除「→ 采纳时把补全剩余文本写入 write_session」外，一切按键
-//      原样透传（Tab 永远给 shell 原生前缀补全）。
-//  Tab 语义修正（2026-10-19 用户反馈）：终端内 Tab 本是 shell 前缀补全——
-//   历史建议（灰字）只作展示，整条补上会盖掉 shell 的命令/路径/名称补全；
-//   采纳键 = →（光标在行尾且有建议时），Esc 忽略，其余按键照旧。
-//      原样透传（PTY 纯净性测试钉死）。
-//
-// Tab 语义（2026-10-19 修订，替代 T14 旧裁定「有 ghost = 拦 Tab 采纳」）：
-//   Tab 永远透传 \t 给 shell（原生命令/路径/名称前缀补全优先于历史建议）；
-//   →（行尾且有建议）= 采纳历史建议尾巴（fish 同款）；Esc = 忽略本次建议
-//   （吞掉，下次击键恢复）；Enter/Ctrl-C/Ctrl-D = 行已消失，清态；
-//   方向键等控制序列 = 光标位移不可追，保守清态。
-//
-// 远端回显时差：onData 时本地回显未必到达，控制器维护 pending 增量（乐观击键
-// 影子），refresh 时与缓冲现值对账（endsWith 即丢弃）。引擎数据源 = 当前行
-// 文本（buffer.getLine 提取，按单元格宽换算列→字符索引，CJK 宽字符不漂移）。
-import { stripPromptPrefix } from "../history/format";
-
+// suggest 只查询候选。GhostController 等待命令行回显，只有 Shift+→ 可写入建议后缀。
 // ---------------------------------------------------------------------------
 // 纯引擎
 // ---------------------------------------------------------------------------
@@ -141,8 +116,8 @@ export function dedupeCommands(commands: readonly string[]): string[] {
 }
 
 function usableCandidate(cmd: string): boolean {
-  // 多行候选剔除（Tab 采纳会写入 \n 提前执行首行——安全红线）
-  return cmd !== "" && !cmd.includes("\n");
+  // 历史中的回车、换行或其他控制字符不能作为击键写回。
+  return isPrintable(cmd);
 }
 
 function clippedSuffix(suffix: string): string | null {
@@ -312,7 +287,7 @@ export function lineTextUpToColumn(line: GhostBufferLine, colX: number): string 
     const w = cell.getWidth();
     // I-1：width=0 的间隙单元（宽字符右半格）与组合字符单元不追加字符——
     // 宽字符本体已在上一格 getChars()，把间隙当空格会在 CJK 行文本插幽灵
-    // 空格、令 stripPromptPrefix 失配
+    // 空格、令输入对账失配
     if (w === 0) continue;
     const chars = cell.getChars();
     text += chars === "" ? " " : chars;
@@ -330,21 +305,20 @@ export interface GhostHooks {
   sources: () => CompletionSources;
   /** 设置开关（completion.enabled，默认开；关 = 一切透传零渲染）。 */
   enabled: () => boolean;
-  /** Tab 采纳回调：把补全剩余文本写入 PTY（与击键同一 write_session 路）。 */
+  /** Shift+→ 采纳回调：把补全剩余文本写入 PTY（与击键同一 write_session 路）。 */
   onAccept: (suffix: string) => void;
 }
 
-const ESC = "\x1b";
-const TAB = "\t";
+const ACCEPT_SEQUENCE = "\x1b[1;2C"; // Shift+→
 
 export class GhostController {
   private decoration: GhostDecoration | null = null;
   private marker: GhostMarker | null = null;
-  /** 当前可见建议（null = 无 ghost；Tab/Esc 语义以此为锚）。 */
   private suffix: string | null = null;
-  /** 乐观击键增量（远端回显未达时的本地影子；refresh 与缓冲对账）。 */
-  private pending = "";
-  /** Esc 忽略后不再打扰，直到下一次击键。 */
+  private rendered = false;
+  private atPrompt = false;
+  private anchor: { row: number; col: number; prompt: string } | null = null;
+  private input = "";
   private dismissed = false;
   private color = "#808080";
 
@@ -358,109 +332,94 @@ export class GhostController {
     this.color = color;
   }
 
-  /** onData 前置处理。返回 true = 已消费（调用方不得再透传 PTY）。 */
+  promptStart(): void {
+    this.reset();
+    this.atPrompt = true;
+  }
+
+  /** 只跟踪 A 后从第一个可打印字符开始的连续编辑。无法追踪时等下一个 A。 */
   handleData(data: string): boolean {
-    if (!this.hooks.enabled()) {
+    if (!this.atPrompt) return false;
+    if (data === ACCEPT_SEQUENCE) {
+      const accepted = this.rendered && this.suffix && this.currentSuffix() === this.suffix
+        ? this.suffix : null;
       this.reset();
+      if (!accepted) return false;
+      this.hooks.onAccept(accepted);
+      return true;
+    }
+    this.clearDecoration();
+    if (data === "\x1b") {
+      this.dismissed = true;
       return false;
     }
-    // C-1：alt buffer（vim/less 等全屏 TUI）——ghost 挂起，一切按键（含
-    // Tab/Esc）原样透传给 TUI，decoration 不渲染不驻留
-    if (this.term.buffer.active.type === "alternate") {
-      this.reset();
-      return false;
-    }
-    if (data === TAB) {
-      // Tab 语义修正（2026-10-19 用户反馈）：Tab 永远透传 shell 原生前缀
-      // 补全——命令/路径/名称补全是 readline 的职责，把历史建议整条补上去
-      // 会盖掉它。历史建议的采纳键改为 →（见下）。
-      this.reset();
-      return false;
-    }
-    if (data === ESC) {
-      if (this.suffix !== null) {
-        this.reset();
-        this.dismissed = true;
-        return true; // Esc 忽略建议：吞掉，不惊动 shell
-      }
-      return false;
-    }
-    if (data === "\x1b[C") {
-      // →（右方向键）：ghost 可见时采纳整条建议尾巴（fish 同款语义）。
-      // suffix 非 null 即建议可见（refresh 仅在光标行尾语义下生成建议）。
-      if (this.suffix !== null) {
-        const accepted = this.suffix;
-        this.reset();
-        this.hooks.onAccept(accepted);
-        return true; // 拦截：→ 不进 shell（行尾无移动语义）
-      }
-      return false; // 无建议：放行（正常光标右移）
-    }
-    if (data.includes("\r") || data.includes("\n") || data === "\x03" || data === "\x04") {
-      this.reset(); // Enter/Ctrl-C/Ctrl-D：行不复存在（命令执行即清）
-      return false;
-    }
+    this.dismissed = false;
     if (data === "\x7f" || data === "\b") {
-      if (this.pending !== "") {
-        this.pending = [...this.pending].slice(0, -1).join("");
-        this.dismissed = false;
-        this.refresh();
-      } else {
-        this.reset(); // 删到本地影子之外（回显区）：保守清态
+      if (!this.input) this.reset();
+      else this.input = [...this.input].slice(0, -1).join("");
+    } else if (
+      data.length <= 2 && isPrintable(data) && [...data].length === 1 &&
+      this.input.length + data.length <= MAX_INPUT_CHARS
+    ) {
+      const buf = this.term.buffer.active;
+      if (!this.anchor) {
+        const row = buf.baseY + buf.cursorY;
+        const line = buf.getLine(row);
+        if (!line || !this.hooks.enabled() || buf.type !== "normal") {
+          this.reset();
+          return false;
+        }
+        this.anchor = { row, col: buf.cursorX, prompt: lineTextUpToColumn(line, buf.cursorX) };
       }
-      return false;
+      this.input += data;
+    } else {
+      this.reset(); // 包括 Enter、Tab、普通方向键、控制序列和粘贴，均原样透传
     }
-    if (isPrintable(data)) {
-      this.pending += data;
-      this.dismissed = false;
-      this.refresh(); // 打字刷新
-      return false;
-    }
-    this.reset(); // 方向键/控制序列：光标位移不可追，保守清态
     return false;
   }
 
-  /** 从缓冲现值 + 乐观增量重算 ghost（onData 打字驱动）。 */
-  refresh(): void {
-    // C-1：alt buffer 直清（vim 进入时可能残留 normal 态的 ghost）
-    if (this.term.buffer.active.type === "alternate") {
-      this.clearDecoration();
-      return;
-    }
-    if (!this.hooks.enabled() || this.dismissed) {
-      this.clearDecoration();
-      return;
-    }
+  /** 解析输出和采纳时都现读缓冲。部分回显只等待，不展示也不采纳。 */
+  private currentSuffix(): string | null {
+    const a = this.anchor;
+    if (!a || this.dismissed) return null;
     const buf = this.term.buffer.active;
-    const row = buf.getLine(buf.baseY + buf.cursorY);
-    if (!row) {
-      this.clearDecoration();
-      return;
+    const line = buf.getLine(a.row);
+    if (
+      !this.hooks.enabled() || buf.type !== "normal" || !line ||
+      buf.baseY + buf.cursorY !== a.row || buf.cursorX < a.col
+    ) {
+      this.reset();
+      return null;
     }
-    const echoed = lineTextUpToColumn(row, buf.cursorX);
-    // 回显对账：pending 已被远端回显覆盖 → 丢弃增量，以缓冲为准
-    if (this.pending !== "" && echoed.endsWith(this.pending)) this.pending = "";
-    const raw = echoed + this.pending;
-    // 提示符剥离（保守启发式，同 ⌘R 面板口径）：前缀剥掉后光标恒在行尾
-    const line = stripPromptPrefix(raw);
-    if (line === "") {
-      this.clearDecoration();
-      return;
+    const prefix = lineTextUpToColumn(line, buf.cursorX);
+    const expected = a.prompt + this.input;
+    if (
+      line.translateToString(true).length > prefix.length ||
+      !expected.startsWith(prefix) || !prefix.startsWith(a.prompt) ||
+      (this.suffix !== null && prefix !== expected)
+    ) {
+      this.reset();
+      return null;
     }
-    const suggestion = suggest(
-      { line, cursor: line.length },
-      this.hooks.sources(),
-    );
-    if (!suggestion) {
-      this.clearDecoration();
-      return;
-    }
-    this.render(suggestion.suffix);
+    if (prefix !== expected || buf.cursorX !== a.col + cellWidthOf(this.input)) return null;
+    return suggest({ line: this.input, cursor: this.input.length }, this.hooks.sources())?.suffix ?? null;
   }
 
-  /** 全量清态（新提示符/断连/失焦/禁用）。 */
+  refresh(): void {
+    if (!this.anchor) return;
+    const suffix = this.currentSuffix();
+    if (suffix) this.render(suffix);
+    else this.clearDecoration();
+  }
+
+  invalidateInput(): void {
+    if (this.anchor) this.reset();
+  }
+
   reset(): void {
-    this.pending = "";
+    this.atPrompt = false;
+    this.anchor = null;
+    this.input = "";
     this.dismissed = false;
     this.clearDecoration();
   }
@@ -470,6 +429,7 @@ export class GhostController {
   }
 
   private clearDecoration(): void {
+    this.rendered = false;
     this.suffix = null;
     try {
       this.decoration?.dispose();
@@ -488,8 +448,7 @@ export class GhostController {
       const buf = this.term.buffer.active;
       const marker = this.term.registerMarker(0);
       if (!marker) return;
-      // 乐观增量尚未回显时，ghost 逻辑位置在 pending 之后
-      const x = buf.cursorX + cellWidthOf(this.pending);
+      const x = buf.cursorX;
       const colsLeft = this.term.cols - x;
       const cells = Math.min(cellWidthOf(suffix), colsLeft);
       if (cells <= 0) {
@@ -503,8 +462,10 @@ export class GhostController {
       }
       const shown = clipToCells(suffix, cells);
       deco.onRender((el) => {
+        if (this.decoration !== deco || !shown) return;
+        this.rendered = el.style.display !== "none";
         el.textContent = shown;
-        el.className = "ottr-ghost";
+        el.classList.add("ottr-ghost"); // 保留 xterm-decoration 的定位样式
         el.style.color = this.color;
         el.style.whiteSpace = "pre";
         el.style.pointerEvents = "none";
@@ -522,7 +483,7 @@ function isPrintable(data: string): boolean {
   if (data === "") return false;
   for (const ch of data) {
     const cp = ch.codePointAt(0) ?? 0;
-    if (cp < 0x20 || cp === 0x7f) return false;
+    if (cp < 0x20 || (cp >= 0x7f && cp <= 0x9f)) return false;
   }
   return true;
 }

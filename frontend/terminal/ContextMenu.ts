@@ -24,7 +24,7 @@ export interface MenuContext {
   /** 终端当前有选中内容（复制项可用性）。 */
   hasSelection: boolean;
   copyOnSelect: boolean;
-  /** 智能补全开关（Task 8 B8；Tab 驱动，无快捷键）。 */
+  /** 智能补全开关（Task 8 B8；Shift+→ 采纳）。 */
   completionEnabled: boolean;
   /** 当前会话编码覆盖（"" = 未设置）。 */
   encoding: string;

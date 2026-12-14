@@ -24,7 +24,7 @@
 // 拖拽文件 → 询问「trz 上传 / 插入路径」（TrzszDropDialog）。
 //
 // 智能补全（Phase 2 Task 8，B8）：fish 风格 ghost text——GhostController 挂在
-// onData **前置位**（先于 trzsz）：有 ghost 时 Tab 拦截采纳（补全剩余文本走
+// onData **前置位**（先于 trzsz）：有效建议用 Shift+→ 采纳（补全剩余文本走
 // writeToSession 同一出口）、Esc 忽略；无 ghost 一切透传 shell。渲染是 xterm
 // decoration 纯视觉层（PTY 零污染）；建议来源 = 历史缓存（history/cache.ts，
 // history_search 空 query 复用 + onCommandFinished 增量）+ 内置命令表
@@ -247,6 +247,7 @@ export const SessionTerminal = memo(function SessionTerminal({ sessionId }: { se
       const term = termRef.current;
       if (!term) return;
       const s = loadTerminalSettings();
+      if (!s.completionEnabled) ghostRef.current?.invalidateInput();
       term.options.fontFamily = s.fontFamily ?? DEFAULT_TERMINAL_FONT_FAMILY;
       term.options.fontSize = s.fontSize ?? 13;
       term.options.screenReaderMode = s.screenReaderMode;
@@ -330,7 +331,7 @@ export const SessionTerminal = memo(function SessionTerminal({ sessionId }: { se
     applyTermTheme(term, paletteKey);
     // trzsz 过滤器（B10 下半）：先于 sink 装配——PTY 出口与击键都经它中转。
     // write_session 沿用原 onData 体（rustId 实时读 store；重连自动跟随）。
-    // 击键出口单点化：trzsz 透传与 ghost Tab 采纳共用同一写入闭包。
+    // 击键出口单点化：trzsz 透传与 ghost 采纳共用同一写入闭包。
     // 中断记账：命令执行期间用户发过 \x03（Ctrl+C）= 主动取消——sudo 场景以
     // exit 1 退出、普通命令报 130，单看退出码都不全；击键是本质信号。
     // （interruptedRef 声明在组件顶层；A 边界 onPromptStart 清零。）
@@ -518,9 +519,11 @@ export const SessionTerminal = memo(function SessionTerminal({ sessionId }: { se
       watch = createCommandWatch(term, {
         // B8：新提示符 = 旧输入行消失，ghost 全量清态；中断标记随新命令清零
         onPromptStart: () => {
-          ghostRef.current?.reset();
+          ghostRef.current?.promptStart();
           interruptedRef.current = false;
         },
+        onCommandEnd: () => ghostRef.current?.reset(),
+        onCommandBoundary: () => ghostRef.current?.reset(),
         onCommandDone: ({ exitCode, command, hasOutput }) => {
           const session = useSessionStore
             .getState()
@@ -565,10 +568,14 @@ export const SessionTerminal = memo(function SessionTerminal({ sessionId }: { se
     }
 
     // B8 智能补全（fish 风格 ghost text）：decoration 视觉层 + onData 前置按键
-    // 语义（有 ghost 拦 Tab 采纳/Esc 忽略/打字刷新）；采纳写入走 writeToSession
+    // 语义（Shift+→ 采纳，其余按键透传）；采纳写入走 writeToSession
     // 同一出口。挂起面（I-2）：设置关或 trzsz 传输态 → enabled()=false →
     // handleData 全透传零渲染（Tab 归 trzsz 管辖，采纳不旁路传输态拦截）。
     // alt buffer（C-1）在控制器内判 buffer.active.type。
+    const isCurrentPane = () => {
+      const { activeId, activePane } = useSessionStore.getState();
+      return activeId != null && (activePane[activeId] ?? activeId) === sessionId;
+    };
     const ghost = new GhostController(term, {
       sources: () => {
         const s = useSessionStore
@@ -579,6 +586,8 @@ export const SessionTerminal = memo(function SessionTerminal({ sessionId }: { se
           : { hostHistory: [], globalHistory: [] };
       },
       enabled: () =>
+        isCurrentPane() && document.hasFocus() && document.activeElement === term.textarea &&
+        useSessionStore.getState().sessions.some(s => s.id === sessionId && s.status === "connected" && s.rustId) &&
         loadTerminalSettings().completionEnabled && !trzsz.isTransferring(),
       onAccept: writeToSession,
     });
@@ -586,12 +595,25 @@ export const SessionTerminal = memo(function SessionTerminal({ sessionId }: { se
       resolveTerminalTheme(paletteKey, useTerminalThemeStore.getState()).brightBlack ?? "#808080",
     ); // 语义令牌：ANSI 注释灰（跟随当前终端配色，非固定品牌值）
     ghostRef.current = ghost;
+    const parsed = term.onWriteParsed(() => ghost.refresh());
+    const invalidate = () => ghost.invalidateInput();
+    const resized = term.onResize(invalidate);
+    const scrolled = term.onScroll(() => {
+      if (term.buffer.active.viewportY !== term.buffer.active.baseY) invalidate();
+    });
+    const unsubscribePane = useSessionStore.subscribe(() => {
+      if (!isCurrentPane()) invalidate();
+    });
+    const textarea = term.textarea;
+    textarea?.addEventListener("blur", invalidate);
+    textarea?.addEventListener("compositionstart", invalidate);
+    window.addEventListener("blur", invalidate);
 
     // 击键 → B11 危险输入观察（旁路，不消费）→ ghost 前置语义 → trzsz 过滤器 →
     // PTY（传输态库吞键入；空闲透传）
     const onData = term.onData((d) => {
       observeDangerInput(d);
-      if (ghost.handleData(d)) return; // Tab 采纳/Esc 忽略已消费，不进 PTY
+      if (ghost.handleData(d)) return; // Shift+→ 采纳已消费，不进 PTY
       trzsz.processTerminalInput(d);
     });
 
@@ -723,6 +745,13 @@ export const SessionTerminal = memo(function SessionTerminal({ sessionId }: { se
       watchRef.current = null;
       diagnoseGateRef.current?.dispose();
       diagnoseGateRef.current = null;
+      parsed.dispose();
+      resized.dispose();
+      scrolled.dispose();
+      unsubscribePane();
+      textarea?.removeEventListener("blur", invalidate);
+      textarea?.removeEventListener("compositionstart", invalidate);
+      window.removeEventListener("blur", invalidate);
       ghost.dispose();
       ghostRef.current = null;
       trzsz.dispose();
@@ -958,6 +987,7 @@ export const SessionTerminal = memo(function SessionTerminal({ sessionId }: { se
         });
         break;
       case "completion":
+        ghostRef.current?.invalidateInput();
         saveTerminalSettings({
           ...loadTerminalSettings(),
           completionEnabled: !loadTerminalSettings().completionEnabled,

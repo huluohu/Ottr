@@ -428,7 +428,7 @@ describe("智能补全开关（Task 8 B8）", () => {
     expect(line, "提示里带失败原因").toContain("channel closed");
   });
 
-  it("I-3 PTY 纯净性（集成）：ghost 显示时按 Tab——write_session 收 suffix 而非 \\t，打字字节原样透传", async () => {
+  it("OSC 133 命令行中仅 Shift+→ 写入后缀，导航键和 Tab 透传", async () => {
     completionHistory.resetForTests();
     completionHistory.append(5, "docker ps -a");
     useSessionStore.setState({
@@ -452,29 +452,58 @@ describe("智能补全开关（Task 8 B8）", () => {
     const captured = capturedTerms();
     const term = captured[captured.length - 1];
     const text = (b: number[]) => new TextDecoder().decode(Uint8Array.from(b));
-    // 打字：ghost 前置语义透传 → trzsz 空闲透传 → write_session 原样字节
-    await act(async () => {
-      term.input("d");
-      term.input("o");
-      term.input("c");
+    // jsdom 不绘制 xterm 装饰，模拟渲染回调，保留实际 OSC 解析和缓冲。
+    const register = term.registerDecoration.bind(term);
+    vi.spyOn(term, "registerDecoration").mockImplementation((options) => {
+      const deco = register(options);
+      if (deco) {
+        vi.spyOn(deco, "onRender").mockImplementation((cb) => {
+          queueMicrotask(() => cb(document.createElement("div")));
+          return { dispose: vi.fn() };
+        });
+      }
+      return deco;
     });
-    expect(writes.map((w) => text(w.bytes))).toEqual(["d", "o", "c"]);
-    // Tab 语义修订（2026-10-19）：Tab 透传 \t 给 shell 原生前缀补全——
-    // write_session 收原始 \t 字节，历史建议不再整条补上
-    await act(async () => {
-      term.input("\t");
+    if (!term.textarea!.isConnected) term.element!.append(term.textarea!);
+    term.textarea!.focus();
+    const output = (data: string) => new Promise<void>((resolve) => {
+      const parsed = term.onWriteParsed(() => {
+        parsed.dispose();
+        resolve();
+      });
+      term.write(data);
     });
-    expect(writes).toHaveLength(4);
-    expect(text(writes[3].bytes)).toBe("\t");
-    expect(writes[3].id).toBe("pty-b8");
-    // → 才是历史建议的采纳键：write_session 收剩余文本
+    const prompt = async () => {
+      await output("\r\n\x1b]133;A\x07$ ");
+      for (const key of "doc") term.input(key);
+      await output("doc");
+    };
+    const accept = "\x1b[1;2C";
     await act(async () => {
-      // Tab 已清态；重打触发新建议后按 →（ghost 可见时）
+      await prompt();
+      term.input(accept);
+      await prompt();
       term.input("\x1b[C");
+      await prompt();
+      term.input("\t");
+      await prompt();
+      await output("\x1b]133;C\x07");
+      term.input(accept);
+      await prompt();
+      await output("\x1b]133;D;0\x07");
+      term.input(accept);
+      await prompt();
+      term.textarea!.blur();
+      term.textarea!.focus();
+      term.input(accept);
+      await prompt();
+      useSessionStore.setState({ activePane: { "tab-b8": "other" } });
+      term.input(accept);
     });
-    // → 无建议（Tab 后清态）→ 原样透传，不写补全文本
-    expect(writes).toHaveLength(5);
-    expect(text(writes[4].bytes)).toBe("\x1b[C");
+    expect(writes.map((w) => text(w.bytes))).toEqual(
+      ["ker ps -a", "\x1b[C", "\t", accept, accept, accept, accept].flatMap(key => ["d", "o", "c", key]),
+    );
+    expect(writes.every(w => w.id === "pty-b8")).toBe(true);
   });
 });
 

@@ -18,7 +18,7 @@ export class SuggestionView {
 
   constructor(private readonly term: GhostTerm) {}
 
-  /** 当前登记的灰字后缀；没有活装饰 → null。 */
+  /** 实际画出的灰字文本（终端右缘放不下整个候选时是截短后的）；没有活装饰 → null。 */
   get suffix(): string | null {
     return this.current;
   }
@@ -33,12 +33,18 @@ export class SuggestionView {
     this.color = color;
   }
 
-  /** 在第 x 列起展示灰字，占 cells 个单元格（不足则按列截断）。同内容同
-      位置不重建（防闪烁）；cells ≤ 0（终端右缘没有空位）不出。 */
+  /** 在第 x 列起展示灰字，占至多 cells 个单元格。只画放得下的部分（宽字符截在
+      半个字上不画），登记的文本 = 实际画出的文本：没完整显示的候选与完整候选
+      对不上，采纳判定据此拒绝。同内容同位置不重建（防闪烁，按画出的文本比）；
+      首字就放不下不出。 */
   show(suffix: string, x: number, cells: number): void {
-    if (this.current === suffix && this.column === x && this.decoration !== null) return;
+    const shown = clipToCells(suffix, cells);
+    if (shown === "") {
+      this.clear();
+      return;
+    }
+    if (this.current === shown && this.column === x && this.decoration !== null) return;
     this.clear();
-    if (cells <= 0) return;
     try {
       const marker = this.term.registerMarker(0);
       if (!marker) return;
@@ -47,9 +53,8 @@ export class SuggestionView {
         marker.dispose();
         return;
       }
-      const shown = clipToCells(suffix, cells);
       deco.onRender((el) => {
-        if (this.decoration !== deco || !shown) return;
+        if (this.decoration !== deco) return;
         this.isRendered = el.style.display !== "none";
         el.textContent = shown;
         el.classList.add(GHOST_CLASS); // 保留 xterm-decoration 的定位样式
@@ -59,7 +64,7 @@ export class SuggestionView {
       });
       this.decoration = deco;
       this.marker = marker;
-      this.current = suffix;
+      this.current = shown;
       this.column = x;
     } catch {
       this.clear(); // 未 open 的终端（jsdom/竞态）→ 放弃渲染

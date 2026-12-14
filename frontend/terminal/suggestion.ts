@@ -15,7 +15,7 @@
 //   之后，终端现读未必已是最终内容（它们的效果可能还在途）。此时第一个键以现读
 //   为基准，但灰字与采纳都等这个键的回显确认。
 //
-// 安全面：采纳会把文本写进 PTY，写错即误执行。只有「候选已画到屏幕上 + 此刻
+// 安全面：采纳会把文本写进 PTY，写错即误执行。只有「候选完整画到屏幕上 + 此刻
 // 有效性五条全成立（含现读对账）」时 ⇧→ 才被消费，其余一律原样透传。
 import {
   ACCEPT_SEQUENCE,
@@ -171,10 +171,12 @@ export class SuggestionController {
     this.reset();
   }
 
-  /** ⇧→：候选已画到屏幕上且此刻有效才采纳；否则透传，并按不可追踪键转待重读。 */
+  /** ⇧→：候选完整画到屏幕上且此刻有效才采纳；否则透传，并按不可追踪键转待重读。 */
   private accept(): boolean {
     if (!this.reconcile()) this.forgetInput();
     const suffix = this.candidate();
+    // 视图登记的是实际画出的文本：终端右缘放不下整个候选时它被截短，与完整候选
+    // 对不上 → 不可采纳（画出来的才写）
     if (suffix === null || this.view.suffix !== suffix || !this.view.rendered) {
       this.untrack();
       return false;

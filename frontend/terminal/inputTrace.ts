@@ -308,6 +308,8 @@ export class InputTrace {
   private disposables: Array<{ dispose(): void }> = [];
   private keydownCapture: ((e: KeyboardEvent) => void) | null = null;
   private eventListeners: Array<(ev: InputTraceEvent) => void> = [];
+  /** 事件发生日志（at = performance.now）：waitFor 按「上一步开始之后」判定。 */
+  private eventLog: Array<{ event: InputTraceEvent; at: number }> = [];
   private frameDecorationCount = 0;
   private framePending = false;
   /** 当前按键期间装饰是否撤下过（markOnData 重置；代理置位，T3 落定）。 */
@@ -343,6 +345,7 @@ export class InputTrace {
       this.keydownCapture = null;
     }
     this.eventListeners = [];
+    this.eventLog = [];
     registry.delete(this.sessionId);
   }
 
@@ -389,7 +392,16 @@ export class InputTrace {
     };
   }
 
+  /** since 时刻之后是否发生过某事件（驱动 waitFor 判定「本步之后新发生的
+   * 一次」用）：事件到达与 waitFor 步骤开始之间没有订阅竞态——type 回车后
+   * shell 响应快于步骤间隙（intervalMs 余留 + 落盘）时，事件先于 waitFor
+   * 挂上监听就已发生，只查日志不漏判。 */
+  hasEventSince(ev: InputTraceEvent, sinceMs: number): boolean {
+    return this.eventLog.some((r) => r.event === ev && r.at > sinceMs);
+  }
+
   private emit(ev: InputTraceEvent): void {
+    this.eventLog.push({ event: ev, at: performance.now() });
     for (const cb of [...this.eventListeners]) cb(ev);
   }
 

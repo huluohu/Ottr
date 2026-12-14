@@ -96,7 +96,17 @@ export interface DriverResult {
     sessionError: string | null;
   };
   predictionEnabled: boolean;
-  steps: Array<{ index: number; type: string; ok: boolean; note?: string }>;
+  steps: Array<{
+    index: number;
+    type: string;
+    ok: boolean;
+    note?: string;
+    /** 本步开始时刻（performance.now 相对 ms）：waitFor 判定起点 + 时序审计用。 */
+    startedAt?: number;
+    /** waitFor 专用：放行时刻与放行那一瞬的里程碑值（核对 waitFor 等到的是哪次事件）。 */
+    resolvedAt?: number;
+    milestonesAtResolve?: { a1: number | null; c1: number | null; d1: number | null };
+  }>;
   errors: string[];
   /** 目标会话的埋点数据（会话未就绪等致命错误时为 null）。 */
   milestones: ReturnType<InputTrace["export"]>["milestones"] | null;
@@ -210,6 +220,8 @@ const TARGET_READY_TIMEOUT_MS = 600000;
 const TARGET_POLL_INTERVAL_MS = 200;
 // vault 后台初始化等待上限（与 VaultInitGate watchdog 同数量级）。
 const VAULT_READY_WAIT_MS = 30000;
+// 目标会话就绪后等首个提示符的上限：正常 shell 1 秒内起来；给 30 秒容错慢机
+// 与 PTY 偶发卡顿（真机实测见过恢复会话卡 10 秒自愈）。
 /** 合法步骤类型（parseScenario 逐字段校验用）。 */
 const STEP_TYPES: ReadonlySet<string> = new Set([
   "press",
@@ -225,6 +237,7 @@ const STEP_TYPES: ReadonlySet<string> = new Set([
 const DEFAULT_WAIT_TIMEOUT_MS = 10000;
 const DEFAULT_TYPE_INTERVAL_MS = 50;
 const DRIVER_ERROR_BANNER_ID = "ottr-driver-error-banner";
+const FIRST_PROMPT_WAIT_MS = 30000;
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -277,24 +290,17 @@ function ensureLocalSession(target: DriverTarget | undefined): string {
   return "已开本地终端标签";
 }
 
-/** 事件基线：prompt-start/command-done 记里程碑值（新提示符/命令完成会把
- * 里程碑更新为新的时间戳），echo-parsed 记已到 T6 的键数。基线之后的变化
- * 才算「本步开始之后新发生的一次」。 */
-function readBaseline(trace: InputTrace, event: DriverWaitEvent): string | number | null {
-  const snap = trace.export();
-  if (event === "prompt-start") return snap.milestones.a1;
-  if (event === "command-done") return snap.milestones.d1;
-  return snap.keystrokes.filter((k) => k.t6 !== null).length;
-}
-
-/** 等待埋点事件：只等本步开始之后新发生的一次（先订阅事件流、后记基线——
- * 订阅前已发生的变化由基线对比兜底，订阅后发生的由事件流直接收）。不能只看
- * 里程碑非空就放行：waitFor 第一次之后里程碑恒非空，第二条命令起全是空等
- * （真机实证：步骤 3 的 waitFor 没等，首键 t0 早于新 A1，灰字登记后被撤）。 */
+/** 等待埋点事件：只认 sinceMs 时刻之后新发生的一次。waitFor 的 since 是
+ * 上一步（触发它的步骤）开始时刻——事件日志带时间戳，按时间过滤就没有
+ * 挂监听与记基线的竞态：type 回车后 shell 响应快于步骤间隙（intervalMs
+ * 余留 + 落盘）时，事件先于 waitFor 挂上监听就已发生，基线对比会错过
+ * （真机实证：两命令场景 waitFor 超时），按日志时间判定不漏。订阅前已
+ * 发生的查日志，订阅后发生的由事件流收。 */
 export async function waitForTraceEvent(
   trace: InputTrace,
   event: DriverWaitEvent,
   timeoutMs: number,
+  sinceMs = 0,
 ): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   await new Promise<void>((resolve, reject) => {
@@ -308,18 +314,17 @@ export async function waitForTraceEvent(
       clearInterval(timer);
       outcome();
     };
-    off = trace.onEvent((ev) => {
-      if (ev === event) finish(resolve);
+    off = trace.onEvent(() => {
+      if (!trace.hasEventSince(event, sinceMs)) return;
+      finish(resolve);
     });
-    const baseline = readBaseline(trace, event);
-    const changed = (): boolean => readBaseline(trace, event) !== baseline;
-    if (changed()) return finish(resolve);
+    if (trace.hasEventSince(event, sinceMs)) return finish(resolve);
     timer = setInterval(() => {
       if (Date.now() > deadline) {
         finish(() => reject(new Error(`waitFor ${event} 超时（${timeoutMs}ms）`)));
         return;
       }
-      if (changed()) finish(resolve);
+      if (trace.hasEventSince(event, sinceMs)) finish(resolve);
     }, TARGET_POLL_INTERVAL_MS);
   });
 }
@@ -333,10 +338,12 @@ function setPredictionEnabled(trace: InputTrace | null, value: PredictionToggle)
   return next;
 }
 
-/** 执行单个步骤；返回步骤说明（进结果 steps）。 */
+/** 执行单个步骤；返回步骤说明（进结果 steps）。waitSinceMs 是 waitFor 的
+ * 判定起点（上一步开始时刻，见 waitForTraceEvent）。 */
 async function runStep(
   step: DriverStep,
   ctx: { trace: InputTrace | null; handle: DriverTermHandle; target: DriverTarget | undefined },
+  waitSinceMs = 0,
 ): Promise<string> {
   switch (step.type) {
     case "press": {
@@ -361,7 +368,7 @@ async function runStep(
       return `wait ${step.ms}ms`;
     case "waitFor":
       if (!ctx.trace) throw new Error("waitFor 需要埋点实例（目标会话未装配）");
-      await waitForTraceEvent(ctx.trace, step.event, step.timeoutMs ?? DEFAULT_WAIT_TIMEOUT_MS);
+      await waitForTraceEvent(ctx.trace, step.event, step.timeoutMs ?? DEFAULT_WAIT_TIMEOUT_MS, waitSinceMs);
       return `waitFor ${step.event}`;
     case "capture": {
       if (!ctx.trace) throw new Error("capture 需要埋点实例（目标会话未装配）");
@@ -494,6 +501,10 @@ export async function bootDriver(): Promise<void> {
     return;
   }
   const trace = InputTrace.forSession(targetId);
+  if (!trace) {
+    await failFast(result, `目标会话（${targetId}）未装配埋点实例`);
+    return;
+  }
   result.env.cols = handle.term.cols;
   result.env.rows = handle.term.rows;
   const noteSessionState = (): void => {
@@ -503,43 +514,69 @@ export async function bootDriver(): Promise<void> {
   };
   noteSessionState();
 
+  // 目标会话就绪后、跑第一步前先等首个提示符（OSC 133 A）：PTY 卡住时首条
+  // 命令会敲在 shell 起来之前、堆积到恢复才一起执行（真机实测：卡 10 秒）。
+  // since=0：恢复会话启动时已发过的初始提示符也算数。
+  try {
+    await waitForTraceEvent(trace, "prompt-start", FIRST_PROMPT_WAIT_MS, 0);
+  } catch (e) {
+    await failFast(result, `等待目标会话首个提示符失败（shell 未就绪？）：${String(e)}`);
+    return;
+  }
+
   let predictionNow = loadTerminalSettings().completionEnabled;
   try {
+    let prevStepStartedAt = 0;
     for (let i = 0; i < scenario.steps.length; i++) {
       const step = scenario.steps[i];
       const ctx = { trace, handle, target: scenario.target };
+      const stepStartedAt = performance.now();
+      // waitFor 只认「上一步开始之后」新发生的一次：上一步开始时刻做判定
+      // 起点，事件日志按时间过滤（步骤间隙不会错过已触发的事件）。
+      const note = await runStep(step, ctx, prevStepStartedAt);
+      const record: (typeof result.steps)[number] = {
+        index: i,
+        type: step.type,
+        ok: true,
+        note,
+        startedAt: stepStartedAt,
+      };
+      if (step.type === "waitFor") {
+        record.resolvedAt = performance.now();
+        const m = trace?.export().milestones ?? null;
+        if (m) record.milestonesAtResolve = { a1: m.a1, c1: m.c1, d1: m.d1 };
+      }
       // capture 步骤的 ghost 文本驱动层现取（灰字内容在 trace 代理里）。
       if (step.type === "capture") {
-        const note = await runStep(step, ctx);
         const cap = trace?.captures[trace.captures.length - 1];
         if (cap) cap.ghost = currentGhostOf(trace);
-        result.steps.push({ index: i, type: step.type, ok: true, note });
-      } else {
-        const note = await runStep(step, ctx);
-        result.steps.push({ index: i, type: step.type, ok: true, note });
       }
+      result.steps.push(record);
       predictionNow = loadTerminalSettings().completionEnabled;
       result.predictionEnabled = predictionNow;
       noteSessionState();
-      result.milestones = trace?.export().milestones ?? null;
-      result.keystrokes = trace?.export().keystrokes ?? null;
-      result.renders = trace?.export().renders ?? null;
-      result.decorationFrames = trace?.export().decorationFrames ?? null;
-      result.captures = trace?.export().captures ?? null;
-      result.summary = trace ? summarizeKeystrokeLatencies(trace.keystrokes) : null;
+      const snap = trace?.export();
+      result.milestones = snap?.milestones ?? null;
+      result.keystrokes = snap?.keystrokes ?? null;
+      result.renders = snap?.renders ?? null;
+      result.decorationFrames = snap?.decorationFrames ?? null;
+      result.captures = snap?.captures ?? null;
+      result.summary = snap ? summarizeKeystrokeLatencies(snap.keystrokes) : null;
       // 每步之后落一次盘（异常退出保留到最后一次落盘）。
       await writeResult(result);
+      prevStepStartedAt = stepStartedAt;
     }
   } catch (e) {
     // 步骤错误统一经 failFast 记录（里面 push errors）——这里不再重复 push，
     // 否则结果 JSON 里同一条错误出现两次（真机实测发现）。
     result.predictionEnabled = predictionNow;
-    result.milestones = trace?.export().milestones ?? null;
-    result.keystrokes = trace?.export().keystrokes ?? null;
-    result.renders = trace?.export().renders ?? null;
-    result.decorationFrames = trace?.export().decorationFrames ?? null;
-    result.captures = trace?.export().captures ?? null;
-    result.summary = trace ? summarizeKeystrokeLatencies(trace.keystrokes) : null;
+    const snap = trace?.export();
+    result.milestones = snap?.milestones ?? null;
+    result.keystrokes = snap?.keystrokes ?? null;
+    result.renders = snap?.renders ?? null;
+    result.decorationFrames = snap?.decorationFrames ?? null;
+    result.captures = snap?.captures ?? null;
+    result.summary = snap ? summarizeKeystrokeLatencies(snap.keystrokes) : null;
     await failFast(result, `步骤执行失败：${String(e)}`);
     return;
   }

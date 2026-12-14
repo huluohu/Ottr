@@ -161,18 +161,28 @@ describe("驱动标记", () => {
 });
 
 describe("waitForTraceEvent", () => {
-  it("只等本步开始之后新发生的一次：已发生的里程碑不放过（两条命令中间的 waitFor 不空等）", async () => {
+  it("只认 since 之后新发生的一次：since 之前已发生的里程碑不放过（两条命令中间的 waitFor 不空等）", async () => {
     const trace = newTrace();
     trace.notePromptStart(); // 上一条命令的 A1 已发生
     const timeline: string[] = [];
-    const waiting = waitForTraceEvent(trace, "prompt-start", 2000).then(() =>
+    const waiting = waitForTraceEvent(trace, "prompt-start", 2000, performance.now() + 5).then(() =>
       timeline.push("resolved"),
     );
     await new Promise((resolve) => setTimeout(resolve, 30));
-    expect(timeline).toEqual([]); // 旧的 A1 不算数：还在等
-    trace.notePromptStart(); // 第二条命令的新 A1：此刻才放行（后续步骤的 t0 必然晚于新 A1）
+    expect(timeline).toEqual([]); // since（现在 +5ms）之前的 A1 不算数：还在等
+    trace.notePromptStart(); // 新 A1（at > since）：此刻才放行
     await waiting;
     expect(timeline).toEqual(["resolved"]);
+    trace.dispose();
+  });
+
+  it("type 回车后 shell 响应快于步骤间隙：waitFor 挂上监听前事件已发生也要放行", async () => {
+    const trace = newTrace();
+    const typeStartedAt = performance.now();
+    trace.notePromptStart(); // shell 响应快：A 在 type 期间到达（waitFor 还没开始等）
+    // since = type 开始时刻 → 已发生的 A 在 since 之后 → 不空等，立即放行。
+    // 基线对比写法在这里会错过（基线读到的是 A 之后的里程碑值，干等到超时）。
+    await waitForTraceEvent(trace, "prompt-start", 2000, typeStartedAt);
     trace.dispose();
   });
 });

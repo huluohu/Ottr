@@ -13,7 +13,7 @@
 // P1 口径（牛马头子 2026-12-14 已定）：不动 completion.ts，检索耗时用
 // T3 − T1 近似（预测在按键路径上同步耗时的上限），P1 字段保留、恒记空；
 // 基线里 T3 − T1 的 P95 超过 1 毫秒再补钩子。
-import type { GhostDecoration, GhostDecorationOptions, GhostMarker, GhostTerm } from "./completion";
+import { ACCEPT_SEQUENCE, type GhostDecoration, type GhostDecorationOptions, type GhostMarker, type GhostTerm } from "./completion";
 
 // ---------------------------------------------------------------------------
 // 类型
@@ -79,7 +79,7 @@ export interface KeystrokeRecord {
 }
 
 /** 候选变化标记：appeared = 本次按键期间登记了装饰；cleared = 撤下了装饰；
- * accepted = 本次按键采纳了候选（→ 被消费）。 */
+ * accepted = 本次按键采纳了候选（⇧→ 被消费）。 */
 export interface KeystrokeCandidate {
   appeared: boolean;
   cleared: boolean;
@@ -177,7 +177,6 @@ export type InputTraceEvent = "prompt-start" | "command-done" | "echo-parsed";
 // ---------------------------------------------------------------------------
 
 const ESC_KEY = "\x1b";
-const RIGHT_ARROW = "\x1b[C";
 const TAB_KEY = "\t";
 const BACKSPACE_KEY = "\x7f";
 const ALT_BACKSPACE_KEY = "\b";
@@ -212,7 +211,7 @@ export function isPrintableData(data: string): boolean {
 
 /** 按键分类：可打印字符、退格、光标移动（含其余控制序列）、Tab、回车、
  * Esc；多字符/未知序列归 other。采纳（accept）不在此判——它取决于
- * 「候选可见时 → 被消费」的运行时事实，由 markGhostConsumed 覆写。 */
+ * 「候选可见时 ⇧→ 被消费」的运行时事实，由 markGhostConsumed 覆写。 */
 export function classifyKeyData(data: string): InputTraceKeyCategory {
   if (data === TAB_KEY) return "tab";
   if (data === ESC_KEY) return "esc";
@@ -457,19 +456,15 @@ export class InputTrace {
     r.candidate.cleared = this.decorationClearedInKey;
   }
 
-  /** T3 + 消费判定（handleData 返回 true 的路径）：Esc 吞掉 = 撤下候选；
-   * → 采纳 = accept 类别 + 记候选文本。 */
+  /** T3 + 采纳判定（handleData 返回 true 的路径，只在 ⇧→ 采纳成功时被调）：
+   * accept 类别 + 记候选文本。Esc 不被灰字层消费，不会走到这里。 */
   markGhostConsumed(data: string): void {
     const now = performance.now();
     const r = this.currentKey();
     if (!r) return;
     r.t3 = now;
     r.candidate.cleared = this.decorationClearedInKey;
-    if (data === ESC_KEY) {
-      r.category = "esc";
-      return;
-    }
-    if (data === RIGHT_ARROW) {
+    if (data === ACCEPT_SEQUENCE) {
       r.category = "accept";
       r.candidate.accepted = true;
       r.candidate.suffix = this.activeGhostText;

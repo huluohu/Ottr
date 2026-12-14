@@ -418,7 +418,7 @@
     "restoredHint": "Le schede della sessione precedente sono state ripristinate (non connesse). Premi Invio, fai doppio clic su un host nella barra laterale o clicca Connetti per iniziare.",
     "notConnected": "Non connesso",
     "copyOnSelect": "Copia alla selezione",
-    "completion": "Suggerimenti di input (Tab accetta)",
+    "completion": "Suggerimenti di input (Shift+→ accetta)",
     "searchPlaceholder": "Cerca nel terminale…",
     "searchPrev": "Precedente",
     "searchNext": "Successivo",

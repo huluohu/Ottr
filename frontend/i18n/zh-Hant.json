@@ -417,7 +417,7 @@
     "restoredHint": "已恢復上次退出時的標籤（未連接）。按回車、雙擊左側主機，或點「連接」開始會話。",
     "notConnected": "未連接",
     "copyOnSelect": "選擇即複製",
-    "completion": "輸入補全建議（Tab 採納）",
+    "completion": "輸入補全建議（Shift+→ 採納）",
     "searchPlaceholder": "搜尋終端內容…",
     "searchPrev": "上一個",
     "searchNext": "下一個",

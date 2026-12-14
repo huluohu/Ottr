@@ -418,7 +418,7 @@
     "restoredHint": "이전 세션의 탭이 복원되었습니다(연결 안 됨). Enter를 누르거나 사이드바의 호스트를 더블클릭하거나 연결을 클릭해 시작하세요.",
     "notConnected": "연결 안 됨",
     "copyOnSelect": "선택 시 복사",
-    "completion": "입력 제안 (Tab으로 수락)",
+    "completion": "입력 제안 (Shift+→으로 수락)",
     "searchPlaceholder": "터미널 검색…",
     "searchPrev": "이전",
     "searchNext": "다음",

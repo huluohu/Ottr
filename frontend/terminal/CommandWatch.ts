@@ -112,6 +112,8 @@ export function createCommandWatch(
   term: MinimalTerm,
   handlers: {
     onPromptStart?: () => void;
+    /** 每个 D 都结束编辑，包括被历史记录忽略的启动状态。 */
+    onCommandBoundary?: () => void;
     onCommandEnd?: (command: string) => void;
     onCommandDone: (ev: CommandDoneEvent) => void;
     /** 全量命令完成（Task 15 历史入库；含 exit 0 与退出码缺失）。 */
@@ -150,6 +152,7 @@ export function createCommandWatch(
       return false;
     }
     if (/^D(?:;|$)/.test(data)) {
+      handlers.onCommandBoundary?.();
       // 本 watch 的**第一个** D = shell 启动状态报告（precmd 报 rc 初始化的
       // $?；用户 rc 以失败尾命令收尾时 = 1），不是用户命令的结束——不当命令
       // 边界消费（否则每次打开本地终端即弹「exit 1」诊断，2026-10-21 用户

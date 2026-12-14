@@ -428,7 +428,7 @@ describe("智能补全开关（Task 8 B8）", () => {
     expect(line, "提示里带失败原因").toContain("channel closed");
   });
 
-  it("I-3 PTY 纯净性（集成）：ghost 显示时按 Tab——write_session 收 suffix 而非 \\t，打字字节原样透传", async () => {
+  it("OSC 133 命令行中仅 Shift+→ 写入后缀；Tab 补全、失焦、输入法组字、切走 pane 后继续打字建议照常出", async () => {
     completionHistory.resetForTests();
     completionHistory.append(5, "docker ps -a");
     useSessionStore.setState({
@@ -452,29 +452,91 @@ describe("智能补全开关（Task 8 B8）", () => {
     const captured = capturedTerms();
     const term = captured[captured.length - 1];
     const text = (b: number[]) => new TextDecoder().decode(Uint8Array.from(b));
-    // 打字：ghost 前置语义透传 → trzsz 空闲透传 → write_session 原样字节
-    await act(async () => {
-      term.input("d");
-      term.input("o");
-      term.input("c");
+    // jsdom 不绘制 xterm 装饰，模拟渲染回调，保留实际 OSC 解析和缓冲。
+    const register = term.registerDecoration.bind(term);
+    vi.spyOn(term, "registerDecoration").mockImplementation((options) => {
+      const deco = register(options);
+      if (deco) {
+        vi.spyOn(deco, "onRender").mockImplementation((cb) => {
+          queueMicrotask(() => cb(document.createElement("div")));
+          return { dispose: vi.fn() };
+        });
+      }
+      return deco;
     });
-    expect(writes.map((w) => text(w.bytes))).toEqual(["d", "o", "c"]);
-    // Tab 语义修订（2026-10-19）：Tab 透传 \t 给 shell 原生前缀补全——
-    // write_session 收原始 \t 字节，历史建议不再整条补上
-    await act(async () => {
-      term.input("\t");
+    if (!term.textarea!.isConnected) term.element!.append(term.textarea!);
+    term.textarea!.focus();
+    const output = (data: string) => new Promise<void>((resolve) => {
+      const parsed = term.onWriteParsed(() => {
+        parsed.dispose();
+        resolve();
+      });
+      term.write(data);
     });
-    expect(writes).toHaveLength(4);
-    expect(text(writes[3].bytes)).toBe("\t");
-    expect(writes[3].id).toBe("pty-b8");
-    // → 才是历史建议的采纳键：write_session 收剩余文本
+    const prompt = async () => {
+      await output("\r\n\x1b]133;A\x07$ ");
+      for (const key of "doc") term.input(key);
+      await output("doc");
+    };
+    const accept = "\x1b[1;2C";
+    // 暂时性中断只撤下灰字：没有新回显 ⇧→ 不采纳；跟踪状态保留，继续打字 k 后
+    // 新回显让建议重新出，可采纳剩余文本。
+    const interrupts: Array<() => void> = [
+      () => {
+        term.textarea!.blur();
+        term.textarea!.focus();
+      },
+      () => {
+        term.textarea!.dispatchEvent(new CompositionEvent("compositionstart"));
+      },
+      () => {
+        useSessionStore.setState({ activePane: { "tab-b8": "other" } });
+        useSessionStore.setState({ activePane: { "tab-b8": "tab-b8" } });
+      },
+    ];
     await act(async () => {
-      // Tab 已清态；重打触发新建议后按 →（ghost 可见时）
+      await prompt();
+      term.input(accept);
+      await prompt();
       term.input("\x1b[C");
+      await prompt();
+      term.input("\t");
+      await output("ker"); // Tab 补全回显
+      term.input(" ");
+      await output(" ");
+      term.input(accept);
+      await prompt();
+      await output("\x1b]133;C\x07");
+      term.input(accept);
+      await prompt();
+      await output("\x1b]133;D;0\x07");
+      term.input(accept);
+      for (const interrupt of interrupts) {
+        await prompt();
+        interrupt();
+        term.input(accept);
+        await prompt();
+        interrupt();
+        term.input("k");
+        await output("k");
+        term.input(accept);
+      }
+      await prompt();
+      useSessionStore.setState({ activePane: { "tab-b8": "other" } });
+      term.input(accept);
     });
-    // → 无建议（Tab 后清态）→ 原样透传，不写补全文本
-    expect(writes).toHaveLength(5);
-    expect(text(writes[4].bytes)).toBe("\x1b[C");
+    const doc = ["d", "o", "c"];
+    const interrupted = [...doc, accept, ...doc, "k", "er ps -a"];
+    expect(writes.map((w) => text(w.bytes))).toEqual([
+      ...doc, "ker ps -a",
+      ...doc, "\x1b[C",
+      ...doc, "\t", " ", "ps -a",
+      ...doc, accept,
+      ...doc, accept,
+      ...interrupted, ...interrupted, ...interrupted,
+      ...doc, accept,
+    ]);
+    expect(writes.every(w => w.id === "pty-b8")).toBe(true);
   });
 });
 

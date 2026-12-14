@@ -24,7 +24,7 @@
 // 拖拽文件 → 询问「trz 上传 / 插入路径」（TrzszDropDialog）。
 //
 // 智能补全（Phase 2 Task 8，B8）：fish 风格 ghost text——GhostController 挂在
-// onData **前置位**（先于 trzsz）：有 ghost 时 Tab 拦截采纳（补全剩余文本走
+// onData **前置位**（先于 trzsz）：有效建议用 Shift+→ 采纳（补全剩余文本走
 // writeToSession 同一出口）、Esc 忽略；无 ghost 一切透传 shell。渲染是 xterm
 // decoration 纯视觉层（PTY 零污染）；建议来源 = 历史缓存（history/cache.ts，
 // history_search 空 query 复用 + onCommandFinished 增量）+ 内置命令表
@@ -249,6 +249,7 @@ export const SessionTerminal = memo(function SessionTerminal({ sessionId }: { se
       const term = termRef.current;
       if (!term) return;
       const s = loadTerminalSettings();
+      if (!s.completionEnabled) ghostRef.current?.invalidateInput();
       term.options.fontFamily = s.fontFamily ?? DEFAULT_TERMINAL_FONT_FAMILY;
       term.options.fontSize = s.fontSize ?? 13;
       term.options.screenReaderMode = s.screenReaderMode;
@@ -340,7 +341,7 @@ export const SessionTerminal = memo(function SessionTerminal({ sessionId }: { se
     applyTermTheme(term, paletteKey);
     // trzsz 过滤器（B10 下半）：先于 sink 装配——PTY 出口与击键都经它中转。
     // write_session 沿用原 onData 体（rustId 实时读 store；重连自动跟随）。
-    // 击键出口单点化：trzsz 透传与 ghost Tab 采纳共用同一写入闭包。
+    // 击键出口单点化：trzsz 透传与 ghost 采纳共用同一写入闭包。
     // 中断记账：命令执行期间用户发过 \x03（Ctrl+C）= 主动取消——sudo 场景以
     // exit 1 退出、普通命令报 130，单看退出码都不全；击键是本质信号。
     // （interruptedRef 声明在组件顶层；A 边界 onPromptStart 清零。）
@@ -531,13 +532,15 @@ export const SessionTerminal = memo(function SessionTerminal({ sessionId }: { se
         // B8：新提示符 = 旧输入行消失，ghost 全量清态；中断标记随新命令清零
         onPromptStart: () => {
           trace?.notePromptStart(); // A1（测量构建专用）
-          ghostRef.current?.reset();
+          ghostRef.current?.promptStart();
           interruptedRef.current = false;
         },
-        // C1：命令开始标记（测量构建专用；现有行为无消费，埋点只记时刻）
+        // C1：命令开始标记（测量构建专用，埋点只记时刻）
         onCommandEnd: () => {
           trace?.noteCommandStart();
+          ghostRef.current?.reset(); // 命令已执行：输入行消失，灰字清态
         },
+        onCommandBoundary: () => ghostRef.current?.reset(),
         onCommandDone: ({ exitCode, command, hasOutput }) => {
           const session = useSessionStore
             .getState()
@@ -583,10 +586,18 @@ export const SessionTerminal = memo(function SessionTerminal({ sessionId }: { se
     }
 
     // B8 智能补全（fish 风格 ghost text）：decoration 视觉层 + onData 前置按键
-    // 语义（有 ghost 拦 Tab 采纳/Esc 忽略/打字刷新）；采纳写入走 writeToSession
+    // 语义（Shift+→ 采纳，其余按键透传）；采纳写入走 writeToSession
     // 同一出口。挂起面（I-2）：设置关或 trzsz 传输态 → enabled()=false →
     // handleData 全透传零渲染（Tab 归 trzsz 管辖，采纳不旁路传输态拦截）。
     // alt buffer（C-1）在控制器内判 buffer.active.type。
+    const isCurrentPane = () => {
+      const { activeId, activePane } = useSessionStore.getState();
+      return activeId != null && (activePane[activeId] ?? activeId) === sessionId;
+    };
+    // 测量构建口径：测量没人在场，驱动直接往终端派发按键、不经过系统窗口焦点，
+    // 焦点两条跳过（不跳过则灰字测量全测不到）；非测量构建行为不变。
+    const focused = () =>
+      INPUT_TRACE_ENABLED || (document.hasFocus() && document.activeElement === term.textarea);
     const ghost = new GhostController(
       // 测量构建用 GhostTerm 代理（P2/P3/P5、装饰帧计数、灰字文本抓取）；
       // 代理只包 registerMarker/registerDecoration，buffer/cols 透传，行为零变化。
@@ -601,6 +612,8 @@ export const SessionTerminal = memo(function SessionTerminal({ sessionId }: { se
             : { hostHistory: [], globalHistory: [] };
         },
         enabled: () =>
+          isCurrentPane() && focused() &&
+          useSessionStore.getState().sessions.some(s => s.id === sessionId && s.status === "connected" && s.rustId) &&
           loadTerminalSettings().completionEnabled && !trzsz.isTransferring(),
         onAccept: writeToSession,
       },
@@ -609,6 +622,23 @@ export const SessionTerminal = memo(function SessionTerminal({ sessionId }: { se
       resolveTerminalTheme(paletteKey, useTerminalThemeStore.getState()).brightBlack ?? "#808080",
     ); // 语义令牌：ANSI 注释灰（跟随当前终端配色，非固定品牌值）
     ghostRef.current = ghost;
+    const parsed = term.onWriteParsed(() => ghost.refresh());
+    // 尺寸变化、滚离底部：锚点所在行不再可信 → 清态，等下一个提示符
+    const invalidate = () => ghost.invalidateInput();
+    const resized = term.onResize(invalidate);
+    const scrolled = term.onScroll(() => {
+      if (term.buffer.active.viewportY !== term.buffer.active.baseY) invalidate();
+    });
+    // 失焦、切走 pane、输入法开始组字：只撤下灰字，跟踪状态保留——回到本
+    // 终端继续打字时建议照常出
+    const suspend = () => ghost.suspend();
+    const unsubscribePane = useSessionStore.subscribe(() => {
+      if (!isCurrentPane()) suspend();
+    });
+    const textarea = term.textarea;
+    textarea?.addEventListener("blur", suspend);
+    textarea?.addEventListener("compositionstart", suspend);
+    window.addEventListener("blur", suspend);
 
     // 击键 → B11 危险输入观察（旁路，不消费）→ ghost 前置语义 → trzsz 过滤器 →
     // PTY（传输态库吞键入；空闲透传）
@@ -617,8 +647,8 @@ export const SessionTerminal = memo(function SessionTerminal({ sessionId }: { se
       observeDangerInput(d);
       trace?.markAfterDanger(); // T2：规则扫描结束（测量构建专用）
       if (ghost.handleData(d)) {
-        trace?.markGhostConsumed(d); // T3 + Esc 吞掉 / → 采纳判定
-        return; // Tab 采纳/Esc 忽略已消费，不进 PTY
+        trace?.markGhostConsumed(d); // T3 + ⇧→ 采纳判定
+        return; // Shift+→ 采纳已消费，不进 PTY
       }
       trace?.markAfterGhost(); // T3：灰字前置处理返回（测量构建专用）
       trzsz.processTerminalInput(d);
@@ -759,6 +789,13 @@ export const SessionTerminal = memo(function SessionTerminal({ sessionId }: { se
       watchRef.current = null;
       diagnoseGateRef.current?.dispose();
       diagnoseGateRef.current = null;
+      parsed.dispose();
+      resized.dispose();
+      scrolled.dispose();
+      unsubscribePane();
+      textarea?.removeEventListener("blur", suspend);
+      textarea?.removeEventListener("compositionstart", suspend);
+      window.removeEventListener("blur", suspend);
       ghost.dispose();
       ghostRef.current = null;
       trzsz.dispose();
@@ -1000,6 +1037,7 @@ export const SessionTerminal = memo(function SessionTerminal({ sessionId }: { se
         });
         break;
       case "completion":
+        ghostRef.current?.invalidateInput();
         saveTerminalSettings({
           ...loadTerminalSettings(),
           completionEnabled: !loadTerminalSettings().completionEnabled,

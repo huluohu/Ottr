@@ -52,6 +52,10 @@ const BACKSPACE = "\x7f";
 const CTRL_H = "\b";
 /** 单字符可打印键的 UTF-16 码元上限（增补平面字符是一对代理项）。 */
 const MAX_KEY_UNITS = 2;
+/** 光标右边算「有内容」的字符：空格以外的任一字符。空单元格经 translateToString 读作
+    空格，被写上的空格字符与它分不开、看起来也一样，都算空白；不换行空格、全角空格
+    这类其余空白是实实在在占着格子的字符，不算空白。 */
+const NON_BLANK = /[^ ]/;
 
 /** 候选控制器：onData 前置的按键语义 + 回显对账 + 有效性判定。 */
 export class SuggestionController {
@@ -288,7 +292,7 @@ export class SuggestionController {
   /** 有效性判定（五条按序）+ 检索：此刻该展示的灰字后缀；任一条不成立 → null。
       1 功能开关、历史就绪、焦点在位、主缓冲、非组字中；2 在命令行；3 锚点存在、
       光标在锚点行且不早于锚点列；4 对账成立（待重读、退格在途不出）；5 光标
-      右侧到行尾无非空白内容（行中不出）。 */
+      右侧到行尾无非空白内容（行中不出；空单元格与被写上的空格字符都算空白）。 */
   private candidate(): string | null {
     const buf = this.term.buffer.active;
     const anchor = this.state.anchor;
@@ -302,7 +306,10 @@ export class SuggestionController {
     }
     const line = buf.getLine(anchor.row);
     if (!line) return null;
-    if (line.translateToString(true).length > lineTextUpToColumn(line, buf.cursorX).length) return null;
+    // 只看光标右边到行尾（translateToString(true) 已裁掉没有内容的格子）：zsh 把行改短
+    // （退格、Ctrl-W/U/K）是用空格字符盖掉旧字，这些格子算有内容、留在光标右边。
+    const typed = lineTextUpToColumn(line, buf.cursorX);
+    if (NON_BLANK.test(line.translateToString(true).slice(typed.length))) return null;
     const input = this.input();
     return suggest({ line: input, cursor: input.length }, this.hooks.sources())?.suffix ?? null;
   }

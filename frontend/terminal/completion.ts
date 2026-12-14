@@ -1,4 +1,13 @@
 // suggest 只查询候选。GhostController 等待命令行回显，只有 Shift+→ 可写入建议后缀。
+//
+// 跟踪模型的动机：
+// * 从提示符起点记锚点与输入：建议只对当前这条输入行有意义。记下提示符文本和
+//   逐键累积的输入，才能随时拿终端缓冲对账，而不是猜光标左边是什么。
+// * 采纳前现读核对：记的账可能与终端不一致（Tab 补全、粘贴、shell 改写）。采纳
+//   会把文本写进 PTY，写错即误执行——只有缓冲里的行等于「提示符 + 已记输入」
+//   且光标右侧无非空白时才写。
+// * 待重读：Tab、粘贴、方向键这类自转发键改了输入行，无法逐键追踪。不清态，
+//   只标记待重读，下一个可打印键到来时从缓冲把整行读回来，继续出建议。
 // ---------------------------------------------------------------------------
 // 纯引擎
 // ---------------------------------------------------------------------------
@@ -346,15 +355,22 @@ export class GhostController {
   }
 
   /** onData 前置按键语义，返回 true = 已消费（采纳），否则原样透传。只跟踪 A
-      之后锚点所在行上的编辑：可打印键与退格逐键记账；Tab、粘贴、方向键等改了
-      输入行而无法逐键追踪的键转为待重读。无法跟踪时等下一个 A。 */
+      之后锚点所在行上的编辑：可打印键、采纳的文本与退格逐键记账；Tab、粘贴、
+      方向键等改了输入行而无法逐键追踪的键转为待重读。无法跟踪时等下一个 A。 */
   handleData(data: string): boolean {
     if (!this.atPrompt) return false;
     if (data === ACCEPT_SEQUENCE) {
       const accepted = this.rendered && this.suffix && this.currentSuffix() === this.suffix
         ? this.suffix : null;
-      this.reset();
-      if (!accepted) return false;
+      if (!accepted) {
+        this.reset(); // 核对不过：清态，等下一个提示符
+        return false;
+      }
+      // 采纳文本并入已记输入，锚点与跟踪保留：同一行继续打字照常出新建议。
+      // 只撤灰字；并入后超长则清态
+      this.clearDecoration();
+      this.input += accepted;
+      if (this.input.length > MAX_INPUT_CHARS) this.reset();
       this.hooks.onAccept(accepted);
       return true;
     }

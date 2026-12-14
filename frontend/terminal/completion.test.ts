@@ -283,8 +283,8 @@ describe("GhostController：渲染与按键语义", () => {
 
   const accept = "\x1b[1;2C";
 
-  function visible() {
-    const state = setup();
+  function visible(host: string[] = ["docker ps -a"]) {
+    const state = setup(host);
     const { controller, term } = state;
     type(controller, [..."doc"]);
     echo(term, "doc");
@@ -323,6 +323,41 @@ describe("GhostController：渲染与按键语义", () => {
     expect(onAccept).toHaveBeenCalledTimes(1);
     expect(onAccept).toHaveBeenCalledWith("ker ps -a");
     expect(liveDecorations(term)).toHaveLength(0);
+  });
+
+  // 采纳不清态：采纳文本并入已记输入、锚点保留。回显到达前缓冲比已记输入短，
+  // 现有对账自然不出灰字、不能采纳；回显到齐对账通过，按整行出新建议。
+  it("采纳后回显到达，按整行出新建议", () => {
+    const { term, controller, onAccept } = visible([
+      "docker ps -a",
+      "docker ps -a --filter status=exited",
+    ]);
+    expect(controller.handleData(accept)).toBe(true);
+    expect(onAccept).toHaveBeenCalledWith("ker ps -a");
+    expect(liveDecorations(term)).toHaveLength(0); // 只撤灰字，跟踪保留
+    echo(term, "docker ps -a");
+    controller.refresh();
+    expect(shownGhost(term)).toBe(" --filter status=exited");
+  });
+
+  it("采纳后回显到达前再按 Shift+→：原样透传，不二次写入", () => {
+    const { controller, onAccept } = visible();
+    expect(controller.handleData(accept)).toBe(true);
+    expect(controller.handleData(accept)).toBe(false);
+    expect(onAccept).toHaveBeenCalledTimes(1);
+  });
+
+  it("采纳后回显到达前继续打字，回显后照常出建议", () => {
+    const { term, controller, onAccept } = visible(["docker ps -a", "docker ps -al --latest"]);
+    expect(controller.handleData(accept)).toBe(true);
+    controller.refresh();
+    expect(liveDecorations(term)).toHaveLength(0); // 回显未到：不出灰字
+    expect(type(controller, ["l"])).toEqual(["l"]);
+    echo(term, "docker ps -al"); // 采纳的后缀与补打的字符一并回显
+    controller.refresh();
+    expect(shownGhost(term)).toBe(" --latest");
+    expect(controller.handleData(accept)).toBe(true);
+    expect(onAccept).toHaveBeenLastCalledWith(" --latest");
   });
 
   it.each(["\t", "\r", "\x1b", "\x1b[1;5C", "\x1b[1;3C", "\x01", "\x1b[A", "paste"])(

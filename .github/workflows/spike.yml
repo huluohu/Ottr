@@ -571,6 +571,213 @@ jobs:
           echo "===== end of temp-diag A ====="
           exit 0
 
+      # 失败 C：spawns_real_process_lists_tools_and_calls_tool 间歇在某一请求上等满
+      # 10 秒。C1 直接给 mock 模式的测试二进制喂三条请求，看它写到 stdout 的原始
+      # 字节（三种拉起方式）；C2 把这个测试二进制带留存开关反复跑（测试文件里的
+      # OTTR_TEST_MCP_TRACE_DIR：子进程 stdout 逐块落盘、超时时记卡在哪步与死因），
+      # C3 不带开关反复跑。都记失败率，失败时打出测试输出与进程树首末两次采样。
+      # 只取数据，不影响 job 结论。
+      - name: "[temp-diag] Failure C: MCP process test timeout"
+        if: always()
+        continue-on-error: true
+        run: |
+          set +e
+          WORK="$RUNNER_TEMP/rust-test-diag/mcp"
+          rm -rf "$WORK"; mkdir -p "$WORK"
+          cat > "$WORK/tree.py" <<'EOF'
+          """进程树采样：每 interval 秒把 root 的后代打一遍（pid、状态、线程数、命令行）。"""
+          import os
+          import sys
+          import time
+
+
+          def read(pid, name):
+              try:
+                  with open("/proc/%d/%s" % (pid, name)) as f:
+                      return f.read()
+              except OSError:
+                  return None
+
+
+          def parse_stat(text):
+              """/proc/<pid>/stat：`pid (comm) state pgrp ...`，comm 里可能有空格和括号，按最后一个右括号切。"""
+              fields = text[text.rindex(")") + 2:].split()
+              return int(fields[1]), fields[0], int(fields[17])   # ppid, state, num_threads
+
+
+          def describe(cmdline):
+              argv = cmdline.split("\0")
+              if len(argv) > 1 and argv[1] == "-c":
+                  return "python3 -c <inline script>"
+              return os.path.basename(argv[0]) + " " + " ".join(a for a in argv[1:] if a)
+
+
+          def snapshot(root):
+              procs = {}
+              for entry in os.listdir("/proc"):
+                  if not entry.isdigit() or int(entry) == os.getpid():
+                      continue
+                  stat = read(entry, "stat")
+                  if stat is None:
+                      continue
+                  try:
+                      ppid, state, threads = parse_stat(stat)
+                  except (ValueError, IndexError):
+                      continue
+                  cmdline = read(entry, "cmdline") or ""
+                  procs[int(entry)] = (ppid, state, threads, describe(cmdline))
+              return procs
+
+
+          def render(procs, pid, depth):
+              lines = []
+              for child, (ppid, state, threads, cmdline) in sorted(procs.items()):
+                  if ppid == pid:
+                      lines.append("%spid=%d state=%s threads=%d %s" % ("  " * depth, child, state, threads, cmdline))
+                      lines.extend(render(procs, child, depth + 1))
+              return lines
+
+
+          def main():
+              root, interval = int(sys.argv[1]), float(sys.argv[2])
+              t0 = time.monotonic()
+              while os.path.exists("/proc/%d" % root):
+                  lines = ["[t+%.2fs]" % (time.monotonic() - t0)]
+                  lines.extend(render(snapshot(root), root, 1))
+                  print("\n".join(lines), flush=True)
+                  time.sleep(interval)
+
+
+          if __name__ == "__main__":
+              main()
+          EOF
+          cat > "$WORK/probe.py" <<'EOF'
+          """直接给 mock 模式的测试二进制喂三条请求，看它写到 stdout 的原始字节。
+
+          三种拉起方式各跑 runs 遍：默认参数（整个测试文件在子进程里跑）、只跑入口用例、
+          只跑入口用例 + terse 输出格式。统计「三条应答各自独占一行」和「至少一条应答粘在
+          别的输出后面」的次数，并打出原始行。
+          """
+          import os
+          import subprocess
+          import sys
+
+          MOCK_ENV = "OTTR_TEST_MCP_MOCK"
+          MODES = [
+              ("default args (the whole test file runs inside the child)", []),
+              ("--exact mock_server_entrypoint", ["--exact", "mock_server_entrypoint"]),
+              ("--exact mock_server_entrypoint --format terse", ["--exact", "mock_server_entrypoint", "--format", "terse"]),
+          ]
+          REQUESTS = [
+              {"jsonrpc": "2.0", "id": 1, "method": "initialize"},
+              {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+              {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "echo", "arguments": {"text": "x"}}},
+          ]
+
+
+          def show(title, out):
+              print("  %s:" % title)
+              for line in out.split(b"\n"):
+                  print("    %r" % (line[:220],))
+
+
+          def main():
+              exe, runs = sys.argv[1], int(sys.argv[2])
+              import json
+              stdin = "".join(json.dumps(r) + "\n" for r in REQUESTS).encode()
+              env = {"PATH": "/usr/bin:/bin", "HOME": os.environ.get("HOME", "/tmp"), MOCK_ENV: "1"}
+              for label, args in MODES:
+                  print("=== child launched with: %s" % label)
+                  standalone = glued = errored = 0
+                  shown_first = shown_bad = False
+                  for _ in range(runs):
+                      try:
+                          p = subprocess.run([exe] + args, input=stdin, stdout=subprocess.PIPE,
+                                             stderr=subprocess.STDOUT, env=env, timeout=60)
+                          out = p.stdout
+                      except subprocess.TimeoutExpired:
+                          errored += 1
+                          continue
+                      if not shown_first:
+                          show("first run, raw stdout lines", out)
+                          shown_first = True
+                      responses = [line for line in out.split(b"\n") if b'"jsonrpc"' in line]
+                      bad = [line for line in responses if not line.startswith(b"{")]
+                      if bad:
+                          glued += 1
+                          if not shown_bad:
+                              show("first run with a glued response line", out)
+                              shown_bad = True
+                      if len(responses) == len(REQUESTS) and not bad:
+                          standalone += 1
+                  print("  %d runs: all %d responses standalone on their own lines = %d; "
+                        "at least one response glued to other output = %d; timed out = %d"
+                        % (runs, len(REQUESTS), standalone, glued, errored))
+
+
+          if __name__ == "__main__":
+              main()
+          EOF
+          section() { echo; echo "===== $1 ====="; }
+
+          section "C0 environment"
+          command -v strace || echo "strace: not installed"
+          echo "online cpus: $(getconf _NPROCESSORS_ONLN)"
+          MCP_BIN=$(cargo test -p ottr --test mcp_client_process --no-run --message-format=json 2> "$WORK/build.log" \
+            | jq -r 'select(.profile.test == true and .executable != null) | .executable' | head -n 1)
+          echo "test binary: ${MCP_BIN:-NOT BUILT}"
+          if [ -z "$MCP_BIN" ]; then tail -n 40 "$WORK/build.log"; exit 0; fi
+
+          section "C1 what the mock-mode child writes to stdout, three ways of launching it"
+          python3 -I "$WORK/probe.py" "$MCP_BIN" 40
+
+          loop_runs() {  # $1 = 标签；$2 = 最多跑几次；$3 = 攒够几个失败就停
+            local label=$1 max=$2 stop=$3 fails=0 start=$SECONDS i
+            for i in $(seq 1 "$max"); do
+              [ "$fails" -lt "$stop" ] && [ $((SECONDS - start)) -lt 360 ] || break
+              if [ -n "${OTTR_TEST_MCP_TRACE_DIR+x}" ]; then
+                export OTTR_TEST_MCP_TRACE_DIR="$WORK/$label-$i"
+                mkdir -p "$OTTR_TEST_MCP_TRACE_DIR"
+              fi
+              python3 -I "$WORK/tree.py" $$ 0.5 > "$WORK/$label-$i.tree" 2>&1 &
+              sampler=$!
+              s=$(date +%s%N)
+              "$MCP_BIN" > "$WORK/$label-$i.log" 2>&1; rc=$?
+              e=$(date +%s%N)
+              kill "$sampler" 2>/dev/null; wait "$sampler" 2>/dev/null
+              if [ "$rc" -ne 0 ]; then fails=$((fails + 1)); note="  <-- FAILED"; else note=""; fi
+              echo "$label run $i: rc=$rc, $(( (e - s) / 1000000 )) ms$note"
+              if [ "$rc" -ne 0 ]; then
+                echo "  --- test output"; sed 's/^/  | /' "$WORK/$label-$i.log"
+                echo "  --- process tree, first sample"; head -n 12 "$WORK/$label-$i.tree" | sed 's/^/  | /'
+                echo "  --- process tree, last sample"; tail -n 12 "$WORK/$label-$i.tree" | sed 's/^/  | /'
+                for t in "$WORK/$label-$i"/*; do
+                  [ -f "$t" ] || continue
+                  echo "  --- $(basename "$t")"; sed 's/^/  | /' "$t"
+                done
+              fi
+            done
+            echo "$label summary: $i runs, $fails failed, $((SECONDS - start)) s"
+          }
+
+          section "C2 the test binary repeated, trace switch on"
+          export OTTR_TEST_MCP_TRACE_DIR=""
+          loop_runs traced 40 3
+          unset OTTR_TEST_MCP_TRACE_DIR
+
+          section "C3 the test binary repeated, unmodified"
+          loop_runs plain 40 3
+          echo "===== end of temp-diag C ====="
+          exit 0
+
+      - name: "[temp-diag] Upload raw files from the failure A/C probes"
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          name: rust-test-failure-diagnostics
+          path: ${{ runner.temp }}/rust-test-diag/
+
       # 包 A（终端输入埋点/测试驱动，2026-12-14）：驱动代码平时无人编译，
       # 坏了要到测量时才发现——PR 门带开关编译并跑驱动/钥匙串单测/启动
       # 一致性判定用例。

@@ -1,6 +1,7 @@
 // 智能补全测试（Phase 2 Task 8，B8）：纯引擎 TDD（前缀/两段回退/排序/去重/
 // 空输入/超长行/多行候选剔除）+ GhostController 组件语义（decoration 创建/
-// 清除、Shift+→ 采纳、Esc 忽略、命令执行清除、回显对账）+
+// 清除、Shift+→ 采纳、Esc 忽略、命令执行清除、回显对账、自转发键后待重读、
+// 挂起不清态）+
 // **PTY 流纯净性**（ghost 显示期间透传字节与无 ghost 逐字节一致——核心回归）。
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -254,6 +255,14 @@ function lastDecoration(term: ReturnType<typeof fakeTerm>): FakeDecoration {
   return last;
 }
 
+/** 唯一活着的装饰经渲染回调后展示的灰字（无活装饰 → 断言失败）。 */
+function shownGhost(term: ReturnType<typeof fakeTerm>): string {
+  const [live] = liveDecorations(term);
+  expect(live).toBeTruthy();
+  live.fireRender();
+  return live.element!.textContent ?? "";
+}
+
 describe("GhostController：渲染与按键语义", () => {
   function setup(host: string[] = ["docker ps -a"], enabled = true) {
     const term = fakeTerm({ rows: ["root@h:~$ "], cursorX: 10, cols: 80 });
@@ -264,7 +273,7 @@ describe("GhostController：渲染与按键语义", () => {
       onAccept,
     });
     controller.promptStart();
-    return { term, controller, onAccept, host, disable: () => { enabled = false; } };
+    return { term, controller, onAccept, host, setEnabled: (on: boolean) => { enabled = on; } };
   }
 
   function echo(term: ReturnType<typeof fakeTerm>, input: string, cursor = input.length) {
@@ -327,10 +336,165 @@ describe("GhostController：渲染与按键语义", () => {
     },
   );
 
+  it("Esc 透传到 shell 后，下一次击键恢复建议", () => {
+    const { term, controller, onAccept } = visible();
+    expect(controller.handleData("\x1b")).toBe(false);
+    expect(liveDecorations(term)).toHaveLength(0);
+    controller.refresh();
+    expect(liveDecorations(term)).toHaveLength(0); // 旧回显不令其复活
+    expect(type(controller, ["k"])).toEqual(["k"]);
+    echo(term, "dock");
+    controller.refresh();
+    expect(shownGhost(term)).toBe("er ps -a");
+    expect(controller.handleData(accept)).toBe(true);
+    expect(onAccept).toHaveBeenCalledWith("er ps -a");
+  });
+
+  // 自转发键（Tab、粘贴、方向键、Home/End、Ctrl-A…）改了输入行而无法逐键追踪：
+  // 保留锚点、清已记输入、标记待重读；下一个可打印键把锚点列到光标的现读
+  // 文本加此键当作输入。标记未清之前不出灰字。
+  it.each([
+    ["Tab 补全", ["\t"], "docker ", "p", "s -a"],
+    ["粘贴", ["cker"], "docker", " ", "ps -a"],
+    ["Home 再 End", ["\x1b[H", "\x1b[F"], "doc", "k", "er ps -a"],
+    ["Ctrl-A 再 Ctrl-E", ["\x01", "\x05"], "doc", "k", "er ps -a"],
+    ["历史召回再退回", ["\x1b[A", "\x1b[B"], "doc", "k", "er ps -a"],
+    ["Ctrl-W 删词", ["\x17"], "", "d", "ocker ps -a"],
+  ] as const)("%s 之后继续打字出灰字", (_, keys, line, key, ghost) => {
+    const { term, controller, onAccept } = visible(); // 已输入 doc
+    for (const forwarded of keys) expect(controller.handleData(forwarded)).toBe(false);
+    echo(term, line);
+    controller.refresh();
+    expect(liveDecorations(term)).toHaveLength(0); // 待重读：标记未清不出灰字
+    expect(type(controller, [key])).toEqual([key]);
+    echo(term, line + key);
+    controller.refresh();
+    expect(shownGhost(term)).toBe(ghost);
+    expect(controller.handleData(accept)).toBe(true);
+    expect(onAccept).toHaveBeenCalledWith(ghost);
+  });
+
+  it.each([
+    ["粘贴", ["do"], "do", "c", "ker ps -a"],
+    ["Home", ["\x1b[H"], "", "d", "ocker ps -a"],
+  ] as const)("提示符后第一个键是%s：下一个可打印键从整行开始跟踪", (_, keys, line, key, ghost) => {
+    const { term, controller, onAccept } = setup();
+    for (const forwarded of keys) expect(controller.handleData(forwarded)).toBe(false);
+    echo(term, line);
+    controller.refresh();
+    expect(term.decorations).toHaveLength(0); // 没有可打印键不出灰字
+    expect(type(controller, [key])).toEqual([key]);
+    echo(term, line + key);
+    controller.refresh();
+    expect(shownGhost(term)).toBe(ghost);
+    expect(controller.handleData(accept)).toBe(true);
+    expect(onAccept).toHaveBeenCalledWith(ghost);
+  });
+
+  it.each([
+    ["回车", "\r"],
+    ["Ctrl-C", "\x03"],
+    ["Ctrl-L", "\x0c"],
+    ["带换行的粘贴", "ps\n-a"],
+  ] as const)("%s 透传后清态，等下一个提示符", (_, key) => {
+    const { term, controller, onAccept } = visible();
+    expect(controller.handleData(key)).toBe(false);
+    expect(type(controller, ["k"])).toEqual(["k"]);
+    echo(term, "dock");
+    controller.refresh();
+    expect(term.decorations).toHaveLength(1);
+    expect(controller.handleData(accept)).toBe(false);
+    expect(onAccept).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["光标换到下一行", (term: ReturnType<typeof fakeTerm>) => { term.buffer.active.cursorY++; }],
+    ["锚点左侧文本被改写", (term: ReturnType<typeof fakeTerm>) =>
+      term.setRow(0, cellLineView([..."root@h:~   doc"].map((ch) => [ch, 1])))],
+  ] as const)("透传键后%s：待重读作废，清态等下一个提示符", (_, derange) => {
+    const { term, controller } = visible();
+    expect(controller.handleData("\t")).toBe(false);
+    derange(term);
+    expect(type(controller, ["k"])).toEqual(["k"]);
+    controller.refresh();
+    expect(term.decorations).toHaveLength(1);
+  });
+
+  it("透传键之后照旧核对光标右侧：右边有内容不出灰字", () => {
+    const { term, controller, onAccept } = visible();
+    expect(controller.handleData("\t")).toBe(false);
+    echo(term, "docker ps -a", 7); // 补全整条，光标停在 docker 之后
+    controller.refresh();
+    expect(type(controller, ["p"])).toEqual(["p"]);
+    echo(term, "docker pps -a", 8);
+    controller.refresh();
+    expect(term.decorations).toHaveLength(1);
+    expect(controller.handleData(accept)).toBe(false);
+    expect(onAccept).not.toHaveBeenCalled();
+  });
+
+  it("尺寸变化、滚动触发的失效仍清态，等下一个提示符", () => {
+    const { term, controller, onAccept } = visible();
+    controller.invalidateInput();
+    expect(type(controller, ["k"])).toEqual(["k"]);
+    echo(term, "dock");
+    controller.refresh();
+    expect(term.decorations).toHaveLength(1);
+    expect(controller.handleData(accept)).toBe(false);
+    expect(onAccept).not.toHaveBeenCalled();
+  });
+
+  it("失焦再聚焦后继续打字出灰字", () => {
+    const { term, controller, onAccept, setEnabled } = visible();
+    setEnabled(false); // 失焦：enabled() = false
+    controller.refresh(); // 失焦期间回显到达：不出灰字，状态保留
+    expect(liveDecorations(term)).toHaveLength(0);
+    setEnabled(true); // 重新聚焦
+    expect(type(controller, ["k"])).toEqual(["k"]);
+    echo(term, "dock");
+    controller.refresh();
+    expect(shownGhost(term)).toBe("er ps -a");
+    expect(controller.handleData(accept)).toBe(true);
+    expect(onAccept).toHaveBeenCalledWith("er ps -a");
+  });
+
+  it("输入法上屏后继续跟踪，下一次击键出灰字", () => {
+    const { term, controller, onAccept } = setup();
+    type(controller, ["d"]);
+    echo(term, "d");
+    controller.refresh();
+    expect(controller.handleData("o")).toBe(false); // 单字上屏：与击键一样记账
+    echo(term, "do");
+    controller.refresh();
+    expect(shownGhost(term)).toBe("cker ps -a");
+    expect(controller.handleData("ck")).toBe(false); // 整串上屏：多字符一次到达
+    echo(term, "dock");
+    controller.refresh();
+    expect(liveDecorations(term)).toHaveLength(0); // 待重读：不出灰字
+    expect(type(controller, ["e"])).toEqual(["e"]);
+    echo(term, "docke");
+    controller.refresh();
+    expect(shownGhost(term)).toBe("r ps -a");
+    expect(controller.handleData(accept)).toBe(true);
+    expect(onAccept).toHaveBeenCalledWith("r ps -a");
+  });
+
+  it("退格删到已记输入之外不清态，继续打字照常出灰字", () => {
+    const { term, controller } = visible();
+    for (let i = 0; i < 4; i++) expect(controller.handleData("\x7f")).toBe(false);
+    echo(term, "");
+    controller.refresh();
+    expect(liveDecorations(term)).toHaveLength(0);
+    type(controller, [..."doc"]);
+    echo(term, "doc");
+    controller.refresh();
+    expect(shownGhost(term)).toBe("ker ps -a");
+  });
+
   it("无 A 或命令已执行时不提示，新的 A 恢复", () => {
     const { term, controller } = setup();
     controller.reset();
-    for (const key of ["", "\r", "\x01"]) {
+    for (const key of ["", "\r"]) {
       if (key) {
         controller.promptStart();
         controller.handleData(key);
@@ -400,9 +564,9 @@ describe("GhostController：渲染与按键语义", () => {
 
   it("禁用、备用缓冲、候选来源变化均不能采纳", () => {
     for (const change of ["disabled", "alternate", "source"]) {
-      const { term, controller, onAccept, disable, host } = visible();
+        const { term, controller, onAccept, setEnabled, host } = visible();
       if (change === "alternate") term.buffer.active.type = "alternate";
-      if (change === "disabled") disable();
+      if (change === "disabled") setEnabled(false);
       if (change === "source") host[0] = "docker run";
       expect(controller.handleData(accept)).toBe(false);
       expect(onAccept).not.toHaveBeenCalled();

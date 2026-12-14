@@ -428,7 +428,7 @@ describe("智能补全开关（Task 8 B8）", () => {
     expect(line, "提示里带失败原因").toContain("channel closed");
   });
 
-  it("OSC 133 命令行中仅 Shift+→ 写入后缀，导航键和 Tab 透传", async () => {
+  it("OSC 133 命令行中仅 Shift+→ 写入后缀；Tab 补全、失焦、输入法组字、切走 pane 后继续打字建议照常出", async () => {
     completionHistory.resetForTests();
     completionHistory.append(5, "docker ps -a");
     useSessionStore.setState({
@@ -479,6 +479,21 @@ describe("智能补全开关（Task 8 B8）", () => {
       await output("doc");
     };
     const accept = "\x1b[1;2C";
+    // 暂时性中断只撤下灰字：没有新回显 ⇧→ 不采纳；跟踪状态保留，继续打字 k 后
+    // 新回显让建议重新出，可采纳剩余文本。
+    const interrupts: Array<() => void> = [
+      () => {
+        term.textarea!.blur();
+        term.textarea!.focus();
+      },
+      () => {
+        term.textarea!.dispatchEvent(new CompositionEvent("compositionstart"));
+      },
+      () => {
+        useSessionStore.setState({ activePane: { "tab-b8": "other" } });
+        useSessionStore.setState({ activePane: { "tab-b8": "tab-b8" } });
+      },
+    ];
     await act(async () => {
       await prompt();
       term.input(accept);
@@ -486,23 +501,41 @@ describe("智能补全开关（Task 8 B8）", () => {
       term.input("\x1b[C");
       await prompt();
       term.input("\t");
+      await output("ker"); // Tab 补全回显
+      term.input(" ");
+      await output(" ");
+      term.input(accept);
       await prompt();
       await output("\x1b]133;C\x07");
       term.input(accept);
       await prompt();
       await output("\x1b]133;D;0\x07");
       term.input(accept);
-      await prompt();
-      term.textarea!.blur();
-      term.textarea!.focus();
-      term.input(accept);
+      for (const interrupt of interrupts) {
+        await prompt();
+        interrupt();
+        term.input(accept);
+        await prompt();
+        interrupt();
+        term.input("k");
+        await output("k");
+        term.input(accept);
+      }
       await prompt();
       useSessionStore.setState({ activePane: { "tab-b8": "other" } });
       term.input(accept);
     });
-    expect(writes.map((w) => text(w.bytes))).toEqual(
-      ["ker ps -a", "\x1b[C", "\t", accept, accept, accept, accept].flatMap(key => ["d", "o", "c", key]),
-    );
+    const doc = ["d", "o", "c"];
+    const interrupted = [...doc, accept, ...doc, "k", "er ps -a"];
+    expect(writes.map((w) => text(w.bytes))).toEqual([
+      ...doc, "ker ps -a",
+      ...doc, "\x1b[C",
+      ...doc, "\t", " ", "ps -a",
+      ...doc, accept,
+      ...doc, accept,
+      ...interrupted, ...interrupted, ...interrupted,
+      ...doc, accept,
+    ]);
     expect(writes.every(w => w.id === "pty-b8")).toBe(true);
   });
 });

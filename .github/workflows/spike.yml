@@ -163,6 +163,11 @@ jobs:
           node scripts/prepare-mcp-sidecar.mjs
           npm test
 
+      # ftpd 夹具是宿主进程形态，FTPS 控制端口要绑 990；1024 以下是 Linux 特权端口，
+      # 托管 runner 的任务用户非特权绑不了——只在这台一次性 runner 上放开。
+      - name: Open privileged port 990 for ftpd fixture (host process)
+        run: sudo sysctl -w net.ipv4.ip_unprivileged_port_start=990
+
       # Rust 全工作区单测 + 集成测试（传输/密钥/录制/定时等夹具测试依赖
       # sshd 容器与宿主进程 ftpd）。**首轮先观察**：Linux runner 上有没有
       # 环境性红尚未验证过，continue-on-error 不拦 PR；首个跑绿的 PR 之后

@@ -155,7 +155,7 @@ it("插入终端 = 非按键外部写入：点击即通知绑定 pane 的建议�
   seedFocus("pane-a");
   const notified = vi.fn();
   registerExternalInputListener("pane-a", notified);
-  const scopeInserter: ScopeInserter = () => new Promise<void>(() => {}); // 写入一直不返回
+  const scopeInserter: ScopeInserter = vi.fn(() => new Promise<void>(() => {})); // 写入一直不返回
   try {
     render(<CodeBlockRow code="df -h" rustId={null} inserter={vi.fn()} insertTarget={BINDING_A} scopeInserter={scopeInserter} />);
     fireEvent.click(screen.getByTestId("ai-insert"));

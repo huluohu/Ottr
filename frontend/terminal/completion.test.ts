@@ -587,6 +587,20 @@ describe("SuggestionController：影子输入、回显对账与按键语义", ()
     expect(shownGhost(term)).toBe(" -la");
   });
 
+  it("待重读中行上仍有内容时 Ctrl-L：照样清锚封印，下一键不在行尾误记锚", () => {
+    const { term, controller, onAccept } = visible();
+    expect(controller.handleData("\t")).toBe(false); // Tab：转待重读，终端上是 docker
+    echo(term, "docker ");
+    controller.handleWriteParsed();
+    expect(controller.handleData("\x0c")).toBe(false);
+    expect(type(controller, [..."ps"])).toEqual([..."ps"]);
+    echo(term, "docker ps");
+    controller.handleWriteParsed();
+    expect(liveDecorations(term)).toHaveLength(0); // 行非空：封印到下一个提示符
+    expect(controller.handleData(accept)).toBe(false);
+    expect(onAccept).not.toHaveBeenCalled();
+  });
+
   it.each([
     ["Ctrl-C", (c: SuggestionController) => c.handleData("\x03")],
     ["Ctrl-L", (c: SuggestionController) => c.handleData("\x0c")],
@@ -655,7 +669,7 @@ describe("SuggestionController：影子输入、回显对账与按键语义", ()
   // --- 非按键外部写入（AI 面板插入、历史面板插入）---
 
   it("外部写入通知：候选当场作废（不等回显），⇧→ 不采纳；锚点保留，下一键回显后重出", () => {
-    const { term, controller, onAccept } = visible(["docker ps -a", "docker ps -ax"]);
+    const { term, controller, onAccept } = visible(["docker ps -a", "docker ps -a-x"]);
     controller.handleExternalInput();
     expect(liveDecorations(term)).toHaveLength(0);
     expect(controller.handleData(accept)).toBe(false);

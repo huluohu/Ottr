@@ -593,6 +593,8 @@ describe("智能补全开关（Task 8 B8）", () => {
     ]);
   });
 
+  // 每段先让 doc 回显到齐（灰字 ker ps -a 已画到屏幕上）再中断：被拒的 ⇧→ 转待
+  // 重读，其后第一个键回显确认后才重出。
   it("中断只撤下灰字：失焦、组字、切走 pane 后 ⇧→ 不采纳，回来继续打字建议照常出", async () => {
     completionHistory.resetForTests();
     completionHistory.append(GHOST_HOST, "docker ps -a");
@@ -601,6 +603,7 @@ describe("智能补全开关（Task 8 B8）", () => {
     await act(async () => {
       await t.prompt();
       t.typed([..."doc"]);
+      await t.output("doc");
       await rendered();
       textarea.blur();
       expect(t.ghostText()).toBe(null);
@@ -612,6 +615,7 @@ describe("智能补全开关（Task 8 B8）", () => {
       t.term.input(ACCEPT);
       await t.prompt();
       t.typed([..."doc"]);
+      await t.output("doc");
       await rendered();
       textarea.dispatchEvent(new CompositionEvent("compositionstart"));
       expect(t.ghostText()).toBe(null);
@@ -626,6 +630,7 @@ describe("智能补全开关（Task 8 B8）", () => {
       t.term.input(ACCEPT);
       await t.prompt();
       t.typed([..."doc"]);
+      await t.output("doc");
       await rendered();
       useSessionStore.setState({ activePane: { "tab-b8": "other" } });
       expect(t.ghostText()).toBe(null);

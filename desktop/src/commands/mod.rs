@@ -51,6 +51,59 @@ pub mod remote_edit;
 // + 会话表分派支撑（面板命令面在 transfer.rs 按 id 路由，命令名不变）。
 pub mod ftp;
 pub mod local_term;
+// 测量构建的测试驱动命令域（包 A：终端输入埋点与应用内测试驱动，2026-12-14）：
+// driver_read_scenario / driver_write_result / driver_startup_check / driver_finish。
+// 仅 input-trace-driver feature 编译——默认（发布）构建整个模块不存在，命令未
+// 注册、webview invoke 不可达、二进制里搜不到标记字符串（lib.rs 注册表同步 cfg 门）。
+#[cfg(feature = "input-trace-driver")]
+pub mod driver;
+// 测量构建的应用标识（desktop/tauri.measurement.conf.json 覆盖文件）。与正式版
+// （com.ottr.app）/调试构建（com.ottr.app.devshot）隔离：单实例、数据目录、
+// WebView 存储都按标识分开。无 cfg——startup_configuration_guard 的两个形态
+// （feature 开/关）都要引用它。
+pub const MEASUREMENT_IDENTIFIER: &str = "com.ottr.app.measurement";
+
+/// 包 A 启动一致性核对（2026-12-14）：前端开关、Rust feature、应用标识三者
+/// 必须一致，缺一报错退出（原因打到 stderr，测量构建的启动日志可见）。
+/// 开关打开却没带测量配置覆盖文件是最容易犯的错，这条拦它。两个分支分别
+/// 编译：
+/// * feature 关：拦「带了测量配置覆盖（标识为测量标识）但忘了 --features」；
+/// * feature 开：拦「忘了带配置覆盖（标识仍是正式/调试标识）」，并起一个
+///   10 秒握手超时计时——前端开关没开时前端不会握手（driver_startup_check
+///   不被调用），同样退出。
+pub fn startup_configuration_guard(app: &tauri::App) {
+    #[cfg(not(feature = "input-trace-driver"))]
+    {
+        if app.config().identifier == MEASUREMENT_IDENTIFIER {
+            eprintln!(
+                "[driver] 应用标识是测量标识（{MEASUREMENT_IDENTIFIER}）但 input-trace-driver feature 未开启：测量构建须同时带 desktop/tauri.measurement.conf.json 覆盖与 --features input-trace-driver。退出。"
+            );
+            std::process::exit(1);
+        }
+    }
+    #[cfg(feature = "input-trace-driver")]
+    {
+        if app.config().identifier != MEASUREMENT_IDENTIFIER {
+            eprintln!(
+                "[driver] input-trace-driver 已编译但应用标识是 {}（应为 {MEASUREMENT_IDENTIFIER}）：测量构建须带 desktop/tauri.measurement.conf.json 覆盖。退出。",
+                app.config().identifier
+            );
+            std::process::exit(1);
+        }
+        std::thread::Builder::new()
+            .name("driver-handshake-watchdog".into())
+            .spawn(|| {
+                std::thread::sleep(std::time::Duration::from_secs(10));
+                if !driver::frontend_handshake_seen() {
+                    eprintln!(
+                        "[driver] Rust 编译了驱动但前端 10 秒内未握手（前端 VITE_OTTR_INPUT_TRACE 开关未开或驱动模块未加载）。退出。"
+                    );
+                    std::process::exit(1);
+                }
+            })
+            .expect("spawn driver handshake watchdog");
+    }
+}
 // 同步通道宿主桥（Phase 5 Task 4）：git 通道白名单 exec 桥（argv 形态钉死，
 // 清偿 task-2-report 披露的「webview 生产 exec 桥未落」）+ 信封口令钥匙链
 // （task-2 裁定「存钥匙链归 Task 4」）。模块文档见本文件。

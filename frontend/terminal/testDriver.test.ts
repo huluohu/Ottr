@@ -1,0 +1,118 @@
+// 场景驱动合成按键用例（包 A）：对真 xterm 实例的 textarea 派发
+// keydown（+ 按需 keypress），断言 onData 收到的字符与真人一致——
+// 覆盖 keydown 留给 keypress 的空格与大写字母（xterm 6.0.0
+// Keyboard.ts:357-360、CoreBrowserTerminal.ts:1070-1175）。
+// jsdom 下 xterm.open() 可能失败（Terminal.tsx 同款容错）：失败时 textarea
+// 缺席，用例退化为「open 失败也不炸」，真机最小场景兜底覆盖。
+import { describe, expect, it, vi } from "vitest";
+import { Terminal as XTerm } from "@xterm/xterm";
+import "@xterm/xterm/css/xterm.css";
+import { synthKey, INPUT_TRACE_DRIVER_MARKER, parseScenario } from "./testDriver";
+
+// xterm.open() 在 jsdom 需要 matchMedia（含旧式 addListener/removeListener——
+// xterm 的分辨率监听用旧 API）与 ResizeObserver stub；补全后 open 可完整
+// 成功，keydown/keypress 全链路可在 jsdom 验证（2026-12-14 实测）。
+vi.stubGlobal(
+  "matchMedia",
+  vi.fn().mockImplementation((query: string) => ({
+    matches: false,
+    media: query,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    addListener: () => {},
+    removeListener: () => {},
+    onchange: null,
+    dispatchEvent: () => false,
+  })),
+);
+vi.stubGlobal(
+  "ResizeObserver",
+  class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  },
+);
+
+describe("synthKey → 真 xterm onData", () => {
+  it("小写字母经 keydown、空格与大写字母经 keypress、Enter 经 keydown", () => {
+    const term = new XTerm({ allowProposedApi: true });
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    let opened = false;
+    try {
+      term.open(host);
+      opened = true;
+    } catch {
+      // jsdom open 失败（canvas/DOM 面）：真机最小场景兜底
+    }
+    try {
+      const received: string[] = [];
+      term.onData((d) => received.push(d));
+      const ta = term.textarea;
+      if (!ta) {
+        // textarea 只在 open 成功后存在；jsdom 走不到就在真机验。
+        expect(opened).toBe(false);
+        console.warn("[test] jsdom 下 xterm textarea 不可用：真机最小场景覆盖");
+        return;
+      }
+      synthKey(ta, "a", new Set());
+      synthKey(ta, " ", new Set());
+      synthKey(ta, "A", new Set(["shift"]));
+      synthKey(ta, "Enter", new Set());
+      // '-' 的 ASCII 45 = Insert keyCode：码位直给会被 xterm 当 Insert 产出
+      // \x1b[2~（真机实测）；标点须走 keypress 的 charCode。
+      synthKey(ta, "-", new Set());
+      synthKey(ta, ".", new Set());
+      expect(received).toEqual(["a", " ", "A", "\r", "-", "."]);
+    } finally {
+      term.dispose();
+      host.remove();
+    }
+  });
+
+  it("修饰键合成：⇧→ 由 xterm 键盘映射产出 ESC 序列", () => {
+    const term = new XTerm({ allowProposedApi: true });
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    try {
+      term.open(host);
+    } catch {
+      // 同上：jsdom open 失败不炸
+    }
+    try {
+      const received: string[] = [];
+      term.onData((d) => received.push(d));
+      const ta = term.textarea;
+      if (!ta) return; // 真机兜底
+      synthKey(ta, "ArrowRight", new Set(["shift"]));
+      expect(received).toEqual(["\x1b[1;2C"]);
+    } finally {
+      term.dispose();
+      host.remove();
+    }
+  });
+});
+
+describe("场景解析", () => {
+  it("未知步骤类型直接报错（驱动只解释声明式步骤）", () => {
+    expect(() => parseScenario('{"version":1,"steps":[{"type":"eval","code":"1+1"}]}')).toThrow(
+      /未知步骤类型/,
+    );
+    expect(() => parseScenario('{"version":2,"steps":[]}')).toThrow(/version/);
+    expect(() => parseScenario('{"version":1}')).toThrow(/steps/);
+  });
+
+  it("合法场景通过解析", () => {
+    const parsed = parseScenario(
+      '{"version":1,"target":{"tab":0},"steps":[{"type":"wait","ms":10},{"type":"press","key":"a","mods":["shift"]}]}',
+    );
+    expect(parsed.steps).toHaveLength(2);
+  });
+});
+
+describe("驱动标记", () => {
+  it("标记字符串存在且稳定（发布产物检查以它判泄漏）", () => {
+    expect(INPUT_TRACE_DRIVER_MARKER).toBe("OTTR-INPUT-TRACE-DRIVER-V1");
+  });
+});

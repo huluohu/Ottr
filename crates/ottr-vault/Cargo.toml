@@ -8,6 +8,11 @@ description = "Ottr storage engine and key hierarchy (AES-256-GCM / keyring / SQ
 # TS 类型绑定生成（tauri-specta 试点，2026-10-08）：默认关——仅 desktop 的
 # bindings 生成测试启用；derive 经 cfg_attr 挂载，核心 crate 默认构建零增量。
 specta = ["dep:specta"]
+# 测量构建的钥匙串命名空间（包 A 输入埋点，2026-12-14）：desktop 的
+# input-trace-driver feature 带上它，使 release 性能档测量构建落到独立
+# 命名空间（".measurement" 后缀），物理隔离正式钥匙串数据。三态判定的
+# 唯一出处，见 master_key.rs 的 DEFAULT_SERVICE 注。
+measurement-keychain = []
 
 [dependencies]
 specta = { version = "2.0.0-rc.25", optional = true, features = ["derive"] }

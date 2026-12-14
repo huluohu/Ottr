@@ -1,0 +1,111 @@
+//! 测量构建的测试驱动命令域（包 A：终端输入埋点与应用内测试驱动，2026-12-14）。
+//!
+//! 整个模块仅在 `input-trace-driver` feature 下编译——默认（发布）构建里
+//! 不存在这些命令，二进制里搜不到本模块的任何标记字符串。
+//!
+//! 职责（方案第 10 节「应用内测试驱动」）：
+//! * 场景/结果的进出通道：文件读写只在 Rust 侧，路径只从启动环境变量
+//!   `OTTR_DRIVER_SCENARIO`（场景 JSON）/ `OTTR_DRIVER_RESULT`（结果 JSON）
+//!   读取；前端不碰文件系统、不开监听端口、不请求新的系统权限。
+//! * 启动握手与环境元数据：前端开关开着才会调用 [`driver_startup_check`]；
+//!   返回值供前端核对一致性并写进结果 JSON 的 env（数据目录、应用标识、
+//!   钥匙串命名空间）。场景文件不存在不能静默：环境变量未设 → 前端驱动
+//!   不启动；设了但读不到 → 前端把错误写进结果文件后经 [`driver_finish`]
+//!   退出。
+
+use std::sync::atomic::{AtomicBool, Ordering};
+
+static FRONTEND_HANDSHAKE: AtomicBool = AtomicBool::new(false);
+
+/// 前端驱动模块已完成握手（[`driver_startup_check`] 被调用过）。
+pub fn frontend_handshake_seen() -> bool {
+    FRONTEND_HANDSHAKE.load(Ordering::SeqCst)
+}
+
+/// 启动握手返回的环境元数据：前端写进结果 JSON 的 env，PR 里以此证明
+/// 测量构建的数据目录 / 应用标识 / 钥匙串命名空间与正式版互相隔离。
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DriverEnvInfo {
+    /// 当前应用标识（应为本 crate::commands::MEASUREMENT_IDENTIFIER）。
+    pub identifier: String,
+    /// 数据根目录（paths::data_root，便携感知）——测量构建独享。
+    pub data_dir: String,
+    /// 钥匙串命名空间（measurement-keychain feature 下为 ottr.dev.measurement）。
+    pub keychain_service: String,
+    /// Rust 侧 feature 编译状态（true = 本命令存在即成立）。
+    pub feature_on: bool,
+    /// 启动环境变量里是否配置了场景文件（未配置 = 前端驱动静默不启动）。
+    pub scenario_configured: bool,
+}
+
+/// 启动握手 + 环境元数据。前端开关开着才会触发本调用；Rust 侧以此判定
+/// 「编译了驱动但前端开关没开」的错配（见 commands::startup_configuration_guard
+/// 的握手超时核对）。
+#[tauri::command]
+pub fn driver_startup_check(app: tauri::AppHandle) -> Result<DriverEnvInfo, String> {
+    FRONTEND_HANDSHAKE.store(true, Ordering::SeqCst);
+    let data_dir = crate::paths::data_root(&app)?;
+    Ok(DriverEnvInfo {
+        identifier: app.config().identifier.clone(),
+        data_dir: data_dir.display().to_string(),
+        keychain_service: ottr_vault::master_key::DEFAULT_SERVICE.to_string(),
+        feature_on: true,
+        scenario_configured: scenario_path().is_some(),
+    })
+}
+
+/// 场景文件路径（每次调用现读环境变量，None = 未配置）。
+fn scenario_path() -> Option<std::path::PathBuf> {
+    std::env::var_os("OTTR_DRIVER_SCENARIO").map(std::path::PathBuf::from)
+}
+
+/// 读取场景文件内容：环境变量未设 → Ok(None)（驱动静默不启动）；设了但
+/// 读不到 → Err（前端把错误写进结果文件后退出，绝不静默跳过——路径写错
+/// 时静默会让人以为跑过了）。
+#[tauri::command]
+pub fn driver_read_scenario() -> Result<Option<String>, String> {
+    let Some(path) = scenario_path() else {
+        return Ok(None);
+    };
+    std::fs::read_to_string(&path)
+        .map(Some)
+        .map_err(|e| format!("读取场景文件 {} 失败: {e}", path.display()))
+}
+
+/// 写结果 JSON。前端每步之后全量重写一次，异常退出时保留到最后一次落盘。
+#[tauri::command]
+pub fn driver_write_result(json: String) -> Result<(), String> {
+    let Some(path) = std::env::var_os("OTTR_DRIVER_RESULT") else {
+        return Err("OTTR_DRIVER_RESULT 未设置：结果无处可写".into());
+    };
+    let path = std::path::PathBuf::from(path);
+    std::fs::write(&path, json.as_bytes())
+        .map_err(|e| format!("写结果文件 {} 失败: {e}", path.display()))
+}
+
+/// 场景执行结束（跑完或致命错误都经此退出）：测量构建不留窗口打扰业主。
+#[tauri::command]
+pub fn driver_finish() {
+    std::process::exit(0);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 环境变量未设：driver_read_scenario 必须返回 None（驱动静默不启动），
+    /// 不得报错——正式没有场景文件的启动路径不走这里，此路径只在测量构建。
+    #[test]
+    fn read_scenario_returns_none_without_env() {
+        std::env::remove_var("OTTR_DRIVER_SCENARIO");
+        assert_eq!(driver_read_scenario().unwrap(), None);
+    }
+
+    /// 结果路径未设：写结果必须报错（结果无处可写不能静默丢）。
+    #[test]
+    fn write_result_requires_env() {
+        std::env::remove_var("OTTR_DRIVER_RESULT");
+        assert!(driver_write_result("{}".into()).is_err());
+    }
+}

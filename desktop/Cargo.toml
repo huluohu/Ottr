@@ -19,6 +19,13 @@ default-run = "ottr"
 name = "ottr_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
+[features]
+# 测量构建（包 A：终端输入埋点与应用内测试驱动，2026-12-14）：编译驱动命令
+# 与启动一致性核对，并经 ottr-vault 的 measurement-keychain 把钥匙串切到
+# 测量命名空间。默认（发布）构建不含此 feature——驱动代码整段不编译，
+# 钥匙串沿用正式名；前端产物里的驱动代码由 Vite 开关负责裁剪。
+input-trace-driver = ["ottr-vault/measurement-keychain"]
+
 # MCP stdio relay（Phase 4 Task 3，C1）：Claude Desktop 等 MCP 客户端 spawn 的
 # 子进程——纯 std 字节管道（stdin ↔ UDS ↔ stdout），不链接 ottr_lib/tauri。
 # 形态裁定与配置方法见 commands/mcp.rs 模块文档与 docs/mcp.md。

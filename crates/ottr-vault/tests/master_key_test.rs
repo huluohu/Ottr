@@ -107,3 +107,17 @@ fn debug_builds_use_isolated_keychain_namespace() {
         "debug 构建必须使用隔离命名空间，防止 dev 实例触碰正式钥匙链数据"
     );
 }
+
+/// 测量构建（desktop 的 input-trace-driver → ottr-vault measurement-keychain）
+/// 的钥匙链命名空间必须与正式版隔离：release 性能档没有 debug_assertions，
+/// 不隔离会落到正式名，测量按键可能写进正式主密钥所在条目（同 2026-10-13
+/// 事故形态）。带 `--features measurement-keychain` 跑。
+#[cfg(feature = "measurement-keychain")]
+#[test]
+fn measurement_builds_use_isolated_keychain_namespace() {
+    assert_eq!(
+        ottr_vault::master_key::DEFAULT_SERVICE,
+        "ottr.dev.measurement",
+        "测量构建必须使用隔离命名空间，防止 release 档测量实例触碰正式钥匙链数据"
+    );
+}

@@ -71,11 +71,10 @@ const EXEC_TIMEOUT: Duration = Duration::from_secs(120);
 
 pub const SECRET_SYNC_PASSPHRASE: &str = "sync.passphrase";
 
-/// 与 ottr-vault master_key::DEFAULT_SERVICE 同命名空间纪律（仅钥匙链迁移时用）。
-#[cfg(debug_assertions)]
-pub(crate) const SYNC_SERVICE: &str = "ottr.dev.debug";
-#[cfg(not(debug_assertions))]
-pub(crate) const SYNC_SERVICE: &str = "ottr.dev";
+/// 与 ottr-vault master_key::DEFAULT_SERVICE 同命名空间纪律（仅钥匙链迁移时
+/// 用）。三态判定单一出处：直接引用 vault 常量，测量态随 measurement-keychain
+/// feature（desktop 的 input-trace-driver）自动切换，不在本文件重复条件编译。
+pub(crate) const SYNC_SERVICE: &str = ottr_vault::master_key::DEFAULT_SERVICE;
 pub(crate) const SYNC_ACCOUNT: &str = "sync-passphrase";
 
 fn sync_entry() -> Result<keyring::Entry, String> {

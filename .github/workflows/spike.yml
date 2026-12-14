@@ -173,6 +173,30 @@ jobs:
           bash scripts/spike-ftpd.sh
           cargo test --workspace
 
+      # 包 A（终端输入埋点/测试驱动，2026-12-14）：驱动代码平时无人编译，
+      # 坏了要到测量时才发现——PR 门带开关编译并跑驱动/钥匙串单测/启动
+      # 一致性判定用例。
+      - name: Compile with input-trace-driver and run driver unit tests
+        run: |
+          node scripts/prepare-mcp-sidecar.mjs
+          cargo test -p ottr-vault --features measurement-keychain measurement
+          cargo test -p ottr --features input-trace-driver -- driver::tests startup
+          cargo check -p ottr --features input-trace-driver
+
+      # 发布产物泄漏检查（包 A，2026-12-14）：默认构建产物必须无驱动标记；
+      # 带开关构建的产物必须被检查拦下（正反双向证据，防止检查沦为
+      # 「永远通过」的样子货）。
+      - name: Release artifact leak check (default passes, measurement blocked)
+        run: |
+          npm run build
+          scripts/check-release-artifacts.sh dist
+          npm run build:measurement
+          if scripts/check-release-artifacts.sh dist; then
+            echo "::error::带开关构建的产物没有被泄漏检查拦下——检查失效"
+            exit 1
+          fi
+          echo "✓ 带开关构建的产物被泄漏检查正确拦截（检查有效）"
+
   build:
     if: ${{ github.event_name != 'push' || !startsWith(github.event.head_commit.message, 'chore(release):') }}
     strategy:

@@ -9,7 +9,8 @@
     "build": "tsc && vite build",
     "test": "vitest run",
     "preview": "vite preview",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "build:measurement": "tsc && vite build --mode measurement"
   },
   "dependencies": {
     "@tauri-apps/api": "^2",

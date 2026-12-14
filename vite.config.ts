@@ -2,6 +2,8 @@ import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 // @ts-expect-error type error without @types/node package
 import process from "node:process";
+// @ts-expect-error type error without @types/node package
+import path from "node:path";
 const host = process.env.TAURI_DEV_HOST;
 
 /**
@@ -50,9 +52,37 @@ function otrTrzszNodeCompat(): Plugin {
   };
 }
 
+// 测量驱动桩化（包 A，2026-12-14）：INPUT_TRACE_ENABLED 死分支里的动态
+// import 仍会被打包器（rolldown）分配 chunk——tree-shaking 裁不掉（实测
+// 默认构建产出过含完整驱动代码与标记字符串的 testDriver chunk）。默认
+// 构建（command=build 且 mode≠measurement）在模块解析期把 testDriver.ts
+// 重定向到 testDriverStub.ts，驱动标记与逻辑不进发布产物；测量构建
+// （--mode measurement）与 vitest（command=serve）解析真文件。
+function driverStubInDefaultBuild(): Plugin {
+  let isDefaultBuild = false;
+  return {
+    name: "otr-driver-stub-in-default-build",
+    enforce: "pre",
+    configResolved(config) {
+      isDefaultBuild = config.command === "build" && config.mode !== "measurement";
+    },
+    resolveId(source, importer, options) {
+      if (!isDefaultBuild || !source.endsWith("testDriver")) return null;
+      // 重定向前先解析真实路径，确认命中的就是测量驱动模块（不误伤同名结尾的其它 import）
+      const resolved = this.resolve(source, importer, { skipSelf: true, ...options });
+      return resolved.then((r) => {
+        if (r && r.id.includes("frontend/terminal/testDriver.ts")) {
+          return path.resolve(process.cwd(), "frontend/terminal/testDriverStub.ts");
+        }
+        return r;
+      });
+    },
+  };
+}
+
 // https://vite.dev/config/
 export default defineConfig(() => ({
-  plugins: [react(), otrTrzszNodeCompat()],
+  plugins: [react(), otrTrzszNodeCompat(), driverStubInDefaultBuild()],
 
   // trzsz 的 node 模式改写必须过 transform 管线（见 otrTrzszNodeCompat）；
   // 预打包（esbuild）会把裸 require 折叠成 browser-external，dev/build 不一致。

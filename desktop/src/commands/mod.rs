@@ -51,6 +51,101 @@ pub mod remote_edit;
 // + 会话表分派支撑（面板命令面在 transfer.rs 按 id 路由，命令名不变）。
 pub mod ftp;
 pub mod local_term;
+// 测量构建的测试驱动命令域（包 A：终端输入埋点与应用内测试驱动，2026-12-14）：
+// driver_read_scenario / driver_write_result / driver_startup_check / driver_finish。
+// 仅 input-trace-driver feature 编译——默认（发布）构建整个模块不存在，命令未
+// 注册、webview invoke 不可达、二进制里搜不到标记字符串（lib.rs 注册表同步 cfg 门）。
+#[cfg(feature = "input-trace-driver")]
+pub mod driver;
+// 测量构建的应用标识（desktop/tauri.measurement.conf.json 覆盖文件）。与正式版
+// （com.ottr.app）/调试构建（com.ottr.app.devshot）隔离：单实例、数据目录、
+// WebView 存储都按标识分开。无 cfg——startup_configuration_guard 的两个形态
+// （feature 开/关）都要引用它。
+pub const MEASUREMENT_IDENTIFIER: &str = "com.ottr.app.measurement";
+
+/// 启动一致性判定结论：Allow = 放行；Abort(reason) = 打印原因并退出。
+#[derive(Debug, PartialEq)]
+pub enum StartupVerdict {
+    /// 放行。
+    Allow,
+    /// 拒绝启动（reason 是给人看的完整原因，guard 打到 stderr 后退出）。
+    Abort(String),
+}
+
+/// 启动一致性判定（纯函数，供真机 guard 与单测共用）：三种不一致各有结论。
+/// * `feature_on`：input-trace-driver 是否编译；
+/// * `identifier_matches`：当前应用标识是否等于 MEASUREMENT_IDENTIFIER；
+/// * `handshake_seen`：前端驱动握手状态——None = 启动时刻（还没握手机会，
+///   不判这项）；Some(false) = 看门狗超时时刻前端仍未握手（前端开关没开）。
+///
+/// 正式形态（feature 关 + 非测量标识）恒放行，握手状态无关。
+pub fn evaluate_startup_configuration(
+    feature_on: bool,
+    identifier_matches: bool,
+    handshake_seen: Option<bool>,
+) -> StartupVerdict {
+    match (feature_on, identifier_matches) {
+        (true, false) => StartupVerdict::Abort(format!(
+            "input-trace-driver 已编译但应用标识不是 {MEASUREMENT_IDENTIFIER}：测量构建须带 desktop/tauri.measurement.conf.json 覆盖。"
+        )),
+        (false, true) => StartupVerdict::Abort(format!(
+            "应用标识是测量标识（{MEASUREMENT_IDENTIFIER}）但 input-trace-driver feature 未开启：测量构建须同时带 desktop/tauri.measurement.conf.json 覆盖与 --features input-trace-driver。"
+        )),
+        (true, true) => match handshake_seen {
+            Some(false) => StartupVerdict::Abort(
+                "Rust 编译了驱动但前端 10 秒内未握手（前端 VITE_OTTR_INPUT_TRACE 开关未开或驱动模块未加载）。".into(),
+            ),
+            _ => StartupVerdict::Allow,
+        },
+        (false, false) => StartupVerdict::Allow,
+    }
+}
+
+/// 包 A 启动一致性核对（2026-12-14）：前端开关、Rust feature、应用标识三者
+/// 必须一致，缺一报错退出。判定收在 evaluate_startup_configuration（纯函数，
+/// 有自动化用例），本函数只负责取运行时状态、打印原因与退出。
+/// 两种形态注意：**「前端开关开、Rust feature 没编译」这一形态拦不住**——
+/// feature 没编译时这些命令与核对代码都不存在，前端只出红条（driver_startup_check
+/// 调不到，testDriver 自报错误），数据无风险（隔离面不成立前无命令可达），
+/// 发布产物泄漏检查兜底；其余形态都硬拦。
+pub fn startup_configuration_guard(app: &tauri::App) {
+    #[cfg(not(feature = "input-trace-driver"))]
+    let feature_on = false;
+    #[cfg(feature = "input-trace-driver")]
+    let feature_on = true;
+    match evaluate_startup_configuration(
+        feature_on,
+        app.config().identifier == MEASUREMENT_IDENTIFIER,
+        None,
+    ) {
+        StartupVerdict::Allow => {}
+        StartupVerdict::Abort(reason) => {
+            eprintln!("[driver] {reason}退出。");
+            std::process::exit(1);
+        }
+    }
+    #[cfg(feature = "input-trace-driver")]
+    {
+        std::thread::Builder::new()
+            .name("driver-handshake-watchdog".into())
+            .spawn(|| {
+                std::thread::sleep(std::time::Duration::from_secs(10));
+                // 标识已核对过（走到这里必为测量标识），看门狗只判握手。
+                match evaluate_startup_configuration(
+                    true,
+                    true,
+                    Some(driver::frontend_handshake_seen()),
+                ) {
+                    StartupVerdict::Allow => {}
+                    StartupVerdict::Abort(reason) => {
+                        eprintln!("[driver] {reason}退出。");
+                        std::process::exit(1);
+                    }
+                }
+            })
+            .expect("spawn driver handshake watchdog");
+    }
+}
 // 同步通道宿主桥（Phase 5 Task 4）：git 通道白名单 exec 桥（argv 形态钉死，
 // 清偿 task-2-report 披露的「webview 生产 exec 桥未落」）+ 信封口令钥匙链
 // （task-2 裁定「存钥匙链归 Task 4」）。模块文档见本文件。
@@ -75,3 +170,53 @@ pub mod window_state;
 // trzsz 本地文件桥（Phase 2 Task 4，B10 下半）：trzsz.js node 模式的 fs 垫片
 // invoke 落点（stat/read/write/list/mkdir/remove/check），模块文档见本文件。
 pub mod trzsz_fs;
+
+#[cfg(test)]
+mod startup_tests {
+    use super::*;
+
+    /// feature 开但标识不是测量标识：拦（忘带 tauri.measurement.conf.json 覆盖）。
+    #[test]
+    fn feature_on_without_measurement_identifier_aborts() {
+        match evaluate_startup_configuration(true, false, None) {
+            StartupVerdict::Abort(reason) => assert!(reason.contains("应用标识"), "{reason}"),
+            other => panic!("应拦，实际 {other:?}"),
+        }
+    }
+
+    /// 测量标识但 feature 没编译：拦（忘带 --features 的最常见错）。
+    #[test]
+    fn measurement_identifier_without_feature_aborts() {
+        match evaluate_startup_configuration(false, true, None) {
+            StartupVerdict::Abort(reason) => assert!(reason.contains("feature"), "{reason}"),
+            other => panic!("应拦，实际 {other:?}"),
+        }
+    }
+
+    /// feature 与标识都对但前端没握手：拦（前端开关没开，看门狗超时时刻）。
+    #[test]
+    fn feature_and_identifier_ok_without_handshake_aborts() {
+        match evaluate_startup_configuration(true, true, Some(false)) {
+            StartupVerdict::Abort(reason) => assert!(reason.contains("握手"), "{reason}"),
+            other => panic!("应拦，实际 {other:?}"),
+        }
+    }
+
+    /// 正式形态（feature 关 + 非测量标识）放行；启动时刻（握手 None）与
+    /// 已握手都放行。
+    #[test]
+    fn production_form_and_ok_forms_allow() {
+        assert_eq!(
+            evaluate_startup_configuration(false, false, None),
+            StartupVerdict::Allow
+        );
+        assert_eq!(
+            evaluate_startup_configuration(true, true, None),
+            StartupVerdict::Allow
+        );
+        assert_eq!(
+            evaluate_startup_configuration(true, true, Some(true)),
+            StartupVerdict::Allow
+        );
+    }
+}

@@ -73,6 +73,8 @@ import {
 import { registerSearch, unregisterSearch, SearchController } from "./SearchAddon";
 import { createTrzszController, type TrzszController } from "./trzsz/TrzszController";
 import { GhostController } from "./completion";
+import { InputTrace } from "./inputTrace";
+import { INPUT_TRACE_ENABLED } from "./traceEnabled";
 import { completionHistory } from "../history/cache";
 import {
   buildContextMenu,
@@ -320,6 +322,14 @@ export const SessionTerminal = memo(function SessionTerminal({ sessionId }: { se
     term.loadAddon(new WebLinksAddon());
     termRef.current = term;
     fitRef.current = fit;
+    // 包 A 输入埋点（2026-12-14）：仅测量构建构造——INPUT_TRACE_ENABLED 在
+    // 发布构建折叠为 false，本分支为死代码，inputTrace 模块被 tree-shaking
+    // 整段裁掉（dist 与 main 构建清单一致）。构造即记 S0、挂 T0 keydown
+    // 捕获监听与 term 的 onRender/onWriteParsed；GhostTerm 代理见 ghost 装配。
+    const trace = INPUT_TRACE_ENABLED
+      ? InputTrace.attach({ sessionId, term, hostEl: hostRef.current })
+      : null;
+    trace?.notePredictionChanged(loadTerminalSettings().completionEnabled);
     const search = new SearchController(term);
     if (hostRef.current) {
       try {
@@ -347,6 +357,7 @@ export const SessionTerminal = memo(function SessionTerminal({ sessionId }: { se
       if (!session?.rustId) return; // 未连接：击键落空（横幅已提示状态）
       const bytes =
         typeof input === "string" ? new TextEncoder().encode(input) : input;
+      trace?.markWrite(); // T4：客户端发出输入（invoke 前；测量构建专用）
       void invoke("write_session", {
         id: session.rustId,
         bytes: Array.from(bytes),
@@ -474,6 +485,7 @@ export const SessionTerminal = memo(function SessionTerminal({ sessionId }: { se
     trzszRef.current = trzsz;
     registerSink(sessionId, {
       write: (bytes) => {
+        trace?.markServerData(); // T5：回显字节到达前端（测量构建专用）
         // B9 sudo 提示检测（旁路，不改流）。功能默认关——门控未开时**跳过**
         // 解码与检测（2026-11-20 性能审计 P3：输出洪流路径上的恒定开销）。
         if (sudoAutofillGateOpen()) observeSudoOutput(bytes);
@@ -508,7 +520,7 @@ export const SessionTerminal = memo(function SessionTerminal({ sessionId }: { se
     const firstSession = useSessionStore
       .getState()
       .sessions.find((x) => x.id === sessionId);
-    if (firstSession) void completionHistory.ensure(firstSession.hostId); // 补全历史冷启动拉取
+    if (firstSession) void completionHistory.ensure(firstSession.hostId).finally(() => trace?.noteHistoryReady()); // 补全历史冷启动拉取（H1 = ensure 落定，成败都算就绪）
     let watch: ReturnType<typeof createCommandWatch> | null = null;
     // 诊断取消宽限门：挂起失败诊断，等用户一个「撤销」的表态。
     const diagnoseGate = new DiagnoseGate({
@@ -519,10 +531,15 @@ export const SessionTerminal = memo(function SessionTerminal({ sessionId }: { se
       watch = createCommandWatch(term, {
         // B8：新提示符 = 旧输入行消失，ghost 全量清态；中断标记随新命令清零
         onPromptStart: () => {
+          trace?.notePromptStart(); // A1（测量构建专用）
           ghostRef.current?.promptStart();
           interruptedRef.current = false;
         },
-        onCommandEnd: () => ghostRef.current?.reset(),
+        // C1：命令开始标记（测量构建专用；现有行为无消费，埋点只记时刻）
+        onCommandEnd: () => {
+          trace?.noteCommandStart();
+          ghostRef.current?.reset(); // 命令已执行：输入行消失，灰字清态
+        },
         onCommandBoundary: () => ghostRef.current?.reset(),
         onCommandDone: ({ exitCode, command, hasOutput }) => {
           const session = useSessionStore
@@ -550,6 +567,7 @@ export const SessionTerminal = memo(function SessionTerminal({ sessionId }: { se
           });
         },
         onCommandFinished: (ev) => {
+          trace?.noteCommandDone(); // D1：命令结束标记到达（测量构建专用）
           const session = useSessionStore
             .getState()
             .sessions.find((x) => x.id === sessionId);
@@ -576,21 +594,26 @@ export const SessionTerminal = memo(function SessionTerminal({ sessionId }: { se
       const { activeId, activePane } = useSessionStore.getState();
       return activeId != null && (activePane[activeId] ?? activeId) === sessionId;
     };
-    const ghost = new GhostController(term, {
-      sources: () => {
-        const s = useSessionStore
-          .getState()
-          .sessions.find((x) => x.id === sessionId);
-        return s
-          ? completionHistory.sources(s.hostId)
-          : { hostHistory: [], globalHistory: [] };
+    const ghost = new GhostController(
+      // 测量构建用 GhostTerm 代理（P2/P3/P5、装饰帧计数、灰字文本抓取）；
+      // 代理只包 registerMarker/registerDecoration，buffer/cols 透传，行为零变化。
+      trace ? trace.createGhostTermProxy(term) : term,
+      {
+        sources: () => {
+          const s = useSessionStore
+            .getState()
+            .sessions.find((x) => x.id === sessionId);
+          return s
+            ? completionHistory.sources(s.hostId)
+            : { hostHistory: [], globalHistory: [] };
+        },
+        enabled: () =>
+          isCurrentPane() && document.hasFocus() && document.activeElement === term.textarea &&
+          useSessionStore.getState().sessions.some(s => s.id === sessionId && s.status === "connected" && s.rustId) &&
+          loadTerminalSettings().completionEnabled && !trzsz.isTransferring(),
+        onAccept: writeToSession,
       },
-      enabled: () =>
-        isCurrentPane() && document.hasFocus() && document.activeElement === term.textarea &&
-        useSessionStore.getState().sessions.some(s => s.id === sessionId && s.status === "connected" && s.rustId) &&
-        loadTerminalSettings().completionEnabled && !trzsz.isTransferring(),
-      onAccept: writeToSession,
-    });
+    );
     ghost.setColor(
       resolveTerminalTheme(paletteKey, useTerminalThemeStore.getState()).brightBlack ?? "#808080",
     ); // 语义令牌：ANSI 注释灰（跟随当前终端配色，非固定品牌值）
@@ -616,10 +639,23 @@ export const SessionTerminal = memo(function SessionTerminal({ sessionId }: { se
     // 击键 → B11 危险输入观察（旁路，不消费）→ ghost 前置语义 → trzsz 过滤器 →
     // PTY（传输态库吞键入；空闲透传）
     const onData = term.onData((d) => {
+      trace?.markOnData(d); // T1（测量构建专用）
       observeDangerInput(d);
-      if (ghost.handleData(d)) return; // Shift+→ 采纳已消费，不进 PTY
+      trace?.markAfterDanger(); // T2：规则扫描结束（测量构建专用）
+      if (ghost.handleData(d)) {
+        trace?.markGhostConsumed(d); // T3 + Esc 吞掉 / → 采纳判定
+        return; // Shift+→ 采纳已消费，不进 PTY
+      }
+      trace?.markAfterGhost(); // T3：灰字前置处理返回（测量构建专用）
       trzsz.processTerminalInput(d);
     });
+
+    // 测量构建：把 term 登记给测试驱动（场景按目标会话取用）。
+    if (INPUT_TRACE_ENABLED) {
+      void import("./testDriver")
+        .then((m) => m.registerDriverTerminal(sessionId, term))
+        .catch(() => {});
+    }
 
     // B11 输入侧防呆：维护「当前输入行」缓冲（shell 拥有行编辑，这里只见
     // 本会话键入的字符——↑召回/Tab 补全不可见，由确认交互兜底）并逐键 classify；
@@ -765,6 +801,12 @@ export const SessionTerminal = memo(function SessionTerminal({ sessionId }: { se
       unregisterTerminalEcho(sessionId);
       unregisterSink(sessionId);
       forgetCwd(sessionId);
+      if (INPUT_TRACE_ENABLED) {
+        void import("./testDriver")
+          .then((m) => m.unregisterDriverTerminal(sessionId))
+          .catch(() => {});
+      }
+      trace?.dispose(); // 摘 T0 捕获监听与 term 级监听，退出注册表
       term.dispose();
       termRef.current = null;
     };

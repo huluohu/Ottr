@@ -17,15 +17,20 @@ use crate::{Result, VaultError};
 
 /// 钥匙链 service（正式数据；Phase 0 spike 用 "ottr.spike" 与之隔离）。
 ///
-/// ⛔ dev 构建与 release 构建强制隔离命名空间（debug_assertions 按 cargo
-/// profile 生效：`tauri dev`/devshot 等 debug 构建走 `.debug` 后缀，正式
-/// 打包走正式名）。事故备案（2026-10-13）：两态曾共用 "ottr.dev"——devshot
-/// 种子库（主密码模式）open 时按「迁移残留清理」删掉同名条目，正式版主
-/// 密钥随之消失、全部已存凭据不可解。命名空间隔离后 dev 物理上碰不到
-/// 正式钥匙。
-#[cfg(debug_assertions)]
+/// ⛔ 三态命名空间强制隔离，判定只写这一处（desktop sync_git 的 SYNC_SERVICE
+/// 直接引用本常量；测量态由 desktop 的 `input-trace-driver` feature 经本 crate
+/// 的 `measurement-keychain` feature 打开，见 desktop/Cargo.toml）：
+///   正式打包 → "ottr.dev"；`tauri dev`/devshot 等 debug 构建 → `.debug` 后缀；
+///   测量构建（release 性能档 + 输入埋点驱动）→ `.measurement` 后缀——release
+///   档没有 debug_assertions，不隔离的话测量构建会落到正式命名空间。
+/// 事故备案（2026-10-13）：两态曾共用 "ottr.dev"——devshot 种子库（主密码
+/// 模式）open 时按「迁移残留清理」删掉同名条目，正式版主密钥随之消失、全部
+/// 已存凭据不可解。命名空间隔离后 dev 物理上碰不到正式钥匙。
+#[cfg(feature = "measurement-keychain")]
+pub const DEFAULT_SERVICE: &str = "ottr.dev.measurement";
+#[cfg(all(not(feature = "measurement-keychain"), debug_assertions))]
 pub const DEFAULT_SERVICE: &str = "ottr.dev.debug";
-#[cfg(not(debug_assertions))]
+#[cfg(all(not(feature = "measurement-keychain"), not(debug_assertions)))]
 pub const DEFAULT_SERVICE: &str = "ottr.dev";
 /// 同一 service 下的 Master Key 条目 account。
 pub const MASTER_KEY_ACCOUNT: &str = "master_key";

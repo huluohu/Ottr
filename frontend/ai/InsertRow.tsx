@@ -21,6 +21,7 @@ import { CopyButton } from "./CopyButton";
 import { aiSessionApi, type AiScopeTarget } from "./sessionApi";
 import { focusedPaneIdOf, focusOriginalPane } from "./aiTargets";
 import { useSessionStore } from "../session/SessionStore";
+import { noteExternalInput } from "../terminal/externalInput";
 
 /** 插入终端的写入面（测试注入点；生产 = write_session 直写 PTY）。 */
 export type TerminalInserter = (rustId: string, text: string) => Promise<void>;
@@ -56,6 +57,13 @@ export async function defaultInserter(rustId: string, text: string): Promise<voi
 export async function defaultScopeInserter(t: InsertTarget, text: string): Promise<void> {
   if (!canInsertCommand(text)) throw new Error("Unsafe terminal insertion");
   return aiSessionApi.insert(t.scopeId, `${t.runId}:${t.blockIndex}`, text);
+}
+
+/** 本次插入的目标前端会话 id（外部写入通知用）：scope 通道 = 绑定的 pane；
+ *  legacy 通道按 rustId 反查。查不到（存量测试面、会话已不在）→ undefined。 */
+function insertSessionId(target: InsertTarget | null, rustId: string | null): string | undefined {
+  if (target) return target.target.paneSessionId;
+  return rustId ? useSessionStore.getState().sessions.find((s) => s.rustId === rustId)?.id : undefined;
 }
 
 /** 分档 → 按钮样式/文案的语义键。 */
@@ -141,6 +149,10 @@ function InsertRow({
   function proceed() {
     if (blocked || stage === "inserted" || submitting) return;
     setSubmitting(true);
+    // 插入绕过终端 onData 直写 PTY、改写输入行：通知目标会话的灰色建议层当场
+    // 作废候选（不等回显）。放在派发处——注入的插入器同样绕不过。
+    const sessionId = insertSessionId(insertTarget, rustId);
+    if (sessionId) noteExternalInput(sessionId);
     const run = scopeMode
       ? scopeInserter(insertTarget, code)
       : rustId

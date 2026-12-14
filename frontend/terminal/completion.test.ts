@@ -1,12 +1,10 @@
 // 智能补全测试（Phase 2 Task 8，B8）：纯引擎 TDD（前缀/两段回退/排序/去重/
-// 空输入/超长行/多行候选剔除）+ GhostController 组件语义（decoration 创建/
-// 清除、Shift+→ 采纳、Esc 忽略、命令执行清除、回显对账、自转发键后待重读、
-// 挂起不清态）+
+// 空输入/超长行/多行候选剔除）+ SuggestionController 组件语义（影子输入、回显
+// 对账、按键语义、有效性判定、decoration 创建/清除、⇧→ 采纳）+
 // **PTY 流纯净性**（ghost 显示期间透传字节与无 ghost 逐字节一致——核心回归）。
 import { describe, expect, it, vi } from "vitest";
 import {
   BUILTIN_COMMANDS,
-  GhostController,
   activeSegmentStart,
   cellWidthOf,
   clipToCells,
@@ -21,6 +19,7 @@ import {
   type GhostDecorationOptions,
   type GhostTerm,
 } from "./completion";
+import { SuggestionController } from "./suggestion";
 
 const SRC = (host: string[] = [], globalList: string[] = []): CompletionSources => ({
   hostHistory: host,
@@ -124,7 +123,7 @@ describe("suggest：纯引擎", () => {
 });
 
 // ---------------------------------------------------------------------------
-// GhostController（造假件）
+// SuggestionController（造假件）
 // ---------------------------------------------------------------------------
 
 interface FakeOpts {
@@ -234,7 +233,7 @@ function fakeTerm(opts: FakeOpts): GhostTerm & {
 }
 
 /** 逐键驱动控制器，收集透传字节（返回 false 的 onData 原文）。 */
-function type(controller: GhostController, keys: string[]): string[] {
+function type(controller: SuggestionController, keys: string[]): string[] {
   const forwarded: string[] = [];
   for (const k of keys) {
     if (!controller.handleData(k)) forwarded.push(k);
@@ -255,6 +254,13 @@ function lastDecoration(term: ReturnType<typeof fakeTerm>): FakeDecoration {
   return last;
 }
 
+/** 最近一次登记的装饰参数（x = 起始列，width = 占用单元格数）。 */
+function lastOption(term: ReturnType<typeof fakeTerm>): GhostDecorationOptions {
+  const last = term.decorationOptions[term.decorationOptions.length - 1];
+  expect(last).toBeTruthy();
+  return last;
+}
+
 /** 唯一活着的装饰经渲染回调后展示的灰字（无活装饰 → 断言失败）。 */
 function shownGhost(term: ReturnType<typeof fakeTerm>): string {
   const [live] = liveDecorations(term);
@@ -263,36 +269,144 @@ function shownGhost(term: ReturnType<typeof fakeTerm>): string {
   return live.element!.textContent ?? "";
 }
 
-describe("GhostController：渲染与按键语义", () => {
-  function setup(host: string[] = ["docker ps -a"], enabled = true) {
-    const term = fakeTerm({ rows: ["root@h:~$ "], cursorX: 10, cols: 80 });
+describe("SuggestionController：影子输入、回显对账与按键语义", () => {
+  /** 提示符后的输入起点（列）。 */
+  const INPUT_COL = 10;
+
+  /** 装一个控制器：提示符 10 列宽，光标停在提示符后，处于 atPrompt。
+      hooks 的三个开关可在 flags 上拨（开关关 / 切走 / 历史未就绪）。 */
+  function setup(host: string[] = ["docker ps -a"], prompt = "root@h:~$ ") {
+    const term = fakeTerm({ rows: [prompt], cursorX: cellWidthOf(prompt), cols: 80 });
     const onAccept = vi.fn();
-    const controller = new GhostController(term, {
+    const flags = { enabled: true, active: true, ready: true };
+    const controller = new SuggestionController(term, {
       sources: () => SRC(host, []),
-      enabled: () => enabled,
+      sourcesReady: () => flags.ready,
+      enabled: () => flags.enabled,
+      isActive: () => flags.active,
       onAccept,
     });
-    controller.promptStart();
-    return { term, controller, onAccept, host, setEnabled: (on: boolean) => { enabled = on; } };
+    controller.handlePromptStart();
+    return { term, controller, onAccept, host, flags };
   }
 
+  /** 模拟回显：行内容变成「提示符 + input」，光标停在 input 第 cursor 字符后。 */
   function echo(term: ReturnType<typeof fakeTerm>, input: string, cursor = input.length) {
-    term.setRow(0, cellLineView([...("root@h:~$ " + input)].map(ch => [ch, 1])));
-    term.buffer.active.cursorX = 10 + cursor;
+    term.setRow(0, cellLineView([...("root@h:~$ " + input)].map((ch) => [ch, 1])));
+    term.buffer.active.cursorX = INPUT_COL + cursor;
   }
 
   const accept = "\x1b[1;2C";
 
+  /** 已输入 doc 且回显到齐、灰字 ker ps -a 已画到屏幕上。 */
   function visible(host: string[] = ["docker ps -a"]) {
     const state = setup(host);
     const { controller, term } = state;
     type(controller, [..."doc"]);
     echo(term, "doc");
-    controller.refresh();
+    controller.handleWriteParsed();
     expect(liveDecorations(term)).toHaveLength(1);
     lastDecoration(term).fireRender();
     return state;
   }
+
+  // --- 影子输入：按键先在本地更新灰字，不等回显 ---
+
+  it("影子输入：打字后不等回显立即出灰字，画在未回显输入之后", () => {
+    const { term, controller } = setup();
+    expect(type(controller, [..."doc"])).toEqual([..."doc"]);
+    expect(shownGhost(term)).toBe("ker ps -a");
+    expect(lastOption(term).x).toBe(INPUT_COL + cellWidthOf("doc"));
+    expect(lastOption(term).width).toBe(cellWidthOf("ker ps -a"));
+  });
+
+  it("回显到齐：光标追上影子输入，同一装饰不重建", () => {
+    const { term, controller } = setup();
+    type(controller, [..."doc"]);
+    const deco = lastDecoration(term);
+    echo(term, "do"); // 部分回显
+    controller.handleWriteParsed();
+    echo(term, "doc");
+    controller.handleWriteParsed();
+    expect(liveDecorations(term)).toHaveLength(1);
+    expect(lastDecoration(term)).toBe(deco);
+    expect(term.decorations).toHaveLength(3); // d / o / c 各登记一次
+  });
+
+  it("采纳后不等回显：下一条建议立即接上，回显到齐灰字原地不重建", () => {
+    const { term, controller, onAccept } = setup(["docker ps -a", "docker ps -al --latest"]);
+    type(controller, [..."doc"]);
+    shownGhost(term);
+    expect(controller.handleData(accept)).toBe(true);
+    expect(onAccept).toHaveBeenCalledWith("ker ps -a");
+    expect(shownGhost(term)).toBe("l --latest"); // 回显还没到
+    const deco = lastDecoration(term);
+    const built = term.decorations.length;
+    expect(lastOption(term).x).toBe(INPUT_COL + cellWidthOf("docker ps -a"));
+    echo(term, "docker"); // 回显分批到达
+    controller.handleWriteParsed();
+    expect(lastDecoration(term)).toBe(deco);
+    echo(term, "docker ps -a");
+    controller.handleWriteParsed();
+    expect(lastDecoration(term)).toBe(deco);
+    expect(term.decorations).toHaveLength(built);
+    expect(shownGhost(term)).toBe("l --latest");
+    expect(controller.handleData(accept)).toBe(true);
+    expect(onAccept).toHaveBeenLastCalledWith("l --latest");
+  });
+
+  it("采纳后回显到达前继续打字：影子叠加，不等回显", () => {
+    const { term, controller, onAccept } = setup(["docker ps -a", "docker ps -al --latest"]);
+    type(controller, [..."doc"]);
+    shownGhost(term);
+    expect(controller.handleData(accept)).toBe(true);
+    expect(type(controller, ["l"])).toEqual(["l"]); // 采纳的文本还没回显就接着打
+    expect(shownGhost(term)).toBe(" --latest");
+    expect(lastOption(term).x).toBe(INPUT_COL + cellWidthOf("docker ps -al"));
+    echo(term, "docker ps -al");
+    controller.handleWriteParsed();
+    expect(shownGhost(term)).toBe(" --latest");
+    expect(controller.handleData(accept)).toBe(true);
+    expect(onAccept).toHaveBeenLastCalledWith(" --latest");
+  });
+
+  // 采纳文本并入影子输入、锚点与跟踪保留。没有下一条建议时再按 ⇧→：透传不
+  // 二次写入，也不清跟踪——随后继续编辑照常出建议。
+  it("采纳后没有下一条建议：再按 ⇧→ 透传不二次写入，跟踪保留", () => {
+    const { term, controller, onAccept } = visible();
+    expect(controller.handleData(accept)).toBe(true);
+    expect(liveDecorations(term)).toHaveLength(0);
+    expect(controller.handleData(accept)).toBe(false);
+    expect(onAccept).toHaveBeenCalledTimes(1);
+    echo(term, "docker ps -a");
+    controller.handleWriteParsed();
+    // 之后每一步编辑，回显确认后建议都按缩短后的输入重出。一次退格只删末尾
+    // 一个字符：`docker ps -` 退一格是 `docker ps `，空格还在。
+    for (const [line, ghost] of [
+      ["docker ps -", "a"],
+      ["docker ps ", "-a"],
+    ] as const) {
+      expect(controller.handleData("\x7f")).toBe(false);
+      echo(term, line);
+      controller.handleWriteParsed();
+      expect(shownGhost(term)).toBe(ghost);
+    }
+  });
+
+  it("没有灰字时按 ⇧→：透传并转待重读，之后第一个键回显确认后出灰字", () => {
+    const { term, controller, onAccept } = setup();
+    expect(controller.handleData(accept)).toBe(false);
+    expect(onAccept).not.toHaveBeenCalled();
+    expect(type(controller, [..."doc"])).toEqual([..."doc"]);
+    expect(liveDecorations(term)).toHaveLength(0); // 待重读：回显确认前不出
+    echo(term, "doc");
+    controller.handleWriteParsed();
+    expect(shownGhost(term)).toBe("ker ps -a");
+    expect(controller.handleData(accept)).toBe(true);
+    expect(onAccept).toHaveBeenCalledWith("ker ps -a");
+  });
+
+  // --- ⇧→ 守卫：只有「候选已画到屏幕上 + 此刻有效」才消费 ---
 
   it.each([
     ["普通右键", "doc", 3, "\x1b[C"],
@@ -310,7 +424,7 @@ describe("GhostController：渲染与按键语义", () => {
     expect(liveDecorations(term)).toHaveLength(0);
   });
 
-  it("只有 Shift+→ 采纳一次，写入内容与灰字一致", () => {
+  it("只有 ⇧→ 采纳一次，写入内容与灰字一致", () => {
     const { term, controller, onAccept } = visible();
     const el = lastDecoration(term).element!;
     expect(el.textContent).toBe("ker ps -a");
@@ -325,69 +439,102 @@ describe("GhostController：渲染与按键语义", () => {
     expect(liveDecorations(term)).toHaveLength(0);
   });
 
-  // 采纳不清态：采纳文本并入已记输入、锚点保留。回显到达前缓冲比已记输入短，
-  // 现有对账自然不出灰字、不能采纳；回显到齐对账通过，按整行出新建议。
-  it("采纳后回显到达，按整行出新建议", () => {
-    const { term, controller, onAccept } = visible([
-      "docker ps -a",
-      "docker ps -a --filter status=exited",
-    ]);
+  it("未绘制不可采纳：装饰登记了但渲染回调还没触发", () => {
+    const { term, controller, onAccept } = setup();
+    type(controller, [..."doc"]);
+    expect(liveDecorations(term)).toHaveLength(1);
+    expect(controller.handleData(accept)).toBe(false);
+    expect(onAccept).not.toHaveBeenCalled();
+    expect(liveDecorations(term)).toHaveLength(0);
+  });
+
+  it("灰字颜色取主题色（setColor）", () => {
+    const { term, controller } = setup();
+    controller.setColor("#123456");
+    type(controller, ["d"]);
+    expect(shownGhost(term)).toBe("ocker ps -a");
+    // jsdom 把颜色序列化成 rgb()：与同色参照元素比对，不绑死写法
+    const reference = document.createElement("div");
+    reference.style.color = "#123456";
+    expect(lastDecoration(term).element!.style.color).toBe(reference.style.color);
+  });
+
+  // --- 画出来的 = 写进去的：终端右缘放不下整个候选时灰字被截短，没完整显示的不可采纳 ---
+
+  it.each([
+    ["等于", 0],
+    ["大于", 1],
+  ] as const)("剩余列数%s灰字宽度：完整可见，⇧→ 采纳且写入文本 = 画出文本", (_, spare) => {
+    const { term, controller, onAccept } = setup();
+    term.cols = INPUT_COL + cellWidthOf("docker ps -a") + spare;
+    type(controller, [..."doc"]);
+    echo(term, "doc");
+    controller.handleWriteParsed();
+    expect(shownGhost(term)).toBe("ker ps -a");
     expect(controller.handleData(accept)).toBe(true);
     expect(onAccept).toHaveBeenCalledWith("ker ps -a");
-    expect(liveDecorations(term)).toHaveLength(0); // 只撤灰字，跟踪保留
-    echo(term, "docker ps -a");
-    controller.refresh();
-    expect(shownGhost(term)).toBe(" --filter status=exited");
   });
 
-  it("采纳后回显到达前再按 Shift+→：原样透传，不二次写入", () => {
-    const { controller, onAccept } = visible();
-    expect(controller.handleData(accept)).toBe(true);
+  it.each([
+    ["差一列", "docker ps -a", "ker ps -"],
+    ["末尾宽字符截在半个字上", "docker ps -a中文", "ker ps -a中"],
+  ] as const)("灰字没完整显示（%s）：只画放得下的部分，⇧→ 不采纳、不写、透传", (_, command, shown) => {
+    const { term, controller, onAccept } = setup([command]);
+    term.cols = INPUT_COL + cellWidthOf(command) - 1; // 比整条命令放下少一列
+    type(controller, [..."doc"]);
+    echo(term, "doc");
+    controller.handleWriteParsed();
+    expect(shownGhost(term)).toBe(shown);
     expect(controller.handleData(accept)).toBe(false);
-    expect(onAccept).toHaveBeenCalledTimes(1);
+    expect(onAccept).not.toHaveBeenCalled();
+    expect(liveDecorations(term)).toHaveLength(0); // 候选作废，转待重读
   });
 
-  it("采纳后回显到达前继续打字，回显后照常出建议", () => {
-    const { term, controller, onAccept } = visible(["docker ps -a", "docker ps -al --latest"]);
-    expect(controller.handleData(accept)).toBe(true);
-    controller.refresh();
-    expect(liveDecorations(term)).toHaveLength(0); // 回显未到：不出灰字
-    expect(type(controller, ["l"])).toEqual(["l"]);
-    echo(term, "docker ps -al"); // 采纳的后缀与补打的字符一并回显
-    controller.refresh();
-    expect(shownGhost(term)).toBe(" --latest");
-    expect(controller.handleData(accept)).toBe(true);
-    expect(onAccept).toHaveBeenLastCalledWith(" --latest");
+  it.each([
+    ["一个空位都没有", "docker ps -a", "doc", 0],
+    ["宽字符只剩一列", "docker中文", "docker", 1],
+  ] as const)("灰字首字就放不下（%s）：不出灰字，⇧→ 不采纳、不写、透传", (_, command, typed, spare) => {
+    const { term, controller, onAccept } = setup([command]);
+    term.cols = INPUT_COL + cellWidthOf(typed) + spare;
+    type(controller, [...typed]);
+    echo(term, typed);
+    controller.handleWriteParsed();
+    expect(liveDecorations(term)).toHaveLength(0);
+    expect(controller.handleData(accept)).toBe(false);
+    expect(onAccept).not.toHaveBeenCalled();
   });
+
+  // --- 不可追踪的键：撤下、透传、锚点保留；下一键以终端现读为基准，等回显确认 ---
 
   it.each(["\t", "\r", "\x1b", "\x1b[1;5C", "\x1b[1;3C", "\x01", "\x1b[A", "paste"])(
-    "%j 透传，撤下候选且旧回显不令其复活", (key) => {
+    "%j 透传，撤下候选且旧回显不令其复活",
+    (key) => {
       const { term, controller, onAccept } = visible();
       expect(controller.handleData(key)).toBe(false);
-      controller.refresh();
+      controller.handleWriteParsed();
       expect(liveDecorations(term)).toHaveLength(0);
       expect(controller.handleData(accept)).toBe(false);
       expect(onAccept).not.toHaveBeenCalled();
     },
   );
 
-  it("Esc 透传到 shell 后，下一次击键恢复建议", () => {
+  it("Esc 透传到 shell：候选收起，下一键回显确认后恢复", () => {
     const { term, controller, onAccept } = visible();
     expect(controller.handleData("\x1b")).toBe(false);
     expect(liveDecorations(term)).toHaveLength(0);
-    controller.refresh();
+    controller.handleWriteParsed();
     expect(liveDecorations(term)).toHaveLength(0); // 旧回显不令其复活
     expect(type(controller, ["k"])).toEqual(["k"]);
+    expect(liveDecorations(term)).toHaveLength(0);
     echo(term, "dock");
-    controller.refresh();
+    controller.handleWriteParsed();
     expect(shownGhost(term)).toBe("er ps -a");
     expect(controller.handleData(accept)).toBe(true);
     expect(onAccept).toHaveBeenCalledWith("er ps -a");
   });
 
-  // 自转发键（Tab、粘贴、方向键、Home/End、Ctrl-A…）改了输入行而无法逐键追踪：
-  // 保留锚点、清已记输入、标记待重读；下一个可打印键把锚点列到光标的现读
-  // 文本加此键当作输入。标记未清之前不出灰字。
+  // Tab、粘贴、方向键、Home/End、Ctrl-A 这类自转发键改了输入行而无法逐键推定：
+  // 保留锚点、丢掉在途输入。下一个键以终端现读为基准，回显确认后出灰字。
   it.each([
     ["Tab 补全", ["\t"], "docker ", "p", "s -a"],
     ["粘贴", ["cker"], "docker", " ", "ps -a"],
@@ -395,213 +542,428 @@ describe("GhostController：渲染与按键语义", () => {
     ["Ctrl-A 再 Ctrl-E", ["\x01", "\x05"], "doc", "k", "er ps -a"],
     ["历史召回再退回", ["\x1b[A", "\x1b[B"], "doc", "k", "er ps -a"],
     ["Ctrl-W 删词", ["\x17"], "", "d", "ocker ps -a"],
-  ] as const)("%s 之后继续打字出灰字", (_, keys, line, key, ghost) => {
+  ] as const)("%s 之后继续打字：下一键回显确认后出灰字", (_, keys, line, key, ghost) => {
     const { term, controller, onAccept } = visible(); // 已输入 doc
     for (const forwarded of keys) expect(controller.handleData(forwarded)).toBe(false);
     echo(term, line);
-    controller.refresh();
-    expect(liveDecorations(term)).toHaveLength(0); // 待重读：标记未清不出灰字
+    controller.handleWriteParsed();
+    expect(liveDecorations(term)).toHaveLength(0);
     expect(type(controller, [key])).toEqual([key]);
+    expect(liveDecorations(term)).toHaveLength(0); // 这一键的回显确认前不出
     echo(term, line + key);
-    controller.refresh();
+    controller.handleWriteParsed();
     expect(shownGhost(term)).toBe(ghost);
     expect(controller.handleData(accept)).toBe(true);
     expect(onAccept).toHaveBeenCalledWith(ghost);
   });
 
+  // 锚点在 atPrompt 后的第一个输入事件记（不限可打印键）：此刻缓冲还是这个键
+  // 生效前的样子，光标即输入起点。
   it.each([
     ["粘贴", ["do"], "do", "c", "ker ps -a"],
     ["Home", ["\x1b[H"], "", "d", "ocker ps -a"],
-  ] as const)("提示符后第一个键是%s：下一个可打印键从整行开始跟踪", (_, keys, line, key, ghost) => {
+  ] as const)("提示符后第一个键是%s：锚点记在它生效之前，下一键按整行跟踪", (_, keys, line, key, ghost) => {
     const { term, controller, onAccept } = setup();
     for (const forwarded of keys) expect(controller.handleData(forwarded)).toBe(false);
     echo(term, line);
-    controller.refresh();
-    expect(term.decorations).toHaveLength(0); // 没有可打印键不出灰字
+    controller.handleWriteParsed();
+    expect(term.decorations).toHaveLength(0);
     expect(type(controller, [key])).toEqual([key]);
     echo(term, line + key);
-    controller.refresh();
+    controller.handleWriteParsed();
     expect(shownGhost(term)).toBe(ghost);
     expect(controller.handleData(accept)).toBe(true);
     expect(onAccept).toHaveBeenCalledWith(ghost);
   });
+
+  it("空行粘贴「git 」后打 c：按「git c」算，不按「c」算", () => {
+    const { term, controller, onAccept } = setup(["git checkout main"]);
+    expect(controller.handleData("git ")).toBe(false);
+    echo(term, "git ");
+    controller.handleWriteParsed();
+    type(controller, ["c"]);
+    echo(term, "git c");
+    controller.handleWriteParsed();
+    expect(shownGhost(term)).toBe("heckout main");
+    expect(controller.handleData(accept)).toBe(true);
+    expect(onAccept).toHaveBeenCalledWith("heckout main");
+  });
+
+  it("多字符可打印 onData（粘贴）：透传、撤下，不出灰字", () => {
+    const { term, controller, onAccept } = visible();
+    expect(controller.handleData("ker")).toBe(false);
+    expect(liveDecorations(term)).toHaveLength(0);
+    echo(term, "docker");
+    controller.handleWriteParsed();
+    expect(liveDecorations(term)).toHaveLength(0);
+    expect(controller.handleData(accept)).toBe(false);
+    expect(onAccept).not.toHaveBeenCalled();
+  });
+
+  // --- 令输入行不复存在的键 ---
 
   it.each([
     ["回车", "\r"],
     ["Ctrl-C", "\x03"],
     ["Ctrl-L", "\x0c"],
     ["带换行的粘贴", "ps\n-a"],
-  ] as const)("%s 透传后清态，等下一个提示符", (_, key) => {
+  ] as const)("%s 透传后不出灰字，等下一个提示符", (_, key) => {
     const { term, controller, onAccept } = visible();
     expect(controller.handleData(key)).toBe(false);
+    expect(liveDecorations(term)).toHaveLength(0);
     expect(type(controller, ["k"])).toEqual(["k"]);
     echo(term, "dock");
-    controller.refresh();
-    expect(term.decorations).toHaveLength(1);
+    controller.handleWriteParsed();
+    expect(liveDecorations(term)).toHaveLength(0);
     expect(controller.handleData(accept)).toBe(false);
     expect(onAccept).not.toHaveBeenCalled();
   });
 
   it.each([
-    ["光标换到下一行", (term: ReturnType<typeof fakeTerm>) => { term.buffer.active.cursorY++; }],
-    ["锚点左侧文本被改写", (term: ReturnType<typeof fakeTerm>) =>
-      term.setRow(0, cellLineView([..."root@h:~   doc"].map((ch) => [ch, 1])))],
-  ] as const)("透传键后%s：待重读作废，清态等下一个提示符", (_, derange) => {
-    const { term, controller } = visible();
-    expect(controller.handleData("\t")).toBe(false);
-    derange(term);
-    expect(type(controller, ["k"])).toEqual(["k"]);
-    controller.refresh();
-    expect(term.decorations).toHaveLength(1);
-  });
-
-  it("透传键之后照旧核对光标右侧：右边有内容不出灰字", () => {
+    ["Ctrl-C", (c: SuggestionController) => c.handleData("\x03")],
+    ["Ctrl-L", (c: SuggestionController) => c.handleData("\x0c")],
+    ["尺寸变化", (c: SuggestionController) => c.handleResize()],
+  ] as const)("行非空时%s：清锚并封印到下一个提示符", (_, act) => {
     const { term, controller, onAccept } = visible();
-    expect(controller.handleData("\t")).toBe(false);
-    echo(term, "docker ps -a", 7); // 补全整条，光标停在 docker 之后
-    controller.refresh();
-    expect(type(controller, ["p"])).toEqual(["p"]);
-    echo(term, "docker pps -a", 8);
-    controller.refresh();
-    expect(term.decorations).toHaveLength(1);
-    expect(controller.handleData(accept)).toBe(false);
-    expect(onAccept).not.toHaveBeenCalled();
-  });
-
-  it("尺寸变化、滚动触发的失效仍清态，等下一个提示符", () => {
-    const { term, controller, onAccept } = visible();
-    controller.invalidateInput();
-    expect(type(controller, ["k"])).toEqual(["k"]);
-    echo(term, "dock");
-    controller.refresh();
-    expect(term.decorations).toHaveLength(1);
-    expect(controller.handleData(accept)).toBe(false);
-    expect(onAccept).not.toHaveBeenCalled();
-  });
-
-  it("失焦再聚焦后继续打字出灰字", () => {
-    const { term, controller, onAccept, setEnabled } = visible();
-    setEnabled(false); // 失焦：enabled() = false
-    controller.refresh(); // 失焦期间回显到达：不出灰字，状态保留
+    const built = term.decorations.length;
+    act(controller);
     expect(liveDecorations(term)).toHaveLength(0);
-    setEnabled(true); // 重新聚焦
-    expect(type(controller, ["k"])).toEqual(["k"]);
-    echo(term, "dock");
-    controller.refresh();
-    expect(shownGhost(term)).toBe("er ps -a");
-    expect(controller.handleData(accept)).toBe(true);
-    expect(onAccept).toHaveBeenCalledWith("er ps -a");
+    expect(type(controller, [..."ls"])).toEqual([..."ls"]);
+    echo(term, "ls");
+    controller.handleWriteParsed();
+    expect(term.decorations).toHaveLength(built); // 封印中：不出灰字
+    expect(controller.handleData(accept)).toBe(false);
+    expect(onAccept).not.toHaveBeenCalled();
+    echo(term, "");
+    controller.handlePromptStart(); // 新提示符解封
+    expect(type(controller, [..."ls"])).toEqual([..."ls"]);
+    expect(shownGhost(term)).toBe(" -la");
   });
 
-  it("输入法上屏后继续跟踪，下一次击键出灰字", () => {
-    const { term, controller, onAccept } = setup();
+  it("待重读中行上仍有内容时 Ctrl-L：照样清锚封印，下一键不在行尾误记锚", () => {
+    const { term, controller, onAccept } = visible();
+    expect(controller.handleData("\t")).toBe(false); // Tab：转待重读，终端上是 docker
+    echo(term, "docker ");
+    controller.handleWriteParsed();
+    expect(controller.handleData("\x0c")).toBe(false);
+    expect(type(controller, [..."ps"])).toEqual([..."ps"]);
+    echo(term, "docker ps");
+    controller.handleWriteParsed();
+    expect(liveDecorations(term)).toHaveLength(0); // 行非空：封印到下一个提示符
+    expect(controller.handleData(accept)).toBe(false);
+    expect(onAccept).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["Ctrl-C", (c: SuggestionController) => c.handleData("\x03")],
+    ["Ctrl-L", (c: SuggestionController) => c.handleData("\x0c")],
+    ["尺寸变化", (c: SuggestionController) => c.handleResize()],
+  ] as const)("行空时%s：只清锚不封，下一个输入事件重新记锚", (_, act) => {
+    const { term, controller } = setup();
     type(controller, ["d"]);
     echo(term, "d");
-    controller.refresh();
-    expect(controller.handleData("o")).toBe(false); // 单字上屏：与击键一样记账
+    controller.handleWriteParsed();
+    expect(controller.handleData("\x7f")).toBe(false); // 删到行空
+    echo(term, "");
+    controller.handleWriteParsed();
+    act(controller);
+    expect(type(controller, [..."do"])).toEqual([..."do"]);
     echo(term, "do");
-    controller.refresh();
+    controller.handleWriteParsed();
     expect(shownGhost(term)).toBe("cker ps -a");
-    expect(controller.handleData("ck")).toBe(false); // 整串上屏：多字符一次到达
-    echo(term, "dock");
-    controller.refresh();
-    expect(liveDecorations(term)).toHaveLength(0); // 待重读：不出灰字
-    expect(type(controller, ["e"])).toEqual(["e"]);
-    echo(term, "docke");
-    controller.refresh();
-    expect(shownGhost(term)).toBe("r ps -a");
+  });
+
+  // --- 回显对账：部分回显、回显到齐、退格缩短、失配作废 ---
+
+  it("部分回显：已到部分从影子扣掉，候选不闪断", () => {
+    const { term, controller, onAccept } = setup();
+    type(controller, [..."doc"]); // 影子，未回显
+    const deco = lastDecoration(term);
+    deco.fireRender();
+    const built = term.decorations.length;
+    echo(term, "do"); // 回显到一半
+    controller.handleWriteParsed();
+    expect(liveDecorations(term)).toHaveLength(1);
+    expect(lastDecoration(term)).toBe(deco);
+    echo(term, "doc");
+    controller.handleWriteParsed();
+    expect(lastDecoration(term)).toBe(deco);
+    expect(term.decorations).toHaveLength(built);
     expect(controller.handleData(accept)).toBe(true);
-    expect(onAccept).toHaveBeenCalledWith("r ps -a");
+    expect(onAccept).toHaveBeenCalledWith("ker ps -a");
+  });
+
+  it("外部改行经对账撤下候选，恢复原文也不复活", () => {
+    const { term, controller } = visible();
+    echo(term, "dog");
+    controller.handleWriteParsed();
+    expect(liveDecorations(term)).toHaveLength(0);
+    echo(term, "doc");
+    controller.handleWriteParsed();
+    expect(liveDecorations(term)).toHaveLength(0);
+  });
+
+  it("对账失败锚点保留：外部改行后候选撤、⇧→ 不采纳，下一键回显后按现读重出", () => {
+    const { term, controller, onAccept } = visible(["docker ps -a", "dog --all"]);
+    echo(term, "do"); // 行被改短（如 shell 的删词）
+    controller.handleWriteParsed();
+    expect(liveDecorations(term)).toHaveLength(0);
+    expect(controller.handleData(accept)).toBe(false);
+    expect(onAccept).not.toHaveBeenCalled();
+    expect(type(controller, ["g"])).toEqual(["g"]); // 没有新的提示符
+    expect(liveDecorations(term)).toHaveLength(0);
+    echo(term, "dog");
+    controller.handleWriteParsed();
+    expect(shownGhost(term)).toBe(" --all");
+    expect(controller.handleData(accept)).toBe(true);
+    expect(onAccept).toHaveBeenCalledWith(" --all");
+  });
+
+  // --- 非按键外部写入（AI 面板插入、历史面板插入）---
+
+  it("外部写入通知：候选当场作废（不等回显），⇧→ 不采纳；锚点保留，下一键回显后重出", () => {
+    const { term, controller, onAccept } = visible(["docker ps -a", "docker ps -a-x"]);
+    controller.handleExternalInput();
+    expect(liveDecorations(term)).toHaveLength(0);
+    expect(controller.handleData(accept)).toBe(false);
+    expect(onAccept).not.toHaveBeenCalled();
+    echo(term, "docker ps -a"); // 插入内容的回显这时才到
+    controller.handleWriteParsed();
+    expect(type(controller, ["-"])).toEqual(["-"]);
+    expect(liveDecorations(term)).toHaveLength(0);
+    echo(term, "docker ps -a-");
+    controller.handleWriteParsed();
+    expect(shownGhost(term)).toBe("x");
+  });
+
+  it("外部插入的回显到达（通知没赶上）：对账失配撤下候选，⇧→ 不采纳", () => {
+    const { term, controller, onAccept } = visible(["docker ps -a", "docker ps -ax"]);
+    echo(term, "docker ps -a");
+    controller.handleWriteParsed();
+    expect(liveDecorations(term)).toHaveLength(0);
+    expect(controller.handleData(accept)).toBe(false);
+    expect(onAccept).not.toHaveBeenCalled();
+  });
+
+  // --- 退格：未回显部分回退影子立即重算；已回显部分等回显到、位置核对成立再出 ---
+
+  it("退格删的是未回显的影子：立即按缩短后的输入重算候选，不等回显", () => {
+    const { term, controller } = setup(["docker ps -a", "docker ps -al --latest"]);
+    type(controller, [..."doc"]);
+    shownGhost(term);
+    expect(controller.handleData(accept)).toBe(true);
+    expect(type(controller, ["l"])).toEqual(["l"]);
+    expect(shownGhost(term)).toBe(" --latest");
+    expect(controller.handleData("\x7f")).toBe(false);
+    expect(shownGhost(term)).toBe("l --latest");
+    expect(lastOption(term).x).toBe(INPUT_COL + cellWidthOf("docker ps -a"));
+    expect(controller.handleData("\x7f")).toBe(false);
+    expect(shownGhost(term)).toBe("a"); // 候选换了，不是恢复旧的
+    expect(lastOption(term).x).toBe(INPUT_COL + cellWidthOf("docker ps -"));
+  });
+
+  it("行尾退格：当下撤下，回显到且位置核对成立后按缩短后的输入重出", () => {
+    const { term, controller, onAccept } = visible();
+    expect(controller.handleData("\x7f")).toBe(false);
+    expect(liveDecorations(term)).toHaveLength(0);
+    echo(term, "do");
+    controller.handleWriteParsed();
+    expect(shownGhost(term)).toBe("cker ps -a");
+    expect(controller.handleData(accept)).toBe(true);
+    expect(onAccept).toHaveBeenCalledWith("cker ps -a");
+  });
+
+  it("退格后回显到达前补打一字：回显到后按「缩短 + 补字」出灰字", () => {
+    const { term, controller } = visible(["docker ps -a", "dokku apps:list"]);
+    expect(controller.handleData("\x7f")).toBe(false);
+    expect(type(controller, ["k"])).toEqual(["k"]);
+    expect(liveDecorations(term)).toHaveLength(0);
+    echo(term, "do"); // 退格的回显先到
+    controller.handleWriteParsed();
+    expect(shownGhost(term)).toBe("ku apps:list"); // 按 do + k 检索
+    const deco = lastDecoration(term);
+    echo(term, "dok"); // 补字的回显后到
+    controller.handleWriteParsed();
+    expect(lastDecoration(term)).toBe(deco);
   });
 
   it("退格删到已记输入之外不清态，继续打字照常出灰字", () => {
     const { term, controller } = visible();
     for (let i = 0; i < 4; i++) expect(controller.handleData("\x7f")).toBe(false);
     echo(term, "");
-    controller.refresh();
+    controller.handleWriteParsed();
     expect(liveDecorations(term)).toHaveLength(0);
     type(controller, [..."doc"]);
     echo(term, "doc");
-    controller.refresh();
+    controller.handleWriteParsed();
     expect(shownGhost(term)).toBe("ker ps -a");
   });
 
-  it("无 A 或命令已执行时不提示，新的 A 恢复", () => {
-    const { term, controller } = setup();
-    controller.reset();
-    for (const key of ["", "\r"]) {
-      if (key) {
-        controller.promptStart();
-        controller.handleData(key);
-      }
-      expect(type(controller, [..."doc"])).toEqual([..."doc"]);
-      echo(term, "doc");
-      controller.refresh();
-      expect(liveDecorations(term)).toHaveLength(0);
-      echo(term, "");
-    }
-    controller.promptStart();
-    type(controller, [..."doc"]);
-    echo(term, "doc");
-    controller.refresh();
-    expect(liveDecorations(term)).toHaveLength(1);
-  });
+  // --- 有效性：行中不出、非命令行不出、失焦撤下、冷启动门控 ---
 
-  it("部分回显等待，完整回显后只建一个装饰，未绘制不可采纳", () => {
-    const { term, controller } = setup();
-    type(controller, [..."doc"]);
-    echo(term, "do");
-    controller.refresh();
-    expect(term.decorations).toHaveLength(0);
-    echo(term, "doc");
-    controller.refresh();
-    controller.refresh();
-    expect(term.decorations).toHaveLength(1);
-    expect(controller.handleData(accept)).toBe(false);
-  });
-
-  it("退格后等待新的回显再采纳", () => {
-    const { term, controller, onAccept } = visible();
-    expect(controller.handleData("\x7f")).toBe(false);
-    echo(term, "do");
-    controller.refresh();
-    lastDecoration(term).fireRender();
-    expect(controller.handleData(accept)).toBe(true);
-    expect(onAccept).toHaveBeenCalledWith("cker ps -a");
-  });
-
-  it("外部改写经 refresh 撤下，恢复原文也不复活", () => {
-    const { term, controller } = visible();
-    echo(term, "dog");
-    controller.refresh();
-    echo(term, "doc");
-    controller.refresh();
-    expect(liveDecorations(term)).toHaveLength(0);
-  });
-
-  it("行中开始输入不出灰字", () => {
-    const { term, controller } = setup();
+  it("光标落在行中打字：右侧有内容不出灰字，→/⇧→ 透传", () => {
+    const { term, controller, onAccept } = setup();
     echo(term, "ls", 0);
-    type(controller, [..."doc"]);
+    expect(type(controller, [..."doc"])).toEqual([..."doc"]);
+    expect(liveDecorations(term)).toHaveLength(0);
     echo(term, "docls", 3);
-    controller.refresh();
-    expect(term.decorations).toHaveLength(0);
+    controller.handleWriteParsed();
+    expect(liveDecorations(term)).toHaveLength(0);
+    expect(controller.handleData("\x1b[C")).toBe(false);
     expect(controller.handleData(accept)).toBe(false);
+    expect(onAccept).not.toHaveBeenCalled();
   });
 
-  it("光标换行使装饰失效", () => {
-    const { term, controller } = visible();
-    term.buffer.active.cursorY++;
-    controller.refresh();
+  it("行首插入（Ctrl-A 后打字）不出灰字：不再出现 cd ..ls", () => {
+    const { term, controller, onAccept } = setup(["ls -la"]);
+    type(controller, [..."ls"]);
+    shownGhost(term);
+    expect(controller.handleData("\x01")).toBe(false); // Ctrl-A：光标回行首
+    expect(liveDecorations(term)).toHaveLength(0);
+    echo(term, "ls", 0);
+    controller.handleWriteParsed();
+    expect(type(controller, [..."cd"])).toEqual([..."cd"]);
+    expect(liveDecorations(term)).toHaveLength(0);
+    echo(term, "cdls", 2);
+    controller.handleWriteParsed();
+    expect(liveDecorations(term)).toHaveLength(0);
+    expect(controller.handleData("\x1b[C")).toBe(false);
+    expect(controller.handleData(accept)).toBe(false);
+    expect(onAccept).not.toHaveBeenCalled();
+  });
+
+  it("透传键之后照旧核对光标右侧：右边有内容不出灰字", () => {
+    const { term, controller, onAccept } = visible();
+    expect(controller.handleData("\t")).toBe(false);
+    echo(term, "docker ps -a", 7); // 补全整条，光标停在 docker 之后
+    controller.handleWriteParsed();
+    expect(type(controller, ["p"])).toEqual(["p"]);
+    echo(term, "docker pps -a", 8);
+    controller.handleWriteParsed();
     expect(liveDecorations(term)).toHaveLength(0);
     expect(controller.handleData(accept)).toBe(false);
+    expect(onAccept).not.toHaveBeenCalled();
+  });
+
+  it("没见过 A：打字不出灰字，⇧→ 透传", () => {
+    const { term, controller, onAccept } = setup();
+    controller.reset();
+    expect(type(controller, [..."doc"])).toEqual([..."doc"]);
+    echo(term, "doc");
+    controller.handleWriteParsed();
+    expect(term.decorations).toHaveLength(0);
+    expect(controller.handleData(accept)).toBe(false);
+    expect(onAccept).not.toHaveBeenCalled();
+  });
+
+  it("命令执行中（running，如 >>> 提示符后打字）不出灰字，⇧→ 透传", () => {
+    const { term, controller, onAccept } = setup();
+    controller.handleCommandStart();
+    controller.handleCommandDone(); // 只有 D、没有 A：仍在 running
+    expect(type(controller, [..."doc"])).toEqual([..."doc"]);
+    echo(term, "doc");
+    controller.handleWriteParsed();
+    expect(term.decorations).toHaveLength(0);
+    expect(controller.handleData(accept)).toBe(false);
+    expect(onAccept).not.toHaveBeenCalled();
+  });
+
+  it("回车后进入 running（sh 系无 C 标记），下一个 A 恢复出灰字", () => {
+    const { term, controller } = visible();
+    expect(controller.handleData("\r")).toBe(false);
+    expect(liveDecorations(term)).toHaveLength(0);
+    type(controller, [..."ls"]);
+    echo(term, "ls");
+    controller.handleWriteParsed();
+    expect(liveDecorations(term)).toHaveLength(0);
+    echo(term, "");
+    controller.handlePromptStart();
+    type(controller, [..."ls"]);
+    expect(shownGhost(term)).toBe(" -la");
+  });
+
+  it("光标换行后不出灰字，⇧→ 透传", () => {
+    const { term, controller, onAccept } = visible();
+    term.buffer.active.cursorY++;
+    controller.handleWriteParsed();
+    expect(liveDecorations(term)).toHaveLength(0);
+    expect(controller.handleData(accept)).toBe(false);
+    expect(onAccept).not.toHaveBeenCalled();
+  });
+
+  it("失焦/切走：只撤下灰字，跟踪保留；回来后继续打字照常出", () => {
+    const { term, controller, onAccept, flags } = visible();
+    flags.active = false; // 失焦/切页签
+    controller.dismiss();
+    expect(liveDecorations(term)).toHaveLength(0);
+    echo(term, "dock"); // 不在场期间有回显到达：不出灰字
+    controller.handleWriteParsed();
+    expect(liveDecorations(term)).toHaveLength(0);
+    flags.active = true; // 回到本终端
+    expect(type(controller, ["e"])).toEqual(["e"]);
+    echo(term, "docke");
+    controller.handleWriteParsed();
+    expect(shownGhost(term)).toBe("r ps -a");
+    expect(controller.handleData(accept)).toBe(true);
+    expect(onAccept).toHaveBeenCalledWith("r ps -a");
+  });
+
+  it("失焦后 ⇧→ 透传，不采纳", () => {
+    const { term, controller, onAccept } = visible();
+    controller.dismiss();
+    expect(liveDecorations(term)).toHaveLength(0);
+    expect(controller.handleData(accept)).toBe(false);
+    expect(onAccept).not.toHaveBeenCalled();
+  });
+
+  it("滚离底部只是撤下：装饰移除，⇧→ 透传", () => {
+    const { term, controller, onAccept } = visible();
+    controller.dismiss();
+    expect(liveDecorations(term)).toHaveLength(0);
+    expect(controller.handleData(accept)).toBe(false);
+    expect(onAccept).not.toHaveBeenCalled();
+  });
+
+  it("输入法：组字撤下；上屏的那一次（含单字）按粘贴处理，不当打字", () => {
+    const { term, controller, onAccept } = setup();
+    type(controller, ["d"]);
+    echo(term, "d");
+    controller.handleWriteParsed();
+    controller.handleCompositionStart();
+    expect(liveDecorations(term)).toHaveLength(0);
+    echo(term, "d");
+    controller.handleWriteParsed();
+    expect(liveDecorations(term)).toHaveLength(0); // 组字期间不出
+    controller.handleCompositionEnd();
+    expect(controller.handleData("o")).toBe(false); // 单字上屏
+    echo(term, "do");
+    controller.handleWriteParsed();
+    expect(liveDecorations(term)).toHaveLength(0);
+    expect(type(controller, ["c"])).toEqual(["c"]); // 之后的击键恢复
+    echo(term, "doc");
+    controller.handleWriteParsed();
+    expect(shownGhost(term)).toBe("ker ps -a");
+    expect(controller.handleData(accept)).toBe(true);
+    expect(onAccept).toHaveBeenCalledWith("ker ps -a");
+  });
+
+  it("冷启动：历史缓存未就绪不出灰字（含内置表），就绪后打字照常出", () => {
+    const { term, controller, flags } = setup();
+    flags.ready = false;
+    expect(type(controller, [..."do"])).toEqual([..."do"]);
+    echo(term, "do");
+    controller.handleWriteParsed();
+    expect(term.decorations).toHaveLength(0);
+    flags.ready = true;
+    type(controller, ["c"]);
+    expect(shownGhost(term)).toBe("ker ps -a"); // 影子：不等回显
   });
 
   it("禁用、备用缓冲、候选来源变化均不能采纳", () => {
-    for (const change of ["disabled", "alternate", "source"]) {
-        const { term, controller, onAccept, setEnabled, host } = visible();
+    for (const change of ["disabled", "alternate", "source"] as const) {
+      const { term, controller, onAccept, flags, host } = visible();
       if (change === "alternate") term.buffer.active.type = "alternate";
-      if (change === "disabled") setEnabled(false);
+      if (change === "disabled") flags.enabled = false;
       if (change === "source") host[0] = "docker run";
       expect(controller.handleData(accept)).toBe(false);
       expect(onAccept).not.toHaveBeenCalled();
@@ -610,30 +972,40 @@ describe("GhostController：渲染与按键语义", () => {
 
   it("没有匹配或开关关闭时不渲染", () => {
     for (const enabled of [false, true]) {
-      const { term, controller } = setup(undefined, enabled);
+      const { term, controller, flags } = setup();
+      flags.enabled = enabled;
       const input = enabled ? "zz" : "doc";
       expect(type(controller, [...input])).toEqual([...input]);
       echo(term, input);
-      controller.refresh();
+      controller.handleWriteParsed();
       expect(term.decorations).toHaveLength(0);
     }
   });
 
   it("CJK 提示符后的装饰位置按列计算", () => {
     const prompt = "用户@主机:~$ ";
-    const term = fakeTerm({ rows: [prompt], cursorX: cellWidthOf(prompt), cols: 80 });
-    const controller = new GhostController(term, {
-      sources: () => SRC(["docker ps -a"], []),
-      enabled: () => true,
-      onAccept: vi.fn(),
-    });
-    controller.promptStart();
+    const { term, controller } = setup(["docker ps -a"], prompt);
     type(controller, [..."doc"]);
-    term.setRow(0, cellLineView([...(prompt + "doc")].map(ch => [ch, cellWidthOf(ch)])));
+    term.setRow(0, cellLineView([...(prompt + "doc")].map((ch) => [ch, cellWidthOf(ch)])));
     term.buffer.active.cursorX += 3;
-    controller.refresh();
-    expect(term.decorationOptions[0].x).toBe(16);
-    expect(term.decorationOptions[0].width).toBe(cellWidthOf("ker ps -a"));
+    controller.handleWriteParsed();
+    expect(lastOption(term).x).toBe(16);
+    expect(lastOption(term).width).toBe(cellWidthOf("ker ps -a"));
+  });
+
+  it.each(["reset", "dispose"] as const)("%s：撤下灰字并清态，新的 A 到达后恢复", (method) => {
+    const { term, controller } = visible();
+    controller[method]();
+    expect(liveDecorations(term)).toHaveLength(0);
+    echo(term, "");
+    type(controller, [..."doc"]);
+    echo(term, "doc");
+    controller.handleWriteParsed();
+    expect(liveDecorations(term)).toHaveLength(0);
+    echo(term, "");
+    controller.handlePromptStart();
+    type(controller, [..."doc"]);
+    expect(shownGhost(term)).toBe("ker ps -a");
   });
 
   it("宽度工具：CJK 计 2 列、按列截断", () => {

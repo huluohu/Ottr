@@ -10,6 +10,7 @@ import { invoke } from "@tauri-apps/api/core";
 import i18n from "../i18n";
 import { CodeBlockRow, defaultScopeInserter, type InsertTarget, type ScopeInserter } from "./InsertRow";
 import { useSessionStore, type Session } from "../session/SessionStore";
+import { registerExternalInputListener, unregisterExternalInputListener } from "../terminal/externalInput";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 
@@ -145,4 +146,35 @@ it("危险命令（yellow）第二击才插；绑定换新（scopeId 变）→ �
       "sudo systemctl restart nginx",
     );
   });
+});
+
+// 终端灰色建议只在 onData 上跟踪击键；插入终端绕过 onData 直写 PTY、改写输入
+// 行。发出写入的同时通知目标会话，终端的建议控制器据此当场作废候选（不等回
+// 显）——与跨目标守卫同理，注入的测试插入器绕不过。
+it("插入终端 = 非按键外部写入：点击即通知绑定 pane 的建议控制器（scope 通道），不等写入返回", () => {
+  seedFocus("pane-a");
+  const notified = vi.fn();
+  registerExternalInputListener("pane-a", notified);
+  const scopeInserter: ScopeInserter = vi.fn(() => new Promise<void>(() => {})); // 写入一直不返回
+  try {
+    render(<CodeBlockRow code="df -h" rustId={null} inserter={vi.fn()} insertTarget={BINDING_A} scopeInserter={scopeInserter} />);
+    fireEvent.click(screen.getByTestId("ai-insert"));
+    expect(scopeInserter).toHaveBeenCalledTimes(1);
+    expect(notified).toHaveBeenCalledTimes(1);
+  } finally {
+    unregisterExternalInputListener("pane-a");
+  }
+});
+
+it("legacy 通道（rustId 直写）：按 rustId 反查会话后通知", () => {
+  seedFocus("pane-a");
+  const notified = vi.fn();
+  registerExternalInputListener("pane-a", notified);
+  try {
+    render(<CodeBlockRow code="df -h" rustId="pty-a" inserter={vi.fn().mockResolvedValue(undefined)} />);
+    fireEvent.click(screen.getByTestId("ai-insert"));
+    expect(notified).toHaveBeenCalledTimes(1);
+  } finally {
+    unregisterExternalInputListener("pane-a");
+  }
 });

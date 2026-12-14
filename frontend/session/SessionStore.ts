@@ -44,6 +44,7 @@ import {
   type Rect,
 } from "../terminal/split";
 import { showToast } from "../ui/toastStore";
+import { noteExternalInput } from "../terminal/externalInput";
 // 以下四个模块自本文件拆出（2026-10-08 遗留项②，公共 API 经 export * 原样）：
 // types（状态机类型）/ encoding（编码纯函数）/ retry（退避与本地设置）/
 // terminal（终端 sink 注册表 + 收尾钩子）。store 动作面共享同一 set()，
@@ -1357,6 +1358,7 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
       st.activeId != null ? (st.activePane[st.activeId] ?? st.activeId) : null;
     const session = st.sessions.find((s) => s.id === focused);
     if (!session?.rustId) return; // 无活动终端/未连接：无处插入（静默）
+    noteExternalInput(session.id); // 非按键外部写入：终端灰色建议当场作废
     void invoke("write_session", {
       id: session.rustId,
       bytes: Array.from(new TextEncoder().encode(text)),

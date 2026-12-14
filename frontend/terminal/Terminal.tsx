@@ -23,12 +23,13 @@
 // 本地文件 IO 走 trzsz fs 垫片（trzsz/fsShim.ts → commands/trzsz_fs.rs）。终端区
 // 拖拽文件 → 询问「trz 上传 / 插入路径」（TrzszDropDialog）。
 //
-// 智能补全（Phase 2 Task 8，B8）：fish 风格 ghost text——GhostController 挂在
-// onData **前置位**（先于 trzsz）：有效建议用 Shift+→ 采纳（补全剩余文本走
-// writeToSession 同一出口）、Esc 忽略；无 ghost 一切透传 shell。渲染是 xterm
+// 智能补全（Phase 2 Task 8，B8）：fish 风格 ghost text——SuggestionController 挂在
+// onData **前置位**（先于 trzsz）：命令行上的击键先在本地更新灰字（影子输入，
+// 不等回显），只有候选可见且此刻有效时 Shift+→ 采纳（补全剩余文本走
+// writeToSession 同一出口）；其余按键一律透传 shell。渲染是 xterm
 // decoration 纯视觉层（PTY 零污染）；建议来源 = 历史缓存（history/cache.ts，
 // history_search 空 query 复用 + onCommandFinished 增量）+ 内置命令表
-// （terminal/completion.ts 纯引擎）。开关在右键菜单（默认开）。
+// （terminal/completion.ts 纯引擎），缓存就绪前不出灰字。开关在右键菜单（默认开）。
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Terminal as XTerm } from "@xterm/xterm";
@@ -72,7 +73,8 @@ import {
 } from "./SudoAutofill";
 import { registerSearch, unregisterSearch, SearchController } from "./SearchAddon";
 import { createTrzszController, type TrzszController } from "./trzsz/TrzszController";
-import { GhostController } from "./completion";
+import { SuggestionController } from "./suggestion";
+import { registerExternalInputListener, unregisterExternalInputListener } from "./externalInput";
 import { InputTrace } from "./inputTrace";
 import { INPUT_TRACE_ENABLED } from "./traceEnabled";
 import { completionHistory } from "../history/cache";
@@ -153,7 +155,7 @@ export const SessionTerminal = memo(function SessionTerminal({ sessionId }: { se
   const termRef = useRef<XTerm | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
   const trzszRef = useRef<TrzszController | null>(null);
-  const ghostRef = useRef<GhostController | null>(null);
+  const suggestionRef = useRef<SuggestionController | null>(null);
   // OSC133 watch 句柄：connected 转换时 resetCycle——重连后新 shell 的首个 D
   // 重新受「无 A 不消费」启动门卫（否则旧 shell 的 promptRow 残留会放行）。
   const watchRef = useRef<{ dispose(): void; resetCycle(): void } | null>(null);
@@ -249,7 +251,7 @@ export const SessionTerminal = memo(function SessionTerminal({ sessionId }: { se
       const term = termRef.current;
       if (!term) return;
       const s = loadTerminalSettings();
-      if (!s.completionEnabled) ghostRef.current?.invalidateInput();
+      if (!s.completionEnabled) suggestionRef.current?.dismiss(); // 开关关掉：先撤下，下一次判定起不再出
       term.options.fontFamily = s.fontFamily ?? DEFAULT_TERMINAL_FONT_FAMILY;
       term.options.fontSize = s.fontSize ?? 13;
       term.options.screenReaderMode = s.screenReaderMode;
@@ -520,7 +522,15 @@ export const SessionTerminal = memo(function SessionTerminal({ sessionId }: { se
     const firstSession = useSessionStore
       .getState()
       .sessions.find((x) => x.id === sessionId);
-    if (firstSession) void completionHistory.ensure(firstSession.hostId).finally(() => trace?.noteHistoryReady()); // 补全历史冷启动拉取（H1 = ensure 落定，成败都算就绪）
+    // 补全历史冷启动拉取。H1 = ensure 落定（成败都算就绪）；落定前建议层不出
+    // 灰字（冷启动门控：先出内置表再换成历史会跳变）。
+    let sourcesReady = false;
+    if (firstSession) {
+      void completionHistory.ensure(firstSession.hostId).finally(() => {
+        sourcesReady = true;
+        trace?.noteHistoryReady();
+      });
+    }
     let watch: ReturnType<typeof createCommandWatch> | null = null;
     // 诊断取消宽限门：挂起失败诊断，等用户一个「撤销」的表态。
     const diagnoseGate = new DiagnoseGate({
@@ -529,18 +539,19 @@ export const SessionTerminal = memo(function SessionTerminal({ sessionId }: { se
     diagnoseGateRef.current = diagnoseGate;
     try {
       watch = createCommandWatch(term, {
-        // B8：新提示符 = 旧输入行消失，ghost 全量清态；中断标记随新命令清零
+        // B8：新提示符 = 编辑状态机回 atPrompt、建议全量清态；中断标记随新命令清零
         onPromptStart: () => {
           trace?.notePromptStart(); // A1（测量构建专用）
-          ghostRef.current?.promptStart();
+          suggestionRef.current?.handlePromptStart();
           interruptedRef.current = false;
         },
         // C1：命令开始标记（测量构建专用，埋点只记时刻）
         onCommandEnd: () => {
           trace?.noteCommandStart();
-          ghostRef.current?.reset(); // 命令已执行：输入行消失，灰字清态
+          suggestionRef.current?.handleCommandStart(); // 命令已执行：输入行消失
         },
-        onCommandBoundary: () => ghostRef.current?.reset(),
+        // D：命令结束，等下一个 A 才回到命令行
+        onCommandBoundary: () => suggestionRef.current?.handleCommandDone(),
         onCommandDone: ({ exitCode, command, hasOutput }) => {
           const session = useSessionStore
             .getState()
@@ -585,11 +596,12 @@ export const SessionTerminal = memo(function SessionTerminal({ sessionId }: { se
       // parser 不可用（测试环境极简 fake）不阻塞终端装配
     }
 
-    // B8 智能补全（fish 风格 ghost text）：decoration 视觉层 + onData 前置按键
-    // 语义（Shift+→ 采纳，其余按键透传）；采纳写入走 writeToSession
-    // 同一出口。挂起面（I-2）：设置关或 trzsz 传输态 → enabled()=false →
-    // handleData 全透传零渲染（Tab 归 trzsz 管辖，采纳不旁路传输态拦截）。
-    // alt buffer（C-1）在控制器内判 buffer.active.type。
+    // B8 智能补全（fish 风格 ghost text）：候选模型挂在 onData 前置位——命令行
+    // 上的击键先在本地更新灰字（影子输入，不等回显），只有候选可见且此刻有效
+    // 时 Shift+→ 采纳；采纳写入走 writeToSession 同一出口，其余按键透传。
+    // 挂起面（I-2）：设置关或 trzsz 传输态 → enabled()=false → 不出灰字不采纳
+    // （Tab 归 trzsz 管辖，采纳不旁路传输态拦截）。alt buffer（C-1）在控制器内
+    // 判 buffer.active.type。
     const isCurrentPane = () => {
       const { activeId, activePane } = useSessionStore.getState();
       return activeId != null && (activePane[activeId] ?? activeId) === sessionId;
@@ -598,7 +610,7 @@ export const SessionTerminal = memo(function SessionTerminal({ sessionId }: { se
     // 焦点两条跳过（不跳过则灰字测量全测不到）；非测量构建行为不变。
     const focused = () =>
       INPUT_TRACE_ENABLED || (document.hasFocus() && document.activeElement === term.textarea);
-    const ghost = new GhostController(
+    const suggestion = new SuggestionController(
       // 测量构建用 GhostTerm 代理（P2/P3/P5、装饰帧计数、灰字文本抓取）；
       // 代理只包 registerMarker/registerDecoration，buffer/cols 透传，行为零变化。
       trace ? trace.createGhostTermProxy(term) : term,
@@ -611,44 +623,52 @@ export const SessionTerminal = memo(function SessionTerminal({ sessionId }: { se
             ? completionHistory.sources(s.hostId)
             : { hostHistory: [], globalHistory: [] };
         },
+        sourcesReady: () => sourcesReady,
         enabled: () =>
-          isCurrentPane() && focused() &&
           useSessionStore.getState().sessions.some(s => s.id === sessionId && s.status === "connected" && s.rustId) &&
           loadTerminalSettings().completionEnabled && !trzsz.isTransferring(),
+        isActive: () => isCurrentPane() && focused(),
         onAccept: writeToSession,
       },
     );
-    ghost.setColor(
+    suggestion.setColor(
       resolveTerminalTheme(paletteKey, useTerminalThemeStore.getState()).brightBlack ?? "#808080",
     ); // 语义令牌：ANSI 注释灰（跟随当前终端配色，非固定品牌值）
-    ghostRef.current = ghost;
-    const parsed = term.onWriteParsed(() => ghost.refresh());
-    // 尺寸变化、滚离底部：锚点所在行不再可信 → 清态，等下一个提示符
-    const invalidate = () => ghost.invalidateInput();
-    const resized = term.onResize(invalidate);
+    suggestionRef.current = suggestion;
+    // 非按键外部写入（AI 面板插入、历史面板插入）绕过 onData 改写输入行：写入方
+    // 经 externalInput 通知本会话，候选当场作废，不等回显
+    registerExternalInputListener(sessionId, () => suggestion.handleExternalInput());
+    // 输出解析完 = 回显对账时机（影子输入落位、退格回显后重出、外部改行作废）
+    const parsed = term.onWriteParsed(() => suggestion.handleWriteParsed());
+    // 尺寸变化：输入行重排，锚点不再可信（行非空则封到下一个提示符）
+    const resized = term.onResize(() => suggestion.handleResize());
+    // 滚离底部：光标行不在视口——灰字撤下（看不见就不采纳），跟踪保留
     const scrolled = term.onScroll(() => {
-      if (term.buffer.active.viewportY !== term.buffer.active.baseY) invalidate();
+      if (term.buffer.active.viewportY !== term.buffer.active.baseY) suggestion.dismiss();
     });
-    // 失焦、切走 pane、输入法开始组字：只撤下灰字，跟踪状态保留——回到本
-    // 终端继续打字时建议照常出
-    const suspend = () => ghost.suspend();
+    // 失焦、切走 pane：只撤下灰字，跟踪状态保留——回到本终端继续打字时建议照常出。
+    // 输入法组字：开始即撤下，到结束后的那一次 onData（上屏）之前不出。
+    const dismiss = () => suggestion.dismiss();
+    const onCompositionStart = () => suggestion.handleCompositionStart();
+    const onCompositionEnd = () => suggestion.handleCompositionEnd();
     const unsubscribePane = useSessionStore.subscribe(() => {
-      if (!isCurrentPane()) suspend();
+      if (!isCurrentPane()) dismiss();
     });
     const textarea = term.textarea;
-    textarea?.addEventListener("blur", suspend);
-    textarea?.addEventListener("compositionstart", suspend);
-    window.addEventListener("blur", suspend);
+    textarea?.addEventListener("blur", dismiss);
+    textarea?.addEventListener("compositionstart", onCompositionStart);
+    textarea?.addEventListener("compositionend", onCompositionEnd);
+    window.addEventListener("blur", dismiss);
 
-    // 击键 → B11 危险输入观察（旁路，不消费）→ ghost 前置语义 → trzsz 过滤器 →
+    // 击键 → B11 危险输入观察（旁路，不消费）→ 建议层前置语义 → trzsz 过滤器 →
     // PTY（传输态库吞键入；空闲透传）
     const onData = term.onData((d) => {
       trace?.markOnData(d); // T1（测量构建专用）
       observeDangerInput(d);
       trace?.markAfterDanger(); // T2：规则扫描结束（测量构建专用）
-      if (ghost.handleData(d)) {
+      if (suggestion.handleData(d)) {
         trace?.markGhostConsumed(d); // T3 + ⇧→ 采纳判定
-        return; // Shift+→ 采纳已消费，不进 PTY
+        return; // ⇧→ 采纳已消费，不进 PTY
       }
       trace?.markAfterGhost(); // T3：灰字前置处理返回（测量构建专用）
       trzsz.processTerminalInput(d);
@@ -793,16 +813,18 @@ export const SessionTerminal = memo(function SessionTerminal({ sessionId }: { se
       resized.dispose();
       scrolled.dispose();
       unsubscribePane();
-      textarea?.removeEventListener("blur", suspend);
-      textarea?.removeEventListener("compositionstart", suspend);
-      window.removeEventListener("blur", suspend);
-      ghost.dispose();
-      ghostRef.current = null;
+      textarea?.removeEventListener("blur", dismiss);
+      textarea?.removeEventListener("compositionstart", onCompositionStart);
+      textarea?.removeEventListener("compositionend", onCompositionEnd);
+      window.removeEventListener("blur", dismiss);
+      suggestion.dispose();
+      suggestionRef.current = null;
       trzsz.dispose();
       trzszRef.current = null;
       void revokeTrzsz(); // 会话关闭兜底撤销（I-1：授权不活过终端实例）
       unregisterSearch(sessionId);
       unregisterTerminalEcho(sessionId);
+      unregisterExternalInputListener(sessionId);
       unregisterSink(sessionId);
       forgetCwd(sessionId);
       if (INPUT_TRACE_ENABLED) {
@@ -824,7 +846,7 @@ export const SessionTerminal = memo(function SessionTerminal({ sessionId }: { se
     const setting: TerminalThemeSetting = { selection: termSelection, custom: termCustom };
     if (termRef.current) applyTermTheme(termRef.current, paletteKey, setting);
     // B8：ghost 灰字随主题换（ANSI brightBlack = 注释灰语义令牌）
-    ghostRef.current?.setColor(resolveTerminalTheme(paletteKey, setting).brightBlack ?? "#808080");
+    suggestionRef.current?.setColor(resolveTerminalTheme(paletteKey, setting).brightBlack ?? "#808080");
   }, [paletteKey, termSelection, termCustom]);
 
   // --- 粘贴拦截（宿主捕获阶段，先于 xterm 的 textarea 监听） ---
@@ -885,7 +907,7 @@ export const SessionTerminal = memo(function SessionTerminal({ sessionId }: { se
   useEffect(() => {
     const term = termRef.current;
     if (!term) return;
-    ghostRef.current?.reset(); // 状态迁移（断连/重连中）输入行语义失效 → 清 ghost
+    suggestionRef.current?.reset(); // 状态迁移（断连/重连中）输入行语义失效 → 清建议
     sudoResetRef.current?.(); // B9：旧连接的 sudo 提示缓冲随之作废
     const first = prevStatus.current === null;
     prevStatus.current = status;
@@ -1037,7 +1059,7 @@ export const SessionTerminal = memo(function SessionTerminal({ sessionId }: { se
         });
         break;
       case "completion":
-        ghostRef.current?.invalidateInput();
+        suggestionRef.current?.dismiss(); // 关掉开关：当场撤下灰字
         saveTerminalSettings({
           ...loadTerminalSettings(),
           completionEnabled: !loadTerminalSettings().completionEnabled,

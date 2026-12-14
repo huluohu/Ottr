@@ -380,12 +380,17 @@ describe("SuggestionController：影子输入、回显对账与按键语义", ()
     expect(onAccept).toHaveBeenCalledTimes(1);
     echo(term, "docker ps -a");
     controller.handleWriteParsed();
-    for (const line of ["docker ps -", "docker ps"]) {
+    // 之后每一步编辑，回显确认后建议都按缩短后的输入重出。一次退格只删末尾
+    // 一个字符：`docker ps -` 退一格是 `docker ps `，空格还在。
+    for (const [line, ghost] of [
+      ["docker ps -", "a"],
+      ["docker ps ", "-a"],
+    ] as const) {
       expect(controller.handleData("\x7f")).toBe(false);
       echo(term, line);
       controller.handleWriteParsed();
+      expect(shownGhost(term)).toBe(ghost);
     }
-    expect(shownGhost(term)).toBe(" -a");
   });
 
   it("没有灰字时按 ⇧→：透传并转待重读，之后第一个键回显确认后出灰字", () => {
@@ -448,7 +453,10 @@ describe("SuggestionController：影子输入、回显对账与按键语义", ()
     controller.setColor("#123456");
     type(controller, ["d"]);
     expect(shownGhost(term)).toBe("ocker ps -a");
-    expect(lastDecoration(term).element!.style.color).toBe("#123456");
+    // jsdom 把颜色序列化成 rgb()：与同色参照元素比对，不绑死写法
+    const reference = document.createElement("div");
+    reference.style.color = "#123456";
+    expect(lastDecoration(term).element!.style.color).toBe(reference.style.color);
   });
 
   // --- 不可追踪的键：撤下、透传、锚点保留；下一键以终端现读为基准，等回显确认 ---
@@ -721,13 +729,13 @@ describe("SuggestionController：影子输入、回显对账与按键语义", ()
   });
 
   it("退格后回显到达前补打一字：回显到后按「缩短 + 补字」出灰字", () => {
-    const { term, controller } = visible();
+    const { term, controller } = visible(["docker ps -a", "dokku apps:list"]);
     expect(controller.handleData("\x7f")).toBe(false);
     expect(type(controller, ["k"])).toEqual(["k"]);
     expect(liveDecorations(term)).toHaveLength(0);
     echo(term, "do"); // 退格的回显先到
     controller.handleWriteParsed();
-    expect(shownGhost(term)).toBe("er ps -a");
+    expect(shownGhost(term)).toBe("ku apps:list"); // 按 do + k 检索
     const deco = lastDecoration(term);
     echo(term, "dok"); // 补字的回显后到
     controller.handleWriteParsed();

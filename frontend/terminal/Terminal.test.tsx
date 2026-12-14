@@ -559,6 +559,7 @@ describe("智能补全开关（Task 8 B8）", () => {
       t.term.input(ACCEPT); // 没有灰字：透传
       await t.prompt();
       t.typed([..."do"]);
+      await t.output("do"); // 按补全键之前 do 已回显到屏幕
       t.term.input("\t"); // Tab：shell 原生补全优先
       await t.output("cker");
       t.term.input(" ");

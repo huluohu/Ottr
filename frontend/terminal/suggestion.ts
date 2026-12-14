@@ -17,7 +17,17 @@
 //
 // 安全面：采纳会把文本写进 PTY，写错即误执行。只有「候选已画到屏幕上 + 此刻
 // 有效性五条全成立（含现读对账）」时 ⇧→ 才被消费，其余一律原样透传。
-import type { CompletionSources, GhostTerm } from "./completion";
+import {
+  ACCEPT_SEQUENCE,
+  cellWidthOf,
+  isPrintable,
+  lineTextUpToColumn,
+  suggest,
+  type CompletionSources,
+  type GhostTerm,
+} from "./completion";
+import { PromptState } from "./promptState";
+import { SuggestionView } from "./suggestionView";
 
 /** 候选控制器消费的外部面（Terminal.tsx 装配闭包供）。 */
 export interface SuggestionHooks {
@@ -33,49 +43,313 @@ export interface SuggestionHooks {
   onAccept(text: string): void;
 }
 
+const CTRL_C = "\x03";
+const CTRL_L = "\x0c";
+const CARRIAGE_RETURN = "\r";
+const LINE_FEED = "\n";
+const BACKSPACE = "\x7f";
+/** Ctrl-H：部分主机把它配成擦除键（stty erase ^H），退格按下时发这个码。 */
+const CTRL_H = "\b";
+/** 单字符可打印键的 UTF-16 码元上限（增补平面字符是一对代理项）。 */
+const MAX_KEY_UNITS = 2;
+
 /** 候选控制器：onData 前置的按键语义 + 回显对账 + 有效性判定。 */
 export class SuggestionController {
-  constructor(_term: GhostTerm, _hooks: SuggestionHooks) {}
+  private readonly state = new PromptState();
+  private readonly view: SuggestionView;
+  /** 已回显部分：上次对账采用的、锚点到光标的现读文本。 */
+  private base = "";
+  /** 在途退格数：删进已回显部分、回显还没到。 */
+  private deleted = 0;
+  /** 未回显的乐观输入（影子）。 */
+  private pending = "";
+  /** 待重读：现读基准还没被回显确认（不可追踪键、外部写入、对账失败之后）。 */
+  private unconfirmed = false;
+  private composing = false;
+  /** compositionend 之后的那一次 onData 是上屏文本，按粘贴处理。 */
+  private committing = false;
+
+  constructor(
+    private readonly term: GhostTerm,
+    private readonly hooks: SuggestionHooks,
+  ) {
+    this.view = new SuggestionView(term);
+  }
 
   /** ghost 灰字颜色。 */
-  setColor(_color: string): void {}
+  setColor(color: string): void {
+    this.view.setColor(color);
+  }
 
   /** onData 前置。返回 true = 已消费，调用方不得透传 PTY。消费面只有一处：
-      候选可见且有效时的 ⇧→ 采纳。 */
-  handleData(_data: string): boolean {
+      候选可见且有效时的 ⇧→ 采纳；其余按键一律透传，按类更新跟踪。 */
+  handleData(data: string): boolean {
+    if (this.state.phase !== "atPrompt") return false;
+    if (this.composing || this.committing) {
+      // 组字态的数据（含上屏的那一次，无论单字多字）统一按粘贴处理
+      this.committing = false;
+      this.untrack();
+      return false;
+    }
+    if (data === ACCEPT_SEQUENCE) return this.accept();
+    this.view.clear();
+    if (data === CTRL_C || data === CTRL_L) this.breakLine();
+    else if (data.includes(CARRIAGE_RETURN) || data.includes(LINE_FEED)) this.submit();
+    else if (data === BACKSPACE || data === CTRL_H) this.backspace();
+    else if (data.length <= MAX_KEY_UNITS && isPrintable(data) && [...data].length === 1) {
+      this.typeChar(data);
+    } else {
+      this.untrack(); // Esc、Tab、粘贴、方向键、Home/End、Ctrl-A 等无法逐键推定
+    }
     return false;
   }
 
   /** OSC 133 A：新的提示符，全量清态后进入 atPrompt。 */
-  handlePromptStart(): void {}
+  handlePromptStart(): void {
+    this.state.onPromptStart();
+    this.clearInput();
+    this.view.clear();
+  }
 
-  /** OSC 133 C：命令开始执行。 */
-  handleCommandStart(): void {}
+  /** OSC 133 C：命令开始执行，输入行消失。 */
+  handleCommandStart(): void {
+    this.state.onCommandStart();
+    this.clearInput();
+    this.view.clear();
+  }
 
   /** OSC 133 D：命令结束，等下一个 A。 */
-  handleCommandDone(): void {}
+  handleCommandDone(): void {
+    this.state.onCommandDone();
+    this.clearInput();
+    this.view.clear();
+  }
 
   /** 输出解析完：回显对账与退格重出时机。 */
-  handleWriteParsed(): void {}
+  handleWriteParsed(): void {
+    if (this.state.phase === "atPrompt") this.update();
+  }
 
   /** 非按键外部写入（AI 面板插入、历史面板插入）：输入行将被改写而不过 onData，
-      候选当场作废，不等回显。 */
-  handleExternalInput(): void {}
+      候选当场作废并转待重读，不等回显（见 externalInput.ts）。 */
+  handleExternalInput(): void {
+    if (this.state.phase === "atPrompt") this.untrack();
+  }
 
   /** 输入法开始组字：撤下灰字，组字期间不出。 */
-  handleCompositionStart(): void {}
+  handleCompositionStart(): void {
+    this.composing = true;
+    this.view.clear();
+  }
 
   /** 输入法结束组字：其后那一次 onData（上屏）按粘贴处理。 */
-  handleCompositionEnd(): void {}
+  handleCompositionEnd(): void {
+    this.composing = false;
+    this.committing = true;
+  }
 
   /** 窗口尺寸变化：输入行重排，锚点不再可信。 */
-  handleResize(): void {}
+  handleResize(): void {
+    this.breakLine();
+    this.view.clear();
+  }
 
-  /** 显式撤下（失焦、切走 pane、滚离底部、开关关闭等共用）：只移除灰字，跟踪保留。 */
-  dismiss(): void {}
+  /** 显式撤下（失焦、切走 pane、滚离底部、开关关闭等共用）：只移除灰字，
+      跟踪保留——回到本终端继续打字时建议照常出。 */
+  dismiss(): void {
+    this.view.clear();
+  }
 
   /** 全量清态（断连/重连）：含编辑状态机归 unknown。 */
-  reset(): void {}
+  reset(): void {
+    this.state.reconnectReset();
+    this.clearInput();
+    this.view.clear();
+  }
 
-  dispose(): void {}
+  dispose(): void {
+    this.reset();
+  }
+
+  /** ⇧→：候选已画到屏幕上且此刻有效才采纳；否则透传，并按不可追踪键转待重读。 */
+  private accept(): boolean {
+    if (!this.reconcile()) this.forgetInput();
+    const suffix = this.candidate();
+    if (suffix === null || this.view.suffix !== suffix || !this.view.rendered) {
+      this.untrack();
+      return false;
+    }
+    // 采纳文本并入影子输入，锚点与跟踪保留：同一行继续打字、连按 ⇧→ 照常出新建议
+    this.view.clear();
+    this.pending += suffix;
+    this.hooks.onAccept(suffix);
+    this.update();
+    return true;
+  }
+
+  /** 不可追踪的键改了输入行而无法逐键推定：作废候选、丢掉在途输入，回到待重读
+      ——锚点保留，下一个键以终端现读为基准重新起步。尚无锚点先在当前光标记：
+      此刻缓冲还是本键生效前的样子，光标即输入起点。 */
+  private untrack(): void {
+    this.view.clear();
+    if (!this.state.anchor) this.placeAnchor();
+    this.forgetInput();
+  }
+
+  /** Ctrl-C / Ctrl-L / 尺寸变化：行非空 → 清锚点并封印到下一个 A；行空 → 只清
+      锚点，下一个输入事件重新记（重画可能还在途，下一键等回显确认）。行非空
+      看推定输入；待重读中推定输入已丢，改看终端现读（没有锚点可读 = 上一次
+      已按行空清过锚，仍按行空）。 */
+  private breakLine(): void {
+    const nonEmpty = this.unconfirmed ? (this.readInput() ?? "") !== "" : this.input() !== "";
+    this.state.onBreakLine(nonEmpty);
+    this.forgetInput();
+  }
+
+  /** 回车：命令开始执行，输入行消失。 */
+  private submit(): void {
+    this.state.onEnter();
+    this.clearInput();
+  }
+
+  /** 退格：删的是未回显的影子 → 回退影子、立即重算；删的是已回显文本 → 光标要
+      等回显才左移，回显到齐之前不出灰字，到齐且位置核对成立按缩短后的输入重出。 */
+  private backspace(): void {
+    if (!this.ensureAnchor()) return;
+    if (this.pending !== "") {
+      this.pending = [...this.pending].slice(0, -1).join("");
+      this.update();
+      return;
+    }
+    if (this.deleted === 0) this.base = this.readInput() ?? ""; // 没有在途退格：现读即基准
+    if (this.base.length > this.deleted) this.deleted += 1;
+    else this.unconfirmed = true; // 没有可删的已记输入：行内容未知，转待重读
+    this.update();
+  }
+
+  /** 打字：影子输入累积，立即重算。没有在途输入时以终端现读为基准（空闲态首击、
+      Tab 补全或粘贴之后都算终端上的真实内容）。 */
+  private typeChar(ch: string): void {
+    if (!this.ensureAnchor()) return;
+    if (this.pending === "" && this.deleted === 0) this.base = this.readInput() ?? "";
+    this.pending += ch;
+    this.update();
+  }
+
+  /** 对账后按有效性重算并落画。 */
+  private update(): void {
+    if (!this.reconcile()) this.forgetInput();
+    const suffix = this.candidate();
+    if (suffix === null) {
+      this.view.clear();
+      return;
+    }
+    // 灰字画在影子输入之后：光标列 + 未回显输入的宽度
+    const x = this.term.buffer.active.cursorX + cellWidthOf(this.pending);
+    this.view.show(suffix, x, Math.min(cellWidthOf(suffix), this.term.cols - x));
+  }
+
+  /** 回显对账。现读落在推定输入的路径上 → 采用（base 前移到现读，扣掉已到的在途
+      输入）并返回 true；行被外部改写 → 返回 false（调用方作废候选、丢掉在途输入，
+      锚点不动）。空闲态（无活候选、无在途输入）与读不到输入时不对账。 */
+  private reconcile(): boolean {
+    if (this.pending === "" && this.deleted === 0 && this.view.suffix === null) return true;
+    const read = this.readInput();
+    if (read === null) return true;
+    const base = this.base;
+    const input = this.input();
+    if (read === input) {
+      // 回显到齐
+      this.base = read;
+      this.deleted = 0;
+      this.pending = "";
+      this.unconfirmed = false;
+      return true;
+    }
+    // 现读不得短于「在途退格之后保留的已回显前缀」，且是 base 或推定输入的前缀
+    const kept = base.length - this.deleted;
+    if (read.length < kept || (!input.startsWith(read) && !base.startsWith(read))) return false;
+    if (read === base) return true; // 这一轮输出没有带来新的回显
+    // 部分回显，或退格删到已回显部分的途中：现读是推定路径上的中间态
+    this.base = read;
+    const step = read.length - kept; // 现读相对保留段越过的字符数
+    if (step > 0 && input.startsWith(read)) {
+      this.deleted = 0; // 保留段之后的新输入已回显一部分
+      this.pending = input.slice(read.length);
+    } else {
+      this.deleted = Math.abs(step); // 退格尚未到齐，影子输入不变
+    }
+    this.unconfirmed = false;
+    return true;
+  }
+
+  /** 有效性判定（五条按序）+ 检索：此刻该展示的灰字后缀；任一条不成立 → null。
+      1 功能开关、历史就绪、焦点在位、主缓冲、非组字中；2 在命令行；3 锚点存在、
+      光标在锚点行且不早于锚点列；4 对账成立（待重读、退格在途不出）；5 光标
+      右侧到行尾无非空白内容（行中不出）。 */
+  private candidate(): string | null {
+    const buf = this.term.buffer.active;
+    const anchor = this.state.anchor;
+    if (
+      this.state.phase !== "atPrompt" || !anchor || this.composing || this.unconfirmed ||
+      this.deleted > 0 || buf.type !== "normal" ||
+      buf.baseY + buf.cursorY !== anchor.row || buf.cursorX < anchor.col ||
+      !this.hooks.enabled() || !this.hooks.sourcesReady() || !this.hooks.isActive()
+    ) {
+      return null;
+    }
+    const line = buf.getLine(anchor.row);
+    if (!line) return null;
+    if (line.translateToString(true).length > lineTextUpToColumn(line, buf.cursorX).length) return null;
+    const input = this.input();
+    return suggest({ line: input, cursor: input.length }, this.hooks.sources())?.suffix ?? null;
+  }
+
+  /** 锚点到光标的现读文本。光标不在锚点行、落在锚点左侧、行不可读或备用缓冲 → null。 */
+  private readInput(): string | null {
+    const buf = this.term.buffer.active;
+    const anchor = this.state.anchor;
+    if (!anchor || buf.type !== "normal" || buf.baseY + buf.cursorY !== anchor.row || buf.cursorX < anchor.col) {
+      return null;
+    }
+    const line = buf.getLine(anchor.row);
+    if (!line) return null;
+    return lineTextUpToColumn(line, buf.cursorX).slice(lineTextUpToColumn(line, anchor.col).length);
+  }
+
+  /** 推定输入：已回显部分去掉在途退格，加上未回显的影子。 */
+  private input(): string {
+    return this.base.slice(0, this.base.length - this.deleted) + this.pending;
+  }
+
+  /** 确保有锚点（atPrompt 后的第一个输入事件在此记）；已封印或行不可读 → false。 */
+  private ensureAnchor(): boolean {
+    if (!this.state.anchor) this.placeAnchor();
+    return this.state.anchor !== null;
+  }
+
+  /** 在当前光标处记锚点。备用缓冲或行不可读时不记。 */
+  private placeAnchor(): void {
+    const buf = this.term.buffer.active;
+    const row = buf.baseY + buf.cursorY;
+    if (buf.type === "normal" && buf.getLine(row)) {
+      this.state.onFirstInput({ row, col: buf.cursorX });
+    }
+  }
+
+  /** 输入跟踪归零，回到可信的空闲态。 */
+  private clearInput(): void {
+    this.base = "";
+    this.deleted = 0;
+    this.pending = "";
+    this.unconfirmed = false;
+  }
+
+  /** 丢掉在途输入并转待重读（锚点不动）。 */
+  private forgetInput(): void {
+    this.base = "";
+    this.deleted = 0;
+    this.pending = "";
+    this.unconfirmed = true;
+  }
 }

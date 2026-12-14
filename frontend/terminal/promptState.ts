@@ -23,35 +23,61 @@ export interface InputAnchor {
 
 /** 命令行编辑状态机：编辑状态 + 输入行锚点 + 封印标记。 */
 export class PromptState {
+  private editPhase: EditPhase = "unknown";
+  private inputAnchor: InputAnchor | null = null;
+  /** 封印：提示符重画过、输入起点未知，下一个 A 之前不记锚点。 */
+  private sealed = false;
+
   get phase(): EditPhase {
-    return "unknown";
+    return this.editPhase;
   }
 
   get anchor(): InputAnchor | null {
-    return null;
+    return this.inputAnchor;
   }
 
   /** OSC 133 A：进入 atPrompt，锚点清空、解除封印。 */
-  onPromptStart(): void {}
+  onPromptStart(): void {
+    this.editPhase = "atPrompt";
+    this.inputAnchor = null;
+    this.sealed = false;
+  }
 
   /** OSC 133 C：进入 running。 */
-  onCommandStart(): void {}
+  onCommandStart(): void {
+    this.editPhase = "running";
+  }
 
   /** OSC 133 D：仍在 running，等下一个 A。 */
-  onCommandDone(): void {}
+  onCommandDone(): void {
+    this.editPhase = "running";
+  }
 
   /** atPrompt 下按 Enter（\r、\n）：转 running。 */
-  onEnter(): void {}
+  onEnter(): void {
+    if (this.editPhase === "atPrompt") this.editPhase = "running";
+  }
 
   /** atPrompt 后第一个输入事件（可打印键、粘贴、退格、控制键均可）：
    * 记锚点（当时光标行 + 列）。已封印则不记。 */
-  onFirstInput(_anchor: InputAnchor): void {}
+  onFirstInput(anchor: InputAnchor): void {
+    if (this.editPhase !== "atPrompt" || this.sealed || this.inputAnchor) return;
+    this.inputAnchor = anchor;
+  }
 
   /** Ctrl-C（\x03）与 Ctrl-L（\x0c）、窗口尺寸变化共用：
    * 行非空（已回显或未回显输入非空）→ 清锚点并封印到下一个 A；
    * 行空 → 只清不封，下一个输入事件重新记。 */
-  onBreakLine(_lineNonEmpty: boolean): void {}
+  onBreakLine(lineNonEmpty: boolean): void {
+    this.inputAnchor = null;
+    // 封印只认 A 解除：封印期间在途输入已丢，「行空」判不准，再清一次也不解封
+    this.sealed = this.sealed || lineNonEmpty;
+  }
 
   /** 会话重连/重开：全部归 unknown。 */
-  reconnectReset(): void {}
+  reconnectReset(): void {
+    this.editPhase = "unknown";
+    this.inputAnchor = null;
+    this.sealed = false;
+  }
 }

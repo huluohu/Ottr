@@ -9,6 +9,8 @@
 /** 外部写入通知的监听方（SessionTerminal 装配时登记）。 */
 export type ExternalInputListener = () => void;
 
+const listeners = new Map<string, ExternalInputListener>();
+
 /** 登记某会话的外部写入监听（SessionTerminal 挂载建议控制器时调用）。 */
 export function registerExternalInputListener(sessionId: string, listener: ExternalInputListener): void {
   listeners.set(sessionId, listener);

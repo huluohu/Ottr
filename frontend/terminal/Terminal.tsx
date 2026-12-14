@@ -596,18 +596,22 @@ export const SessionTerminal = memo(function SessionTerminal({ sessionId }: { se
     ); // 语义令牌：ANSI 注释灰（跟随当前终端配色，非固定品牌值）
     ghostRef.current = ghost;
     const parsed = term.onWriteParsed(() => ghost.refresh());
+    // 尺寸变化、滚离底部：锚点所在行不再可信 → 清态，等下一个提示符
     const invalidate = () => ghost.invalidateInput();
     const resized = term.onResize(invalidate);
     const scrolled = term.onScroll(() => {
       if (term.buffer.active.viewportY !== term.buffer.active.baseY) invalidate();
     });
+    // 失焦、切走 pane、输入法开始组字：只撤下灰字，跟踪状态保留——回到本
+    // 终端继续打字时建议照常出
+    const suspend = () => ghost.suspend();
     const unsubscribePane = useSessionStore.subscribe(() => {
-      if (!isCurrentPane()) invalidate();
+      if (!isCurrentPane()) suspend();
     });
     const textarea = term.textarea;
-    textarea?.addEventListener("blur", invalidate);
-    textarea?.addEventListener("compositionstart", invalidate);
-    window.addEventListener("blur", invalidate);
+    textarea?.addEventListener("blur", suspend);
+    textarea?.addEventListener("compositionstart", suspend);
+    window.addEventListener("blur", suspend);
 
     // 击键 → B11 危险输入观察（旁路，不消费）→ ghost 前置语义 → trzsz 过滤器 →
     // PTY（传输态库吞键入；空闲透传）
@@ -749,9 +753,9 @@ export const SessionTerminal = memo(function SessionTerminal({ sessionId }: { se
       resized.dispose();
       scrolled.dispose();
       unsubscribePane();
-      textarea?.removeEventListener("blur", invalidate);
-      textarea?.removeEventListener("compositionstart", invalidate);
-      window.removeEventListener("blur", invalidate);
+      textarea?.removeEventListener("blur", suspend);
+      textarea?.removeEventListener("compositionstart", suspend);
+      window.removeEventListener("blur", suspend);
       ghost.dispose();
       ghostRef.current = null;
       trzsz.dispose();

@@ -303,13 +303,17 @@ export function lineTextUpToColumn(line: GhostBufferLine, colX: number): string 
 export interface GhostHooks {
   /** 补全来源现取（会话 host 维度，缓存层供）。 */
   sources: () => CompletionSources;
-  /** 设置开关（completion.enabled，默认开；关 = 一切透传零渲染）。 */
+  /** 挂起开关（设置关、失焦、切走 pane、传输态等）：false = 不出灰字不采纳，
+      跟踪状态保留。 */
   enabled: () => boolean;
   /** Shift+→ 采纳回调：把补全剩余文本写入 PTY（与击键同一 write_session 路）。 */
   onAccept: (suffix: string) => void;
 }
 
 const ACCEPT_SEQUENCE = "\x1b[1;2C"; // Shift+→
+/** 令输入行不复存在的键，命中即整体清态：回车/换行执行命令，Ctrl-C 弃行，
+ * Ctrl-L 清屏重绘提示符。 */
+const LINE_ENDING_KEYS: readonly string[] = ["\r", "\n", "\x03", "\x0c"];
 
 export class GhostController {
   private decoration: GhostDecoration | null = null;
@@ -320,6 +324,8 @@ export class GhostController {
   private anchor: { row: number; col: number; prompt: string } | null = null;
   private input = "";
   private dismissed = false;
+  /** 待重读：自转发键改了输入行，下一个可打印键从缓冲重读；标记未清不出灰字。 */
+  private reread = false;
   private color = "#808080";
 
   constructor(
@@ -337,7 +343,9 @@ export class GhostController {
     this.atPrompt = true;
   }
 
-  /** 只跟踪 A 后从第一个可打印字符开始的连续编辑。无法追踪时等下一个 A。 */
+  /** onData 前置按键语义，返回 true = 已消费（采纳），否则原样透传。只跟踪 A
+      之后锚点所在行上的编辑：可打印键与退格逐键记账；Tab、粘贴、方向键等改了
+      输入行而无法逐键追踪的键转为待重读。无法跟踪时等下一个 A。 */
   handleData(data: string): boolean {
     if (!this.atPrompt) return false;
     if (data === ACCEPT_SEQUENCE) {
@@ -355,37 +363,69 @@ export class GhostController {
     }
     this.dismissed = false;
     if (data === "\x7f" || data === "\b") {
-      if (!this.input) this.reset();
-      else this.input = [...this.input].slice(0, -1).join("");
-    } else if (
-      data.length <= 2 && isPrintable(data) && [...data].length === 1 &&
-      this.input.length + data.length <= MAX_INPUT_CHARS
-    ) {
-      const buf = this.term.buffer.active;
-      if (!this.anchor) {
-        const row = buf.baseY + buf.cursorY;
-        const line = buf.getLine(row);
-        if (!line || !this.hooks.enabled() || buf.type !== "normal") {
-          this.reset();
-          return false;
-        }
-        this.anchor = { row, col: buf.cursorX, prompt: lineTextUpToColumn(line, buf.cursorX) };
-      }
-      this.input += data;
+      // 退格删的是已记输入才可追踪；删到未读文本（含待重读中）转为待重读
+      if (this.input && !this.reread) this.input = [...this.input].slice(0, -1).join("");
+      else this.requestReread();
+    } else if (data.length <= 2 && isPrintable(data) && [...data].length === 1) {
+      if (this.reread) this.rereadInput(data);
+      else if (this.input.length + data.length > MAX_INPUT_CHARS) this.reset(); // 超长行守卫
+      else if (this.anchor || this.placeAnchor()) this.input += data;
+    } else if (LINE_ENDING_KEYS.some((key) => data.includes(key))) {
+      this.reset();
     } else {
-      this.reset(); // 包括 Enter、Tab、普通方向键、控制序列和粘贴，均原样透传
+      this.requestReread(); // Tab、粘贴、方向键、Home/End、Ctrl-A 等原样透传
     }
     return false;
   }
 
-  /** 解析输出和采纳时都现读缓冲。部分回显只等待，不展示也不采纳。 */
+  /** 待重读中来了可打印键：以缓冲里锚点列到光标的现读文本加此键为输入并清标记。
+      光标不在锚点行、锚点左侧文本已变或超长 → 整体清态。 */
+  private rereadInput(data: string): void {
+    const a = this.anchor;
+    const buf = this.term.buffer.active;
+    const line = a && buf.baseY + buf.cursorY === a.row ? buf.getLine(a.row) : undefined;
+    const text = line ? lineTextUpToColumn(line, buf.cursorX) : "";
+    if (
+      !a || buf.type !== "normal" || !text.startsWith(a.prompt) ||
+      text.length - a.prompt.length + data.length > MAX_INPUT_CHARS
+    ) {
+      this.reset();
+      return;
+    }
+    this.input = text.slice(a.prompt.length) + data;
+    this.reread = false;
+  }
+
+  /** 自转发键改了输入行而无法逐键追踪：清掉已记输入并标记待重读。尚无锚点则
+      先在当前光标建锚点——此刻缓冲还是本键生效前的样子，光标即输入起点。 */
+  private requestReread(): void {
+    if (!this.anchor && !this.placeAnchor()) return;
+    this.input = "";
+    this.reread = true;
+  }
+
+  /** 在当前光标处建锚点。行不可读或备用缓冲（全屏 TUI）→ 整体清态并返回 false。 */
+  private placeAnchor(): boolean {
+    const buf = this.term.buffer.active;
+    const row = buf.baseY + buf.cursorY;
+    const line = buf.getLine(row);
+    if (!line || buf.type !== "normal") {
+      this.reset();
+      return false;
+    }
+    this.anchor = { row, col: buf.cursorX, prompt: lineTextUpToColumn(line, buf.cursorX) };
+    return true;
+  }
+
+  /** 解析输出和采纳时都现读缓冲。部分回显只等待，不展示也不采纳；挂起
+      （enabled=false）与待重读只不出灰字，不清状态。 */
   private currentSuffix(): string | null {
     const a = this.anchor;
-    if (!a || this.dismissed) return null;
+    if (!a || this.dismissed || this.reread || !this.hooks.enabled()) return null;
     const buf = this.term.buffer.active;
     const line = buf.getLine(a.row);
     if (
-      !this.hooks.enabled() || buf.type !== "normal" || !line ||
+      buf.type !== "normal" || !line ||
       buf.baseY + buf.cursorY !== a.row || buf.cursorX < a.col
     ) {
       this.reset();
@@ -412,8 +452,15 @@ export class GhostController {
     else this.clearDecoration();
   }
 
+  /** 锚点所在行不再可信（尺寸变化、滚离底部）：正在跟踪则整体清态。 */
   invalidateInput(): void {
     if (this.anchor) this.reset();
+  }
+
+  /** 暂时性中断（失焦、切走 pane、输入法开始组字）：只撤下灰字，跟踪状态
+      保留，下一次击键或回显到达时按有效性重新出。 */
+  suspend(): void {
+    this.clearDecoration();
   }
 
   reset(): void {
@@ -421,6 +468,7 @@ export class GhostController {
     this.anchor = null;
     this.input = "";
     this.dismissed = false;
+    this.reread = false;
     this.clearDecoration();
   }
 

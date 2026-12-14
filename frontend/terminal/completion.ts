@@ -310,7 +310,9 @@ export interface GhostHooks {
   onAccept: (suffix: string) => void;
 }
 
-const ACCEPT_SEQUENCE = "\x1b[1;2C"; // Shift+→
+/** 采纳键 ⇧→ 的 onData 序列。埋点的采纳判定（inputTrace.ts）从这里引：
+ * 单一来源，防两边漂移。 */
+export const ACCEPT_SEQUENCE = "\x1b[1;2C";
 /** 令输入行不复存在的键，命中即整体清态：回车/换行执行命令，Ctrl-C 弃行，
  * Ctrl-L 清屏重绘提示符。 */
 const LINE_ENDING_KEYS: readonly string[] = ["\r", "\n", "\x03", "\x0c"];

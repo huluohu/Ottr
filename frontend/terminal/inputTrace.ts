@@ -13,7 +13,7 @@
 // P1 口径（牛马头子 2026-12-14 已定）：不动 completion.ts，检索耗时用
 // T3 − T1 近似（预测在按键路径上同步耗时的上限），P1 字段保留、恒记空；
 // 基线里 T3 − T1 的 P95 超过 1 毫秒再补钩子。
-import type { GhostDecoration, GhostDecorationOptions, GhostMarker, GhostTerm } from "./completion";
+import { ACCEPT_SEQUENCE, type GhostDecoration, type GhostDecorationOptions, type GhostMarker, type GhostTerm } from "./completion";
 
 // ---------------------------------------------------------------------------
 // 类型
@@ -177,8 +177,6 @@ export type InputTraceEvent = "prompt-start" | "command-done" | "echo-parsed";
 // ---------------------------------------------------------------------------
 
 const ESC_KEY = "\x1b";
-/** 灰色建议采纳键 ⇧→（与 completion.ts 的 ACCEPT_SEQUENCE 同序列）。 */
-const ACCEPT_SEQUENCE = "\x1b[1;2C";
 const TAB_KEY = "\t";
 const BACKSPACE_KEY = "\x7f";
 const ALT_BACKSPACE_KEY = "\b";

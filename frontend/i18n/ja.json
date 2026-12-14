@@ -418,7 +418,7 @@
     "restoredHint": "前回のセッションのタブを復元しました (未接続)。Enter キー、サイドバーのホストのダブルクリック、または接続 を押すと開始します。",
     "notConnected": "未接続",
     "copyOnSelect": "選択時にコピー",
-    "completion": "入力候補 (Tab で確定)",
+    "completion": "入力候補 (Shift+→ で確定)",
     "searchPlaceholder": "ターミナルを検索…",
     "searchPrev": "前へ",
     "searchNext": "次へ",

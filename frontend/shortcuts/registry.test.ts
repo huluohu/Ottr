@@ -109,6 +109,15 @@ describe("matchesAccelerator / matchActionEvent（键盘面）", () => {
     const ids = ACTIONS.map((a) => a.id as string);
     expect(new Set(ids).size).toBe(ids.length);
   });
+
+  it("总表任何平台都不占用 Shift+→（终端灰色建议的采纳键，须原样到达 PTY）", () => {
+    const shiftRight = keyEvent({ key: "ArrowRight", shiftKey: true });
+    for (const p of ["mac", "win", "linux"] as const) {
+      expect(matchActionEvent(shiftRight, p)).toBeNull();
+      // 终端聚焦时 terminalSafe 且带 Shift 的键位可被拦截——同样不得命中
+      expect(matchActionEvent(shiftRight, p, true)).toBeNull();
+    }
+  });
 });
 
 describe("findConflicts（开发期冲突检测）", () => {

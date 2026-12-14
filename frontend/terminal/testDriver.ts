@@ -30,6 +30,7 @@ import {
 import { useSessionStore } from "../session/SessionStore";
 import { useWorkspaceStore } from "../workspace/workspaceStore";
 import { useVaultInitGate } from "../security/VaultInitGate";
+import { OPEN_TABS_KEY } from "../session/retry";
 import { useVaultStore } from "../vault/store";
 import { captureAiTarget } from "../session/aiTarget";
 import { aiSessionApi } from "../ai/sessionApi";
@@ -159,6 +160,10 @@ export interface DriverResult {
   renders: ReturnType<InputTrace["export"]>["renders"] | null;
   decorationFrames: ReturnType<InputTrace["export"]>["decorationFrames"] | null;
   captures: Array<CaptureRecord & { sessionId: string }> | null;
+  /** 顶层统计（summary/milestones/renders/decorationFrames 与 env 的会话字段、
+   * cols/rows）所属的会话 id：最后一个执行步骤的路由会话。没有改路由步骤的
+   * 场景 = 场景 target 会话；目标会话未解析出来（致命错误早退）时为 null。 */
+  metricsSessionId: string | null;
   /** 各段延迟统计（中位 + P95；口径见测试人员文档）。 */
   summary: KeystrokeLatencySummary | null;
 }
@@ -380,13 +385,34 @@ async function waitHandleRegistered(sessionId: string, timeoutMs = HANDLE_READY_
   }
 }
 
+/** 清掉「下次启动恢复页签」的列表（retry.ts persistOpenTabs 写的键）。带场景
+ * 的驱动运行既不恢复别人的页签，也不给下次启动留页签：SSH 场景第二轮起恢复
+ * 出的未连接页签会顶掉 openLocal 的目标位（目标会话等首提示符 30 秒失败）、
+ * 每轮还会多留一个页签。时机依据：App.tsx 启动 effect 里 restoreTabs 在
+ * `await vault.refresh()` + 8 个事件接线 init（allSettled，十几次 IPC 往返）
+ * 之后才调；驱动读场景是首帧装配 effect 里的同步 invoke 序列——本函数必然
+ * 先于 restoreTabs 读键执行。驱动自身崩溃（不经 failFast/finish）时本函数
+ * 不会跑，下一次带场景启动的这一次清理兜住上一轮残留。 */
+function clearRestoreList(): void {
+  try {
+    localStorage.removeItem(OPEN_TABS_KEY);
+  } catch {
+    // localStorage 不可用（无痕/测试环境）：恢复本来就不成立，无需清
+  }
+}
+
 /** 等某会话的首个提示符（OSC 133 A，since=0）：改路由步骤（openSsh/split）
  * 返回前保证 shell 已就绪，下一步按键不会敲在 shell 起来之前（#66 踩过的坑，
  * 测量数据有效性靠它）。超时由调用方按步骤错误 failFast。 */
 async function awaitFirstPrompt(sessionId: string): Promise<void> {
   const trace = InputTrace.forSession(sessionId);
   if (!trace) throw new Error(`会话（${sessionId}）未装配埋点实例，等不到首个提示符`);
-  await waitForTraceEvent(trace, "prompt-start", FIRST_PROMPT_WAIT_MS, 0);
+  try {
+    await waitForTraceEvent(trace, "prompt-start", FIRST_PROMPT_WAIT_MS, 0);
+  } catch (e) {
+    const host = useSessionStore.getState().sessions.find((s) => s.id === sessionId)?.hostName;
+    throw new Error(`等待首个提示符失败（会话 ${sessionId}${host ? `，主机 ${host}` : ""}）：${String(e)}`);
+  }
 }
 
 /** 等 SSH 会话连上。首连的主机密钥问询由驱动自动裁定接受——自动信任只对
@@ -726,7 +752,14 @@ export async function bootDriver(): Promise<void> {
     decorationFrames: null,
     captures: null,
     summary: null,
+    metricsSessionId: null,
   });
+
+  // 带场景的驱动运行才清恢复列表（读场景成功后置位；没配场景的启动保持原样）。
+  let scenarioActive = false;
+  const clearRestoreListIfActive = (): void => {
+    if (scenarioActive) clearRestoreList();
+  };
 
   const writeResult = async (result: DriverResult): Promise<void> => {
     await invoke("driver_write_result", { json: JSON.stringify(result, null, 2) });
@@ -741,6 +774,7 @@ export async function bootDriver(): Promise<void> {
       return;
     }
     showDriverError(message);
+    clearRestoreListIfActive();
     await invoke("driver_finish", { code: 1 });
   };
 
@@ -763,6 +797,9 @@ export async function bootDriver(): Promise<void> {
     await failFast(result, `场景文件解析失败：${String(e)}`);
     return;
   }
+  // 带场景的驱动运行开始：不给下次启动留/还页签（见 clearRestoreList 依据）。
+  scenarioActive = true;
+  clearRestoreList();
 
   let targetId: string;
   let handle: DriverTermHandle | undefined;
@@ -799,10 +836,17 @@ export async function bootDriver(): Promise<void> {
     await failFast(result, `目标会话（${targetId}）未装配埋点实例`);
     return;
   }
+  // 顶层统计（summary/milestones/renders/decorationFrames/env 会话字段/
+  // cols/rows）跟随路由：取最后一个执行步骤所在的会话——SSH 场景打字发生在
+  // openSsh 的页签上，target 只是起点；没有改路由步骤时 = target（逐字段
+  // 与旧口径相同）。keystrokes/captures 的多会话合并不受此影响。
+  let metricsSessionId = targetId;
+  let metricsTrace: InputTrace | null = trace;
+  result.metricsSessionId = targetId;
   result.env.cols = handle.term.cols;
   result.env.rows = handle.term.rows;
   const noteSessionState = (): void => {
-    const s = useSessionStore.getState().sessions.find((x) => x.id === targetId);
+    const s = useSessionStore.getState().sessions.find((x) => x.id === metricsSessionId);
     result.env.sessionStatus = s?.status ?? null;
     result.env.sessionError = s?.lastError ?? null;
   };
@@ -826,9 +870,15 @@ export async function bootDriver(): Promise<void> {
     for (let i = 0; i < scenario.steps.length; i++) {
       const step = scenario.steps[i];
       // 每步前重新解析路由（store 活动窗格 = 事实源）：focus/openSsh/split
-      // 改 store 后下一步自动落到新窗格；逐键/抓取归属随路由走。
+      // 改 store 后下一步自动落到新窗格；逐键/抓取归属随路由走。顶层统计
+      // 同步切到本步的路由会话。
       const route = resolveActiveRoute();
       touched.add(route.sessionId);
+      metricsSessionId = route.sessionId;
+      metricsTrace = route.trace;
+      result.metricsSessionId = route.sessionId;
+      result.env.cols = route.handle.term.cols;
+      result.env.rows = route.handle.term.rows;
       const ctx = { trace: route.trace, handle: route.handle, target: scenario.target, sessionId: route.sessionId };
       const stepStartedAt = performance.now();
       // waitFor 只认「上一步开始之后」新发生的一次：上一步开始时刻做判定
@@ -855,7 +905,7 @@ export async function bootDriver(): Promise<void> {
       predictionNow = loadTerminalSettings().completionEnabled;
       result.predictionEnabled = predictionNow;
       noteSessionState();
-      const snap = trace?.export();
+      const snap = metricsTrace?.export();
       const merged = collectSessionTraceData(touched, targetId, trace);
       result.milestones = snap?.milestones ?? null;
       result.keystrokes = merged.keystrokes;
@@ -871,7 +921,7 @@ export async function bootDriver(): Promise<void> {
     // 步骤错误统一经 failFast 记录（里面 push errors）——这里不再重复 push，
     // 否则结果 JSON 里同一条错误出现两次（真机实测发现）。
     result.predictionEnabled = predictionNow;
-    const snap = trace?.export();
+    const snap = metricsTrace?.export();
     const merged = collectSessionTraceData(touched, targetId, trace);
     result.milestones = snap?.milestones ?? null;
     result.keystrokes = merged.keystrokes;
@@ -885,6 +935,8 @@ export async function bootDriver(): Promise<void> {
 
   result.finishedAt = finishAt();
   await writeResult(result);
+  // 正常收尾也清恢复列表：openTab 写进去的 SSH 页签不留到下次启动。
+  clearRestoreListIfActive();
   // 无人值守脚本按进程退出码判断成败：errors 非空 = 非零退出。
   await invoke("driver_finish", { code: result.errors.length > 0 ? 1 : 0 });
 }

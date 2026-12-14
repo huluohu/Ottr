@@ -80,7 +80,8 @@ interface DriverEnvInfo {
 export interface DriverResult {
   marker: string;
   version: 1;
-  scenarioPath: string;
+  /** 场景文件真实路径（Rust 侧读场景时带回；读场景失败时为 null——路径在 errors 里）。 */
+  scenarioPath: string | null;
   startedAt: string;
   finishedAt: string | null;
   env: {
@@ -264,42 +265,50 @@ function ensureLocalSession(target: DriverTarget | undefined): string {
   return "已开本地终端标签";
 }
 
-/** 等待埋点事件（onEvent 一次性订阅 + 超时兜底轮询已发生里程碑）。 */
-async function waitForTraceEvent(
+/** 事件基线：prompt-start/command-done 记里程碑值（新提示符/命令完成会把
+ * 里程碑更新为新的时间戳），echo-parsed 记已到 T6 的键数。基线之后的变化
+ * 才算「本步开始之后新发生的一次」。 */
+function readBaseline(trace: InputTrace, event: DriverWaitEvent): string | number | null {
+  const snap = trace.export();
+  if (event === "prompt-start") return snap.milestones.a1;
+  if (event === "command-done") return snap.milestones.d1;
+  return snap.keystrokes.filter((k) => k.t6 !== null).length;
+}
+
+/** 等待埋点事件：只等本步开始之后新发生的一次（先订阅事件流、后记基线——
+ * 订阅前已发生的变化由基线对比兜底，订阅后发生的由事件流直接收）。不能只看
+ * 里程碑非空就放行：waitFor 第一次之后里程碑恒非空，第二条命令起全是空等
+ * （真机实证：步骤 3 的 waitFor 没等，首键 t0 早于新 A1，灰字登记后被撤）。 */
+export async function waitForTraceEvent(
   trace: InputTrace,
   event: DriverWaitEvent,
   timeoutMs: number,
 ): Promise<void> {
   const deadline = Date.now() + timeoutMs;
-  // 已发生即过（防止事件早于 waitFor 步骤到达而漏等）。
-  const alreadyFired = () => {
-    const m = trace.export().milestones;
-    if (event === "prompt-start") return m.a1 !== null;
-    if (event === "command-done") return m.d1 !== null;
-    return trace.export().keystrokes.some((k) => k.t6 !== null);
-  };
-  if (alreadyFired()) return;
   await new Promise<void>((resolve, reject) => {
-    const off = trace.onEvent((ev) => {
-      if (ev !== event) return;
-      cleanup();
-      resolve();
-    });
-    const timer = setInterval(() => {
-      if (Date.now() > deadline) {
-        cleanup();
-        reject(new Error(`waitFor ${event} 超时（${timeoutMs}ms）`));
-        return;
-      }
-      if (alreadyFired()) {
-        cleanup();
-        resolve();
-      }
-    }, TARGET_POLL_INTERVAL_MS);
-    function cleanup() {
+    let settled = false;
+    let off: () => void;
+    let timer: ReturnType<typeof setInterval>;
+    const finish = (outcome: () => void): void => {
+      if (settled) return;
+      settled = true;
       off();
       clearInterval(timer);
-    }
+      outcome();
+    };
+    off = trace.onEvent((ev) => {
+      if (ev === event) finish(resolve);
+    });
+    const baseline = readBaseline(trace, event);
+    const changed = (): boolean => readBaseline(trace, event) !== baseline;
+    if (changed()) return finish(resolve);
+    timer = setInterval(() => {
+      if (Date.now() > deadline) {
+        finish(() => reject(new Error(`waitFor ${event} 超时（${timeoutMs}ms）`)));
+        return;
+      }
+      if (changed()) finish(resolve);
+    }, TARGET_POLL_INTERVAL_MS);
   });
 }
 
@@ -392,12 +401,11 @@ export async function bootDriver(): Promise<void> {
     return;
   }
 
-  const scenarioPath = "OTTR_DRIVER_SCENARIO";
   const finishAt = () => new Date().toISOString();
   const makeResult = (): DriverResult => ({
     marker: INPUT_TRACE_DRIVER_MARKER,
     version: 1,
-    scenarioPath,
+    scenarioPath: null,
     startedAt: new Date().toISOString(),
     finishedAt: null,
     env: {
@@ -437,20 +445,21 @@ export async function bootDriver(): Promise<void> {
     await invoke("driver_finish");
   };
 
-  let raw: string | null;
+  let scenarioPayload: { path: string | null; content: string | null };
   try {
-    raw = await invoke<string | null>("driver_read_scenario");
+    scenarioPayload = await invoke("driver_read_scenario");
   } catch (e) {
     // 环境变量设了但文件读不到：绝不静默——写错误结果后退出。
     await failFast(makeResult(), `读取场景失败：${String(e)}`);
     return;
   }
-  if (raw === null) return; // 环境变量未设：驱动不启动，应用照常可用
+  if (scenarioPayload.content === null || scenarioPayload.path === null) return; // 环境变量未设：驱动不启动，应用照常可用
 
   const result = makeResult();
+  result.scenarioPath = scenarioPayload.path;
   let scenario: DriverScenario;
   try {
-    scenario = parseScenario(raw);
+    scenario = parseScenario(scenarioPayload.content);
   } catch (e) {
     await failFast(result, `场景文件解析失败：${String(e)}`);
     return;

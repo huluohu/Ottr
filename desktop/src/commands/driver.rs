@@ -60,22 +60,41 @@ fn scenario_path() -> Option<std::path::PathBuf> {
     std::env::var_os("OTTR_DRIVER_SCENARIO").map(std::path::PathBuf::from)
 }
 
+/// 场景读取返回载荷：path 供前端结果 JSON 记真实路径（前端不碰文件系统，
+/// 只有 Rust 知道启动环境变量里的实际路径）；content 为场景 JSON 文本。
+/// 未配置场景时两者皆 None（驱动静默不启动）。
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScenarioPayload {
+    /// 场景文件真实路径（未配置场景时为 None）。
+    pub path: Option<String>,
+    /// 场景 JSON 内容（未配置场景时为 None）。
+    pub content: Option<String>,
+}
+
 /// 场景读取核心（纯函数，环境变量不参与）：None = 未配置（驱动静默不启动）；
 /// 读不到 → Err（前端把错误写进结果文件后退出，绝不静默跳过——路径写错时
 /// 静默会让人以为跑过了）。测试直接传值，不动进程环境（并行测试下改 env
 /// 会互踩，且 edition 2024 起 remove_var 为 unsafe，直接排除这类写法）。
-fn read_scenario_from(path: Option<std::path::PathBuf>) -> Result<Option<String>, String> {
+fn read_scenario_from(path: Option<std::path::PathBuf>) -> Result<ScenarioPayload, String> {
     let Some(path) = path else {
-        return Ok(None);
+        return Ok(ScenarioPayload {
+            path: None,
+            content: None,
+        });
     };
-    std::fs::read_to_string(&path)
-        .map(Some)
-        .map_err(|e| format!("读取场景文件 {} 失败: {e}", path.display()))
+    let content = std::fs::read_to_string(&path)
+        .map_err(|e| format!("读取场景文件 {} 失败: {e}", path.display()))?;
+    Ok(ScenarioPayload {
+        path: Some(path.display().to_string()),
+        content: Some(content),
+    })
 }
 
-/// 读取场景文件内容。
+/// 读取场景文件内容与真实路径（前端结果 JSON 的 scenarioPath 记真实路径，
+/// 不记环境变量名）。
 #[tauri::command]
-pub fn driver_read_scenario() -> Result<Option<String>, String> {
+pub fn driver_read_scenario() -> Result<ScenarioPayload, String> {
     read_scenario_from(scenario_path())
 }
 
@@ -106,12 +125,14 @@ pub fn driver_finish() {
 mod tests {
     use super::*;
 
-    /// 环境变量未设（纯函数传 None）：必须返回 None（驱动静默不启动），
+    /// 环境变量未设（纯函数传 None）：必须返回 None 载荷（驱动静默不启动），
     /// 不得报错——不碰进程环境（并行测试下改 env 会互踩，且 edition 2024 起
     /// remove_var 为 unsafe，直接排除这类写法）。
     #[test]
     fn read_scenario_returns_none_without_path() {
-        assert_eq!(read_scenario_from(None).unwrap(), None);
+        let payload = read_scenario_from(None).unwrap();
+        assert_eq!(payload.path, None);
+        assert_eq!(payload.content, None);
     }
 
     /// 路径设了但读不到：必须报错（不能静默跳过——路径写错时静默会让人
@@ -123,6 +144,28 @@ mod tests {
         )))
         .unwrap_err();
         assert!(e.contains("读取场景文件"), "报错要指明是读场景失败：{e}");
+    }
+
+    /// 读取成功时载荷要带回真实路径（前端结果 JSON 的 scenarioPath 依赖它）。
+    #[test]
+    fn read_scenario_includes_real_path_in_payload() {
+        let dir = std::env::temp_dir().join(format!("ottr-driver-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("scenario.json");
+        std::fs::write(&path, "{\"version\":1,\"steps\":[]}").unwrap();
+        let payload = read_scenario_from(Some(path.clone())).unwrap();
+        assert_eq!(
+            payload
+                .path
+                .as_deref()
+                .map(|p| p.ends_with("scenario.json")),
+            Some(true)
+        );
+        assert_eq!(
+            payload.content.as_deref(),
+            Some("{\"version\":1,\"steps\":[]}")
+        );
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     /// 结果路径未设：写结果必须报错（结果无处可写不能静默丢）。

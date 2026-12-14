@@ -533,12 +533,15 @@ export class InputTrace {
     return null;
   }
 
-  /** 终端尾部快照：缓冲最后 ECHO_SNAPSHOT_LINES 行原文 + 光标行列。 */
+  /** 终端快照：光标行起向上 lineCount 行原文 + 光标行列。取光标上方而非缓冲
+   * 尾部——新会话的提示符在屏幕顶部，缓冲尾部全是空行（真机实测：取尾部
+   * 导致 echo 快照与 capture lines 全空）。 */
   snapshotTail(lineCount: number = ECHO_SNAPSHOT_LINES): EchoSnapshot {
     const buf = this.term.buffer.active;
-    const from = Math.max(0, buf.length - lineCount);
+    const cursorLine = buf.baseY + buf.cursorY;
+    const from = Math.max(0, cursorLine - lineCount + 1);
     const lines: string[] = [];
-    for (let y = from; y < buf.length; y++) {
+    for (let y = from; y <= cursorLine; y++) {
       const line = buf.getLine(y);
       if (line) lines.push(line.translateToString(true));
     }

@@ -7,7 +7,34 @@
 import { describe, expect, it, vi } from "vitest";
 import { Terminal as XTerm } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
-import { synthKey, INPUT_TRACE_DRIVER_MARKER, parseScenario } from "./testDriver";
+import { synthKey, INPUT_TRACE_DRIVER_MARKER, parseScenario, waitForTraceEvent } from "./testDriver";
+import { InputTrace, type InputTraceTerm } from "./inputTrace";
+
+/** 埋点消费的终端最小结构面假件（同 inputTrace.test.ts）：waitForTraceEvent
+ * 只用 onEvent 事件流与 export 快照，不碰缓冲。 */
+function newTrace(): InputTrace {
+  const term: InputTraceTerm = {
+    cols: 80,
+    rows: 24,
+    textarea: null,
+    buffer: {
+      active: {
+        baseY: 0,
+        cursorY: 0,
+        cursorX: 0,
+        length: 1,
+        getLine: () => ({ translateToString: () => "$ " }),
+      },
+    },
+    onRender: () => ({ dispose() {} }),
+    onWriteParsed: () => ({ dispose() {} }),
+  };
+  return InputTrace.attach({
+    sessionId: `driver-wait-test-${Math.random().toString(36).slice(2)}`,
+    term,
+    hostEl: document.createElement("div"),
+  });
+}
 
 // xterm.open() 在 jsdom 需要 matchMedia（含旧式 addListener/removeListener——
 // xterm 的分辨率监听用旧 API）与 ResizeObserver stub；补全后 open 可完整
@@ -114,5 +141,22 @@ describe("场景解析", () => {
 describe("驱动标记", () => {
   it("标记字符串存在且稳定（发布产物检查以它判泄漏）", () => {
     expect(INPUT_TRACE_DRIVER_MARKER).toBe("OTTR-INPUT-TRACE-DRIVER-V1");
+  });
+});
+
+describe("waitForTraceEvent", () => {
+  it("只等本步开始之后新发生的一次：已发生的里程碑不放过（两条命令中间的 waitFor 不空等）", async () => {
+    const trace = newTrace();
+    trace.notePromptStart(); // 上一条命令的 A1 已发生
+    const timeline: string[] = [];
+    const waiting = waitForTraceEvent(trace, "prompt-start", 2000).then(() =>
+      timeline.push("resolved"),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(timeline).toEqual([]); // 旧的 A1 不算数：还在等
+    trace.notePromptStart(); // 第二条命令的新 A1：此刻才放行（后续步骤的 t0 必然晚于新 A1）
+    await waiting;
+    expect(timeline).toEqual(["resolved"]);
+    trace.dispose();
   });
 });

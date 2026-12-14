@@ -697,6 +697,43 @@ describe("智能补全开关（Task 8 B8）", () => {
     expect(t.writes.map((w) => t.text(w.bytes))).toEqual([..."doc", "k", "er ps -a"]);
   });
 
+  // zsh 改行用空格字符盖掉旧字（bash 的 CSI K 清成空单元格）：真 xterm 缓冲里被写上
+  // 的空格是有内容的格子，留在光标右边——照常按行尾出灰字。
+  it("zsh 退格与清行后光标右边是被写上的空格：照常出灰字，⇧→ 采纳", async () => {
+    completionHistory.resetForTests();
+    completionHistory.append(GHOST_HOST, "docker ps -a");
+    const t = await mountSuggestable(GHOST_HOST);
+    await act(async () => {
+      await t.prompt();
+      t.typed([..."doc"]);
+      await t.output("doc");
+      expect(t.ghostText()).toBe("ker ps -a");
+      t.term.input("\x7f"); // 退格：zsh 左移一格、写空格盖掉 c、再左移
+      await t.output("\b \b");
+      expect(t.ghostText()).toBe("cker ps -a");
+      t.term.input(ACCEPT);
+      await t.prompt();
+      t.typed([..."doc"]);
+      await t.output("doc");
+      t.term.input("\x01"); // Ctrl-A：光标回输入起点
+      t.term.input("\x0b"); // Ctrl-K：zsh 写空格盖掉整段输入，光标留在起点
+      await t.output("\b\b\b   \b\b\b");
+      t.typed(["d"]);
+      await rendered();
+      expect(t.ghostText()).toBe(null); // 第一个键：回显确认前不出
+      await t.output("d  \b\b");
+      expect(t.ghostText()).toBe("ocker ps -a");
+      t.typed(["o"]);
+      await rendered();
+      expect(t.ghostText()).toBe("cker ps -a"); // 之后的键：按下即出
+      t.term.input(ACCEPT);
+    });
+    expect(t.writes.map((w) => t.text(w.bytes))).toEqual([
+      ..."doc", "\x7f", "cker ps -a",
+      ..."doc", "\x01", "\x0b", "d", "o", "cker ps -a",
+    ]);
+  });
+
   it("右键菜单采纳键文案（8 语言）：写 Shift+→ 采纳，不再写 Tab 采纳", () => {
     for (const lang of LANGS) {
       const label = i18n.t("terminal.completion", { lng: lang });

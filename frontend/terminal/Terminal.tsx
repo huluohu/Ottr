@@ -594,6 +594,10 @@ export const SessionTerminal = memo(function SessionTerminal({ sessionId }: { se
       const { activeId, activePane } = useSessionStore.getState();
       return activeId != null && (activePane[activeId] ?? activeId) === sessionId;
     };
+    // 测量构建口径：测量没人在场，驱动直接往终端派发按键、不经过系统窗口焦点，
+    // 焦点两条跳过（不跳过则灰字测量全测不到）；非测量构建行为不变。
+    const focused = () =>
+      INPUT_TRACE_ENABLED || (document.hasFocus() && document.activeElement === term.textarea);
     const ghost = new GhostController(
       // 测量构建用 GhostTerm 代理（P2/P3/P5、装饰帧计数、灰字文本抓取）；
       // 代理只包 registerMarker/registerDecoration，buffer/cols 透传，行为零变化。
@@ -608,7 +612,7 @@ export const SessionTerminal = memo(function SessionTerminal({ sessionId }: { se
             : { hostHistory: [], globalHistory: [] };
         },
         enabled: () =>
-          isCurrentPane() && document.hasFocus() && document.activeElement === term.textarea &&
+          isCurrentPane() && focused() &&
           useSessionStore.getState().sessions.some(s => s.id === sessionId && s.status === "connected" && s.rustId) &&
           loadTerminalSettings().completionEnabled && !trzsz.isTransferring(),
         onAccept: writeToSession,

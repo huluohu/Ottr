@@ -79,7 +79,7 @@ export interface KeystrokeRecord {
 }
 
 /** 候选变化标记：appeared = 本次按键期间登记了装饰；cleared = 撤下了装饰；
- * accepted = 本次按键采纳了候选（→ 被消费）。 */
+ * accepted = 本次按键采纳了候选（⇧→ 被消费）。 */
 export interface KeystrokeCandidate {
   appeared: boolean;
   cleared: boolean;
@@ -177,7 +177,8 @@ export type InputTraceEvent = "prompt-start" | "command-done" | "echo-parsed";
 // ---------------------------------------------------------------------------
 
 const ESC_KEY = "\x1b";
-const RIGHT_ARROW = "\x1b[C";
+/** 灰色建议采纳键 ⇧→（与 completion.ts 的 ACCEPT_SEQUENCE 同序列）。 */
+const ACCEPT_SEQUENCE = "\x1b[1;2C";
 const TAB_KEY = "\t";
 const BACKSPACE_KEY = "\x7f";
 const ALT_BACKSPACE_KEY = "\b";
@@ -212,7 +213,7 @@ export function isPrintableData(data: string): boolean {
 
 /** 按键分类：可打印字符、退格、光标移动（含其余控制序列）、Tab、回车、
  * Esc；多字符/未知序列归 other。采纳（accept）不在此判——它取决于
- * 「候选可见时 → 被消费」的运行时事实，由 markGhostConsumed 覆写。 */
+ * 「候选可见时 ⇧→ 被消费」的运行时事实，由 markGhostConsumed 覆写。 */
 export function classifyKeyData(data: string): InputTraceKeyCategory {
   if (data === TAB_KEY) return "tab";
   if (data === ESC_KEY) return "esc";
@@ -458,7 +459,7 @@ export class InputTrace {
   }
 
   /** T3 + 消费判定（handleData 返回 true 的路径）：Esc 吞掉 = 撤下候选；
-   * → 采纳 = accept 类别 + 记候选文本。 */
+   * ⇧→ 采纳 = accept 类别 + 记候选文本。 */
   markGhostConsumed(data: string): void {
     const now = performance.now();
     const r = this.currentKey();
@@ -469,7 +470,7 @@ export class InputTrace {
       r.category = "esc";
       return;
     }
-    if (data === RIGHT_ARROW) {
+    if (data === ACCEPT_SEQUENCE) {
       r.category = "accept";
       r.candidate.accepted = true;
       r.candidate.suffix = this.activeGhostText;

@@ -535,7 +535,7 @@ export const SessionTerminal = memo(function SessionTerminal({ sessionId }: { se
           ghostRef.current?.promptStart();
           interruptedRef.current = false;
         },
-        // C1：命令开始标记（测量构建专用；现有行为无消费，埋点只记时刻）
+        // C1：命令开始标记（测量构建专用，埋点只记时刻）
         onCommandEnd: () => {
           trace?.noteCommandStart();
           ghostRef.current?.reset(); // 命令已执行：输入行消失，灰字清态
@@ -643,7 +643,7 @@ export const SessionTerminal = memo(function SessionTerminal({ sessionId }: { se
       observeDangerInput(d);
       trace?.markAfterDanger(); // T2：规则扫描结束（测量构建专用）
       if (ghost.handleData(d)) {
-        trace?.markGhostConsumed(d); // T3 + Esc 吞掉 / → 采纳判定
+        trace?.markGhostConsumed(d); // T3 + Esc 吞掉 / ⇧→ 采纳判定
         return; // Shift+→ 采纳已消费，不进 PTY
       }
       trace?.markAfterGhost(); // T3：灰字前置处理返回（测量构建专用）

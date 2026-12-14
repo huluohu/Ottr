@@ -77,6 +77,7 @@ pub enum StartupVerdict {
 /// * `identifier_matches`：当前应用标识是否等于 MEASUREMENT_IDENTIFIER；
 /// * `handshake_seen`：前端驱动握手状态——None = 启动时刻（还没握手机会，
 ///   不判这项）；Some(false) = 看门狗超时时刻前端仍未握手（前端开关没开）。
+///
 /// 正式形态（feature 关 + 非测量标识）恒放行，握手状态无关。
 pub fn evaluate_startup_configuration(
     feature_on: bool,

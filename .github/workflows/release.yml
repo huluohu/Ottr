@@ -329,6 +329,20 @@ jobs:
             mv "$dir/Ottr.app.tar.gz.sig" "$dir/Ottr_${arch}.app.tar.gz.sig"
           fi
 
+      # 发布产物泄漏检查（包 A：终端输入埋点/测试驱动，2026-12-14）：上传
+      # 产物之前跑——前端 dist 或 Rust 二进制里出现驱动标记即失败（默认
+      # 构建必须整段裁掉驱动代码；正向拦截证据见 spike.yml 的 PR 门）。
+      - name: Check release artifacts for driver leakage
+        shell: bash
+        run: |
+          bins=$(ls target/release/ottr target/release/ottr.exe \
+                      target/*/release/ottr target/*/release/ottr.exe 2>/dev/null || true)
+          if [ -z "$bins" ]; then
+            echo "::error::发布产物泄漏检查找不到任何 Rust 二进制——检查面不完整，按失败处理"
+            exit 1
+          fi
+          scripts/check-release-artifacts.sh dist $bins
+
       - name: Upload packages
         uses: actions/upload-artifact@v7
         with:

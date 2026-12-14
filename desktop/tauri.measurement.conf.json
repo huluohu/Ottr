@@ -1,0 +1,24 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "identifier": "com.ottr.app.measurement",
+  "productName": "Ottr Measurement",
+  "build": {
+    "beforeBuildCommand": "node scripts/prepare-mcp-sidecar.mjs --release && npm run build:measurement",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Ottr Measurement",
+        "width": 1280,
+        "minWidth": 720,
+        "minHeight": 480,
+        "height": 832,
+        "transparent": true,
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true
+      }
+    ]
+  }
+}

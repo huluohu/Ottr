@@ -126,6 +126,9 @@ pub fn run() {
         // 访问零开销，`vault_init_status` 命令在初始化窗口期即可安全调用）。
         .manage(vault::VaultInit::default())
         .setup(|app| {
+            // 包 A 启动一致性核对（2026-12-14）：前端开关、Rust feature、应用
+            // 标识三者一致才放行，缺一报错退出（见 commands::startup_configuration_guard）。
+            commands::startup_configuration_guard(app);
             // 默认窗口尺寸对屏收缩（2026-10-18 多平台审计）：tauri.conf 的
             // 1280×832 在小屏（1366×768 笔记本 / 1280×800 老 Air）会超出工作区，
             // tauri 创建窗口不自动 clamp——按主显示器 work_area 收缩（三平台，
@@ -279,6 +282,16 @@ pub fn run() {
             // （2026-11-01 安全审计 P2-3，与 spike_* 同口径）。
             #[cfg(debug_assertions)]
             commands::session::attach_session,
+            // 测量构建的测试驱动（包 A，2026-12-14）：仅 input-trace-driver
+            // feature 注册——默认（发布）构建整个域不存在。
+            #[cfg(feature = "input-trace-driver")]
+            commands::driver::driver_startup_check,
+            #[cfg(feature = "input-trace-driver")]
+            commands::driver::driver_read_scenario,
+            #[cfg(feature = "input-trace-driver")]
+            commands::driver::driver_write_result,
+            #[cfg(feature = "input-trace-driver")]
+            commands::driver::driver_finish,
             commands::session::attach_host_session,
             // FTP/FTPS 文件会话（Phase 2 Task 5；命令域 commands/ftp.rs）
             commands::ftp::ftp_attach_host_session,

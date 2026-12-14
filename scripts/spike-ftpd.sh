@@ -62,5 +62,9 @@ for i in $(seq 1 60); do
   fi
   sleep 1
 done
-[ "$ready" = 1 ] || { echo "ftpd fixture not ready after 60s (see fixtures/ftpd/ftpd.log)"; exit 1; }
+[ "$ready" = 1 ] || {
+  echo "ftpd fixture not ready after 60s; last 40 lines of ftpd/ftpd.log:" >&2
+  tail -n 40 ftpd/ftpd.log >&2
+  exit 1
+}
 echo "ready: ftp://spike@127.0.0.1:2121 (password: spike-pass), ftps explicit 127.0.0.1:990"

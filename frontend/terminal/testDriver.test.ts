@@ -154,6 +154,62 @@ describe("场景解析", () => {
   });
 });
 
+describe("场景解析（主机夹具与三步骤）", () => {
+  it("openSsh/split/aiInsert 缺必填字段或取值非法报错", () => {
+    expect(() => parseScenario('{"version":1,"steps":[{"type":"openSsh"}]}')).toThrow(/openSsh.*host/);
+    expect(() => parseScenario('{"version":1,"steps":[{"type":"split","dir":"diagonal"}]}')).toThrow(
+      /row\/column/,
+    );
+    expect(() => parseScenario('{"version":1,"steps":[{"type":"split"}]}')).toThrow(/split.*dir/);
+    expect(() => parseScenario('{"version":1,"steps":[{"type":"aiInsert"}]}')).toThrow(/aiInsert.*text/);
+  });
+
+  it("合法三步骤场景通过解析", () => {
+    const parsed = parseScenario(
+      '{"version":1,"hosts":[{"name":"spike","address":"127.0.0.1","port":2222,"username":"driver","credential":{"kind":"password","secret":"pw"}}],"steps":[{"type":"openSsh","host":"spike"},{"type":"aiInsert","text":"git status"},{"type":"split","dir":"row"}]}',
+    );
+    expect(parsed.hosts).toHaveLength(1);
+    expect(parsed.steps).toHaveLength(3);
+  });
+
+  it("主机夹具缺字段报错（失败在解析期，不拖到连接时）", () => {
+    expect(() => parseScenario('{"version":1,"hosts":[{"address":"h","username":"u"}],"steps":[]}')).toThrow(
+      /name/,
+    );
+    expect(() =>
+      parseScenario('{"version":1,"hosts":[{"name":"a","username":"u"}],"steps":[]}'),
+    ).toThrow(/address/);
+    expect(() =>
+      parseScenario('{"version":1,"hosts":[{"name":"a","address":"h"}],"steps":[]}'),
+    ).toThrow(/username/);
+  });
+
+  it("凭据密值必须 secret/envVar 二选一，kind 只支持 password", () => {
+    expect(() =>
+      parseScenario(
+        '{"version":1,"hosts":[{"name":"a","address":"h","username":"u","credential":{"kind":"key"}}],"steps":[]}',
+      ),
+    ).toThrow(/password/);
+    expect(() =>
+      parseScenario(
+        '{"version":1,"hosts":[{"name":"a","address":"h","username":"u","credential":{"kind":"password"}}],"steps":[]}',
+      ),
+    ).toThrow(/二选一/);
+    expect(() =>
+      parseScenario(
+        '{"version":1,"hosts":[{"name":"a","address":"h","username":"u","credential":{"kind":"password","secret":"pw","envVar":"OTTR_DRIVER_PW"}}],"steps":[]}',
+      ),
+    ).toThrow(/二选一/);
+  });
+
+  it("凭据可省略（建无凭据主机条目）", () => {
+    const parsed = parseScenario(
+      '{"version":1,"hosts":[{"name":"a","address":"h","username":"u"}],"steps":[]}',
+    );
+    expect(parsed.hosts).toHaveLength(1);
+  });
+});
+
 describe("驱动标记", () => {
   it("标记字符串存在且稳定（发布产物检查以它判泄漏）", () => {
     expect(INPUT_TRACE_DRIVER_MARKER).toBe("OTTR-INPUT-TRACE-DRIVER-V1");

@@ -123,6 +123,17 @@ pub fn driver_finish(code: i32) {
     std::process::exit(code);
 }
 
+/// 读取驱动凭据环境变量：场景夹具声明 `envVar` 时经此取密码密值。只放行
+/// `OTTR_DRIVER_` 前缀（场景文件经驱动读进程环境的唯一入口，非前缀名一律
+/// 拒绝，防止场景读到任意环境变量）；未设置报错，前端 failFast 记入结果。
+#[tauri::command]
+pub fn driver_read_secret(name: String) -> Result<String, String> {
+    if !name.starts_with("OTTR_DRIVER_") {
+        return Err(format!("环境变量名必须以 OTTR_DRIVER_ 开头（拒绝读取：{name}）"));
+    }
+    std::env::var(&name).map_err(|_| format!("环境变量 {name} 未设置"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -189,5 +200,15 @@ mod tests {
         write_result_to(Some(path.clone()), "{\"ok\":true}").unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "{\"ok\":true}");
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// 非 OTTR_DRIVER_ 前缀的环境变量名必须拒绝（场景文件读进程环境只有
+    /// 这一个口子，前缀外的名字不能放行）。
+    #[test]
+    fn read_secret_rejects_non_prefixed_name() {
+        let err = driver_read_secret("HOME".to_string()).unwrap_err();
+        assert!(err.contains("OTTR_DRIVER_"));
+        let err = driver_read_secret("OTTR_DRIVERX_HOME".to_string()).unwrap_err();
+        assert!(err.contains("OTTR_DRIVER_"));
     }
 }

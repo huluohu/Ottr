@@ -292,6 +292,8 @@ pub fn run() {
             commands::driver::driver_write_result,
             #[cfg(feature = "input-trace-driver")]
             commands::driver::driver_finish,
+            #[cfg(feature = "input-trace-driver")]
+            commands::driver::driver_read_secret,
             commands::session::attach_host_session,
             // FTP/FTPS 文件会话（Phase 2 Task 5；命令域 commands/ftp.rs）
             commands::ftp::ftp_attach_host_session,

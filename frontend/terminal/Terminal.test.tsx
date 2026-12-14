@@ -54,7 +54,7 @@ beforeEach(() => {
   );
 });
 
-import i18n from "../i18n";
+import i18n, { LANGS } from "../i18n";
 import { ThemeProvider } from "../theme/ThemeContext";
 import { terminalThemes } from "../theme/terminal-themes";
 import { findGalleryTheme } from "../theme/gallery";
@@ -428,11 +428,16 @@ describe("智能补全开关（Task 8 B8）", () => {
     expect(line, "提示里带失败原因").toContain("channel closed");
   });
 
-  it("OSC 133 命令行中仅 Shift+→ 写入后缀；Tab 补全、失焦、输入法组字、切走 pane 后继续打字建议照常出", async () => {
-    completionHistory.resetForTests();
-    completionHistory.append(5, "docker ps -a");
+  // --- 灰色建议集成（真 xterm + 真 OSC 解析）。jsdom 不绘制装饰：登记即经微任务
+  // 触发渲染回调（真实渲染在下一帧，视图此刻才登记装饰，回调不能同步触发）。 ---
+  const GHOST_HOST = 5;
+  const ACCEPT = "\x1b[1;2C";
+
+  /** 挂一个已连接会话的终端并给出第一个提示符，返回驱动面：按键、输出回显、
+      读灰字、write_session 写入记录。 */
+  async function mountSuggestable(hostId: number, history?: () => Promise<unknown[]>) {
     useSessionStore.setState({
-      sessions: [sess({ id: "tab-b8", hostId: 5, rustId: "pty-b8" })],
+      sessions: [sess({ id: "tab-b8", hostId, rustId: "pty-b8" })],
       activeId: "tab-b8",
       trees: { "tab-b8": { kind: "leaf", id: "tab-b8" } },
       activePane: { "tab-b8": "tab-b8" },
@@ -442,7 +447,8 @@ describe("智能补全开关（Task 8 B8）", () => {
       if (cmd === "write_session" && args.bytes) {
         writes.push({ id: args.id ?? "", bytes: args.bytes });
       }
-      return Promise.resolve([]); // history_search 等 → 空结果（缓存已被 append 预置）
+      if (cmd === "history_search") return history ? history() : Promise.resolve([]);
+      return Promise.resolve([]);
     });
     render(
       <ThemeProvider>
@@ -451,92 +457,246 @@ describe("智能补全开关（Task 8 B8）", () => {
     );
     const captured = capturedTerms();
     const term = captured[captured.length - 1];
-    const text = (b: number[]) => new TextDecoder().decode(Uint8Array.from(b));
-    // jsdom 不绘制 xterm 装饰，模拟渲染回调，保留实际 OSC 解析和缓冲。
+    const ghosts: Array<{ x: number | undefined; element: HTMLElement; disposed: boolean }> = [];
     const register = term.registerDecoration.bind(term);
     vi.spyOn(term, "registerDecoration").mockImplementation((options) => {
       const deco = register(options);
       if (deco) {
+        const ghost = { x: options.x, element: document.createElement("div"), disposed: false };
+        ghosts.push(ghost);
         vi.spyOn(deco, "onRender").mockImplementation((cb) => {
-          queueMicrotask(() => cb(document.createElement("div")));
+          queueMicrotask(() => cb(ghost.element));
           return { dispose: vi.fn() };
+        });
+        const dispose = deco.dispose.bind(deco);
+        vi.spyOn(deco, "dispose").mockImplementation(() => {
+          ghost.disposed = true;
+          dispose();
         });
       }
       return deco;
     });
     if (!term.textarea!.isConnected) term.element!.append(term.textarea!);
     term.textarea!.focus();
-    const output = (data: string) => new Promise<void>((resolve) => {
-      const parsed = term.onWriteParsed(() => {
-        parsed.dispose();
-        resolve();
+    const output = (data: string) =>
+      new Promise<void>((resolve) => {
+        const parsed = term.onWriteParsed(() => {
+          parsed.dispose();
+          resolve();
+        });
+        term.write(data);
       });
-      term.write(data);
-    });
-    const prompt = async () => {
-      await output("\r\n\x1b]133;A\x07$ ");
-      for (const key of "doc") term.input(key);
-      await output("doc");
+    const typed = (keys: string[]) => {
+      for (const key of keys) term.input(key);
     };
-    const accept = "\x1b[1;2C";
-    // 暂时性中断只撤下灰字：没有新回显 ⇧→ 不采纳；跟踪状态保留，继续打字 k 后
-    // 新回显让建议重新出，可采纳剩余文本。
-    const interrupts: Array<() => void> = [
-      () => {
-        term.textarea!.blur();
-        term.textarea!.focus();
-      },
-      () => {
-        term.textarea!.dispatchEvent(new CompositionEvent("compositionstart"));
-      },
-      () => {
-        useSessionStore.setState({ activePane: { "tab-b8": "other" } });
-        useSessionStore.setState({ activePane: { "tab-b8": "tab-b8" } });
-      },
-    ];
+    const prompt = () => output("\r\n\x1b]133;A\x07$ ");
+    /** 当前活着的灰字文本；没有活装饰 → null。 */
+    const ghostText = () => {
+      const live = ghosts.filter((g) => !g.disposed);
+      return live.length === 1 ? live[0].element.textContent : null;
+    };
     await act(async () => {
       await prompt();
-      term.input(accept);
-      await prompt();
-      term.input("\x1b[C");
-      await prompt();
-      term.input("\t");
-      await output("ker"); // Tab 补全回显
-      term.input(" ");
-      await output(" ");
-      term.input(accept);
-      await prompt();
-      await output("\x1b]133;C\x07");
-      term.input(accept);
-      await prompt();
-      await output("\x1b]133;D;0\x07");
-      term.input(accept);
-      for (const interrupt of interrupts) {
-        await prompt();
-        interrupt();
-        term.input(accept);
-        await prompt();
-        interrupt();
-        term.input("k");
-        await output("k");
-        term.input(accept);
-      }
-      await prompt();
-      useSessionStore.setState({ activePane: { "tab-b8": "other" } });
-      term.input(accept);
     });
-    const doc = ["d", "o", "c"];
-    const interrupted = [...doc, accept, ...doc, "k", "er ps -a"];
-    expect(writes.map((w) => text(w.bytes))).toEqual([
-      ...doc, "ker ps -a",
-      ...doc, "\x1b[C",
-      ...doc, "\t", " ", "ps -a",
-      ...doc, accept,
-      ...doc, accept,
-      ...interrupted, ...interrupted, ...interrupted,
-      ...doc, accept,
+    return {
+      term,
+      output,
+      prompt,
+      typed,
+      ghosts,
+      ghostText,
+      writes,
+      text: (bytes: number[]) => new TextDecoder().decode(Uint8Array.from(bytes)),
+    };
+  }
+
+  /** 等刚登记的装饰渲染完（微任务）再读灰字。 */
+  const rendered = () => act(() => new Promise<void>((resolve) => queueMicrotask(resolve)));
+
+  it("影子输入：回显没到就出灰字，⇧→ 采纳；采纳后不等回显下一条建议接上", async () => {
+    completionHistory.resetForTests();
+    completionHistory.append(GHOST_HOST, "docker ps -al --latest");
+    completionHistory.append(GHOST_HOST, "docker ps -a");
+    const t = await mountSuggestable(GHOST_HOST);
+    await act(async () => {
+      t.typed([..."doc"]);
+      await rendered();
+      expect(t.ghostText()).toBe("ker ps -a"); // 影子输入：不等回显
+      expect(t.ghosts[t.ghosts.length - 1].x).toBe(5); // 画在 `$ doc` 之后
+      t.term.input(ACCEPT);
+      await rendered();
+      expect(t.ghostText()).toBe("l --latest"); // 采纳的文本还没回显
+      await t.output("docker ps -a");
+      expect(t.ghostText()).toBe("l --latest");
+      t.term.input(ACCEPT);
+      await rendered();
+      expect(t.ghostText()).toBe(null); // 没有更长的建议
+      t.term.input("\r");
+      await t.output("\r\n\x1b]133;C\x07");
+      t.typed([..."ls"]);
+      await rendered();
+      expect(t.ghostText()).toBe(null); // 命令执行中：不出
+      t.term.input(ACCEPT);
+    });
+    expect(t.writes.map((w) => t.text(w.bytes))).toEqual([
+      ..."doc", "ker ps -a", "l --latest", "\r", ..."ls", ACCEPT,
     ]);
-    expect(writes.every(w => w.id === "pty-b8")).toBe(true);
+    expect(t.writes.every((w) => w.id === "pty-b8")).toBe(true);
+  });
+
+  it("透传面：→、Tab、粘贴、命令执行中 ⇧→ 均原样到 PTY；Tab 补全与粘贴后回显确认才出灰字", async () => {
+    completionHistory.resetForTests();
+    completionHistory.append(GHOST_HOST, "docker ps -a");
+    const t = await mountSuggestable(GHOST_HOST);
+    await act(async () => {
+      await t.prompt();
+      t.typed([..."doc"]);
+      await rendered();
+      expect(t.ghostText()).toBe("ker ps -a");
+      t.term.input("\x1b[C"); // →：恢复纯光标键
+      expect(t.ghostText()).toBe(null);
+      await t.output("\x1b[C");
+      t.term.input(ACCEPT); // 没有灰字：透传
+      await t.prompt();
+      t.typed([..."do"]);
+      t.term.input("\t"); // Tab：shell 原生补全优先
+      await t.output("cker");
+      t.term.input(" ");
+      await rendered();
+      expect(t.ghostText()).toBe(null);
+      await t.output(" ");
+      expect(t.ghostText()).toBe("ps -a");
+      t.term.input(ACCEPT);
+      await t.prompt();
+      t.term.input("doc"); // 粘贴：多字符一次到达
+      await rendered();
+      expect(t.ghostText()).toBe(null);
+      await t.output("doc");
+      expect(t.ghostText()).toBe(null);
+      t.term.input("\r");
+      await t.output("\x1b]133;C\x07running\r\n\x1b]133;D;0\x07");
+      t.typed([..."ls"]);
+      await rendered();
+      expect(t.ghostText()).toBe(null); // 命令执行中（没有新的 A）：不出
+      t.term.input(ACCEPT);
+      await t.prompt();
+      t.typed([..."ls"]);
+      await rendered();
+      expect(t.ghostText()).toBe(" -la");
+    });
+    expect(t.writes.map((w) => t.text(w.bytes))).toEqual([
+      ..."doc", "\x1b[C", ACCEPT,
+      ..."do", "\t", " ", "ps -a",
+      "doc",
+      "\r", ..."ls", ACCEPT,
+      ..."ls",
+    ]);
+  });
+
+  it("中断只撤下灰字：失焦、组字、切走 pane 后 ⇧→ 不采纳，回来继续打字建议照常出", async () => {
+    completionHistory.resetForTests();
+    completionHistory.append(GHOST_HOST, "docker ps -a");
+    const t = await mountSuggestable(GHOST_HOST);
+    const textarea = t.term.textarea!;
+    await act(async () => {
+      await t.prompt();
+      t.typed([..."doc"]);
+      await rendered();
+      textarea.blur();
+      expect(t.ghostText()).toBe(null);
+      t.term.input(ACCEPT);
+      textarea.focus();
+      t.term.input("k");
+      await t.output("k");
+      expect(t.ghostText()).toBe("er ps -a");
+      t.term.input(ACCEPT);
+      await t.prompt();
+      t.typed([..."doc"]);
+      await rendered();
+      textarea.dispatchEvent(new CompositionEvent("compositionstart"));
+      expect(t.ghostText()).toBe(null);
+      t.term.input(ACCEPT);
+      textarea.dispatchEvent(new CompositionEvent("compositionend"));
+      t.term.input("k"); // 上屏的那一次：按粘贴，不当打字
+      await t.output("k");
+      expect(t.ghostText()).toBe(null);
+      t.term.input("e");
+      await t.output("e");
+      expect(t.ghostText()).toBe("r ps -a");
+      t.term.input(ACCEPT);
+      await t.prompt();
+      t.typed([..."doc"]);
+      await rendered();
+      useSessionStore.setState({ activePane: { "tab-b8": "other" } });
+      expect(t.ghostText()).toBe(null);
+      t.term.input(ACCEPT);
+      useSessionStore.setState({ activePane: { "tab-b8": "tab-b8" } });
+      t.term.input("k");
+      await t.output("k");
+      expect(t.ghostText()).toBe("er ps -a");
+      t.term.input(ACCEPT);
+    });
+    expect(t.writes.map((w) => t.text(w.bytes))).toEqual([
+      ..."doc", ACCEPT, "k", "er ps -a",
+      ..."doc", ACCEPT, "k", "e", "r ps -a",
+      ..."doc", ACCEPT, "k", "er ps -a",
+    ]);
+  });
+
+  it("非按键外部写入（历史面板插入）：候选当场作废、⇧→ 不采纳；下一键回显后按现读重出", async () => {
+    completionHistory.resetForTests();
+    completionHistory.append(GHOST_HOST, "docker ps -al --latest");
+    completionHistory.append(GHOST_HOST, "docker ps -a");
+    const t = await mountSuggestable(GHOST_HOST);
+    await act(async () => {
+      await t.prompt();
+      t.typed([..."do"]);
+      await t.output("do");
+      expect(t.ghostText()).toBe("cker ps -a");
+      useSessionStore.getState().insertToFocusedPane("ker ps -a");
+      expect(t.ghostText()).toBe(null); // 插入的回显还没到，灰字已撤
+      t.term.input(ACCEPT);
+      await t.output("ker ps -a");
+      t.term.input("l");
+      await t.output("l");
+      expect(t.ghostText()).toBe(" --latest");
+      t.term.input(ACCEPT);
+    });
+    expect(t.writes.map((w) => t.text(w.bytes))).toEqual([
+      ..."do", "ker ps -a", ACCEPT, "l", " --latest",
+    ]);
+  });
+
+  it("冷启动：历史缓存未就绪前不出灰字（含内置表），就绪后打字照常出", async () => {
+    completionHistory.resetForTests();
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const t = await mountSuggestable(9, () => gate.then(() => []));
+    await act(async () => {
+      t.typed([..."doc"]);
+      await rendered();
+      expect(t.ghostText()).toBe(null);
+      await t.output("doc");
+      expect(t.ghostText()).toBe(null);
+      release();
+      await new Promise<void>((resolve) => setTimeout(resolve, 0)); // 等缓存落定
+      t.term.input("k");
+      await rendered();
+      expect(t.ghostText()).toBe("er ps -a");
+      await t.output("k");
+      t.term.input(ACCEPT);
+    });
+    expect(t.writes.map((w) => t.text(w.bytes))).toEqual([..."doc", "k", "er ps -a"]);
+  });
+
+  it("右键菜单采纳键文案（8 语言）：写 Shift+→ 采纳，不再写 Tab 采纳", () => {
+    for (const lang of LANGS) {
+      const label = i18n.t("terminal.completion", { lng: lang });
+      expect(label, lang).toContain("Shift+→");
+      expect(label, lang).not.toContain("Tab");
+    }
   });
 });
 

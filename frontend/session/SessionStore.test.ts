@@ -40,6 +40,7 @@ import {
   resolveFocusedTerminal,
 } from "./aiTarget";
 import { leaves, MAX_PANES } from "../terminal/split";
+import { registerExternalInputListener, unregisterExternalInputListener } from "../terminal/externalInput";
 import { useToastStore } from "../ui/toastStore";
 import type { Host } from "../vault/api";
 
@@ -640,6 +641,20 @@ describe("⌘R 历史插入（Task 15，insertToFocusedPane）", () => {
       .bytes as number[];
     expect(bytes).not.toContain(0x0d); // 无 \r
     expect(bytes).not.toContain(0x0a); // 无 \n
+  });
+
+  it("外部写入通知（终端灰色建议）：聚焦 pane 上登记的监听在发出写入时被调用一次", () => {
+    mockedInvoke.mockResolvedValue(undefined);
+    const id = useSessionStore.getState().openTab(hostA, { autoConnect: false });
+    markConnected(id, "pty-h1");
+    const listener = vi.fn();
+    registerExternalInputListener(id, listener);
+    try {
+      useSessionStore.getState().insertToFocusedPane("ls -la");
+      expect(listener).toHaveBeenCalledTimes(1);
+    } finally {
+      unregisterExternalInputListener(id);
+    }
   });
 
   it("无活动标签 / 未连接（rustId=null）→ 不发 invoke（静默）", () => {

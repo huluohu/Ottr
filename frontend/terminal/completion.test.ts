@@ -459,6 +459,51 @@ describe("SuggestionController：影子输入、回显对账与按键语义", ()
     expect(lastDecoration(term).element!.style.color).toBe(reference.style.color);
   });
 
+  // --- 画出来的 = 写进去的：终端右缘放不下整个候选时灰字被截短，没完整显示的不可采纳 ---
+
+  it.each([
+    ["等于", 0],
+    ["大于", 1],
+  ] as const)("剩余列数%s灰字宽度：完整可见，⇧→ 采纳且写入文本 = 画出文本", (_, spare) => {
+    const { term, controller, onAccept } = setup();
+    term.cols = INPUT_COL + cellWidthOf("docker ps -a") + spare;
+    type(controller, [..."doc"]);
+    echo(term, "doc");
+    controller.handleWriteParsed();
+    expect(shownGhost(term)).toBe("ker ps -a");
+    expect(controller.handleData(accept)).toBe(true);
+    expect(onAccept).toHaveBeenCalledWith("ker ps -a");
+  });
+
+  it.each([
+    ["差一列", "docker ps -a", "ker ps -"],
+    ["末尾宽字符截在半个字上", "docker ps -a中文", "ker ps -a中"],
+  ] as const)("灰字没完整显示（%s）：只画放得下的部分，⇧→ 不采纳、不写、透传", (_, command, shown) => {
+    const { term, controller, onAccept } = setup([command]);
+    term.cols = INPUT_COL + cellWidthOf(command) - 1; // 比整条命令放下少一列
+    type(controller, [..."doc"]);
+    echo(term, "doc");
+    controller.handleWriteParsed();
+    expect(shownGhost(term)).toBe(shown);
+    expect(controller.handleData(accept)).toBe(false);
+    expect(onAccept).not.toHaveBeenCalled();
+    expect(liveDecorations(term)).toHaveLength(0); // 候选作废，转待重读
+  });
+
+  it.each([
+    ["一个空位都没有", "docker ps -a", "doc", 0],
+    ["宽字符只剩一列", "docker中文", "docker", 1],
+  ] as const)("灰字首字就放不下（%s）：不出灰字，⇧→ 不采纳、不写、透传", (_, command, typed, spare) => {
+    const { term, controller, onAccept } = setup([command]);
+    term.cols = INPUT_COL + cellWidthOf(typed) + spare;
+    type(controller, [...typed]);
+    echo(term, typed);
+    controller.handleWriteParsed();
+    expect(liveDecorations(term)).toHaveLength(0);
+    expect(controller.handleData(accept)).toBe(false);
+    expect(onAccept).not.toHaveBeenCalled();
+  });
+
   // --- 不可追踪的键：撤下、透传、锚点保留；下一键以终端现读为基准，等回显确认 ---
 
   it.each(["\t", "\r", "\x1b", "\x1b[1;5C", "\x1b[1;3C", "\x01", "\x1b[A", "paste"])(

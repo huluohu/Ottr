@@ -388,11 +388,13 @@ async function waitHandleRegistered(sessionId: string, timeoutMs = HANDLE_READY_
 /** 清掉「下次启动恢复页签」的列表（retry.ts persistOpenTabs 写的键）。带场景
  * 的驱动运行既不恢复别人的页签，也不给下次启动留页签：SSH 场景第二轮起恢复
  * 出的未连接页签会顶掉 openLocal 的目标位（目标会话等首提示符 30 秒失败）、
- * 每轮还会多留一个页签。时机依据：App.tsx 启动 effect 里 restoreTabs 在
- * `await vault.refresh()` + 8 个事件接线 init（allSettled，十几次 IPC 往返）
- * 之后才调；驱动读场景是首帧装配 effect 里的同步 invoke 序列——本函数必然
- * 先于 restoreTabs 读键执行。驱动自身崩溃（不经 failFast/finish）时本函数
- * 不会跑，下一次带场景启动的这一次清理兜住上一轮残留。 */
+ * 每轮还会多留一个页签。时机依据：整个启动链（含 restoreTabs）都排在 vault
+ * 初始化完成的门卫之后才开始，而驱动不等任何门、读到场景就清——App.tsx 启动
+ * effect 里 restoreTabs 在 `await vault.refresh()` + 8 个事件接线 init
+ * （allSettled，十几次 IPC 往返）之后才调；驱动读场景是首帧装配 effect 里的
+ * 同步 invoke 序列——本函数必然先于 restoreTabs 读键执行。驱动自身崩溃
+ * （不经 failFast/finish）时本函数不会跑，下一次带场景启动的这一次清理兜住
+ * 上一轮残留。 */
 function clearRestoreList(): void {
   try {
     localStorage.removeItem(OPEN_TABS_KEY);

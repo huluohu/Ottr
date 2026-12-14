@@ -170,8 +170,99 @@ jobs:
       - name: Run Rust tests (workspace)
         continue-on-error: true
         run: |
-          bash scripts/spike-ftpd.sh
+          # 诊断留存（临时）：夹具脚本各步带时间戳追踪，输出同时落盘，
+          # 由紧邻的诊断收集步骤上传
+          diag="$RUNNER_TEMP/ftpd-diag"
+          mkdir -p "$diag"
+          PS4='+ $(date +%H:%M:%S) L$LINENO: ' \
+            bash -x scripts/spike-ftpd.sh 2>&1 | tee "$diag/spike-ftpd.sh.log"
+          ftpd_rc=${PIPESTATUS[0]}
+          echo "$ftpd_rc" | tee "$diag/spike-ftpd.exitcode"
+          # 夹具起不来照旧以脚本退出码失败（cargo test 不跑），行为不变
+          [ "$ftpd_rc" -eq 0 ] || exit "$ftpd_rc"
           cargo test --workspace
+
+      # ftpd 夹具诊断留存（临时，根因定位后删除）：上一步成败与否都执行，把
+      # 「夹具起不来」的现场打印进日志并落盘，供下一步上传。ftpd 是宿主进程直跑
+      # （见 scripts/spike-ftpd.sh 头注），现场主体是进程日志 ftpd.log 与进程/端口；
+      # docker 两项用于排除旧容器形态残留（脚本里唯一的容器名 ottr-ftpd 只出现
+      # 在清理行）。
+      - name: Collect ftpd fixture diagnostics
+        if: always()
+        run: |
+          set +e
+          diag="$RUNNER_TEMP/ftpd-diag"
+          mkdir -p "$diag"
+          # 与脚本就绪探测同一判据（读到 220 banner），失败时带出异常原文
+          probe() {
+            python3 - <<'EOF'
+          import socket
+
+          for port in (2121, 990):
+              try:
+                  s = socket.create_connection(("127.0.0.1", port), 2)
+                  s.settimeout(2)
+                  print(f"{port}: banner={s.recv(64)!r}")
+                  s.close()
+              except OSError as e:
+                  print(f"{port}: probe failed: {e!r}")
+          EOF
+          }
+          {
+            section() { echo; echo "===== $1 ====="; }
+            section "spike-ftpd.sh 退出码"
+            cat "$diag/spike-ftpd.exitcode"
+            section "fixtures/ftpd/ftpd.log"
+            cat fixtures/ftpd/ftpd.log
+            section "fixtures/ftpd 目录"
+            ls -la fixtures/ftpd
+            section "ftpd 进程"
+            echo "pidfile: $(cat fixtures/ftpd/ftpd.pid 2>/dev/null)"
+            pgrep -af ftpd-entrypoint || echo "(进程表里没有 ftpd-entrypoint.py)"
+            section "2121/990/51000-51099 监听"
+            ss -ltnp | grep -E ':(2121|990|510[0-9]{2})\s' || echo "(无监听)"
+            section "同判据探测"
+            probe
+            section "docker ps -a"
+            docker ps -a
+            section "docker logs ottr-ftpd"
+            docker logs ottr-ftpd
+            section "环境"
+            echo "runner image: ${ImageOS:-?}/${ImageVersion:-?}"
+            grep PRETTY_NAME /etc/os-release
+            python3 --version
+            openssl version
+            docker --version
+            section "venv 依赖"
+            fixtures/ftpd/.venv/bin/python -V
+            fixtures/ftpd/.venv/bin/pip list
+            section "前台复跑 ftpd-entrypoint.py（仅夹具未就绪时；5 秒后探测，15 秒超时）"
+            if [ "$(cat "$diag/spike-ftpd.exitcode" 2>/dev/null)" = "0" ]; then
+              echo "(夹具已就绪，端口被在跑的夹具占用，跳过)"
+            elif [ -x fixtures/ftpd/.venv/bin/python ]; then
+              (
+                cd fixtures
+                FTP_HOME="$PWD/ftpd/home" FTP_CERT="$PWD/ftpd/cert.pem" FTP_KEY="$PWD/ftpd/key.pem" \
+                  timeout 15 ftpd/.venv/bin/python -X faulthandler ftpd/ftpd-entrypoint.py &
+                rerun_pid=$!
+                sleep 5
+                probe
+                wait "$rerun_pid"
+                echo "前台复跑退出码: $?"
+              )
+            else
+              echo "(venv python 不存在，无法复跑)"
+            fi
+            section "dmesg 尾部 30 行"
+            sudo dmesg | tail -n 30
+          } 2>&1 | tee "$diag/ftpd-diagnostics.txt"
+
+      - name: Upload ftpd fixture diagnostics
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ftpd-fixture-diagnostics
+          path: ${{ runner.temp }}/ftpd-diag/
 
       # 包 A（终端输入埋点/测试驱动，2026-12-14）：驱动代码平时无人编译，
       # 坏了要到测量时才发现——PR 门带开关编译并跑驱动/钥匙串单测/启动

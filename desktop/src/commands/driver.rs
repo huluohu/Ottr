@@ -60,12 +60,12 @@ fn scenario_path() -> Option<std::path::PathBuf> {
     std::env::var_os("OTTR_DRIVER_SCENARIO").map(std::path::PathBuf::from)
 }
 
-/// 读取场景文件内容：环境变量未设 → Ok(None)（驱动静默不启动）；设了但
-/// 读不到 → Err（前端把错误写进结果文件后退出，绝不静默跳过——路径写错
-/// 时静默会让人以为跑过了）。
-#[tauri::command]
-pub fn driver_read_scenario() -> Result<Option<String>, String> {
-    let Some(path) = scenario_path() else {
+/// 场景读取核心（纯函数，环境变量不参与）：None = 未配置（驱动静默不启动）；
+/// 读不到 → Err（前端把错误写进结果文件后退出，绝不静默跳过——路径写错时
+/// 静默会让人以为跑过了）。测试直接传值，不动进程环境（并行测试下改 env
+/// 会互踩，且 edition 2024 起 remove_var 为 unsafe，直接排除这类写法）。
+fn read_scenario_from(path: Option<std::path::PathBuf>) -> Result<Option<String>, String> {
+    let Some(path) = path else {
         return Ok(None);
     };
     std::fs::read_to_string(&path)
@@ -73,15 +73,27 @@ pub fn driver_read_scenario() -> Result<Option<String>, String> {
         .map_err(|e| format!("读取场景文件 {} 失败: {e}", path.display()))
 }
 
+/// 读取场景文件内容。
+#[tauri::command]
+pub fn driver_read_scenario() -> Result<Option<String>, String> {
+    read_scenario_from(scenario_path())
+}
+
+/// 结果写入核心（纯函数，环境变量不参与）：路径未设 → Err（结果无处可写不能
+/// 静默丢）。测试直接传值，不动进程环境。
+fn write_result_to(path: Option<std::path::PathBuf>, json: &str) -> Result<(), String> {
+    let Some(path) = path else {
+        return Err("OTTR_DRIVER_RESULT 未设置：结果无处可写".into());
+    };
+    std::fs::write(&path, json.as_bytes())
+        .map_err(|e| format!("写结果文件 {} 失败: {e}", path.display()))
+}
+
 /// 写结果 JSON。前端每步之后全量重写一次，异常退出时保留到最后一次落盘。
 #[tauri::command]
 pub fn driver_write_result(json: String) -> Result<(), String> {
-    let Some(path) = std::env::var_os("OTTR_DRIVER_RESULT") else {
-        return Err("OTTR_DRIVER_RESULT 未设置：结果无处可写".into());
-    };
-    let path = std::path::PathBuf::from(path);
-    std::fs::write(&path, json.as_bytes())
-        .map_err(|e| format!("写结果文件 {} 失败: {e}", path.display()))
+    let path = std::env::var_os("OTTR_DRIVER_RESULT").map(std::path::PathBuf::from);
+    write_result_to(path, &json)
 }
 
 /// 场景执行结束（跑完或致命错误都经此退出）：测量构建不留窗口打扰业主。
@@ -94,18 +106,39 @@ pub fn driver_finish() {
 mod tests {
     use super::*;
 
-    /// 环境变量未设：driver_read_scenario 必须返回 None（驱动静默不启动），
-    /// 不得报错——正式没有场景文件的启动路径不走这里，此路径只在测量构建。
+    /// 环境变量未设（纯函数传 None）：必须返回 None（驱动静默不启动），
+    /// 不得报错——不碰进程环境（并行测试下改 env 会互踩，且 edition 2024 起
+    /// remove_var 为 unsafe，直接排除这类写法）。
     #[test]
-    fn read_scenario_returns_none_without_env() {
-        std::env::remove_var("OTTR_DRIVER_SCENARIO");
-        assert_eq!(driver_read_scenario().unwrap(), None);
+    fn read_scenario_returns_none_without_path() {
+        assert_eq!(read_scenario_from(None).unwrap(), None);
+    }
+
+    /// 路径设了但读不到：必须报错（不能静默跳过——路径写错时静默会让人
+    /// 以为跑过了）。
+    #[test]
+    fn read_scenario_errors_on_missing_file() {
+        let e = read_scenario_from(Some(std::path::PathBuf::from(
+            "/nonexistent/driver-scenario.json",
+        )))
+        .unwrap_err();
+        assert!(e.contains("读取场景文件"), "报错要指明是读场景失败：{e}");
     }
 
     /// 结果路径未设：写结果必须报错（结果无处可写不能静默丢）。
     #[test]
-    fn write_result_requires_env() {
-        std::env::remove_var("OTTR_DRIVER_RESULT");
-        assert!(driver_write_result("{}".into()).is_err());
+    fn write_result_requires_path() {
+        assert!(write_result_to(None, "{}").is_err());
+    }
+
+    /// 结果路径有效：写入成功（临时文件，测完即删）。
+    #[test]
+    fn write_result_writes_file() {
+        let dir = std::env::temp_dir().join(format!("ottr-driver-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("result.json");
+        write_result_to(Some(path.clone()), "{\"ok\":true}").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{\"ok\":true}");
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

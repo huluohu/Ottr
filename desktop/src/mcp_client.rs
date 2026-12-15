@@ -1117,8 +1117,9 @@ mod tests {
     fn reply_line(id: &Value) -> Vec<u8> {
         let mut out =
             serde_json::to_string(&json!({ "jsonrpc": "2.0", "id": id, "result": { "ok": true } }))
-                .unwrap();
-        out.push('\n');
+                .unwrap()
+                .into_bytes();
+        out.push(b'\n');
         out
     }
 

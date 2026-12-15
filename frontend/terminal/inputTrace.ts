@@ -80,12 +80,13 @@ export interface KeystrokeRecord {
 }
 
 /** 候选变化标记：appeared = 本次按键期间登记了装饰；cleared = 撤下了装饰；
- * accepted = 本次按键采纳了候选（⇧→ 被消费）。 */
+ * accepted = 本次按键采纳了候选（⇧→ 被消费且真写入了候选文本）；被吞掉的 ⇧→
+ * 只把类别记成 accept。 */
 export interface KeystrokeCandidate {
   appeared: boolean;
   cleared: boolean;
   accepted: boolean;
-  /** 采纳时写入的候选文本（代理抓到的灰字内容；无采纳为 null）。 */
+  /** 采纳时写入的候选文本（控制器交给写入出口的那段；无采纳为 null）。 */
   suffix: string | null;
 }
 
@@ -211,8 +212,8 @@ export function isPrintableData(data: string): boolean {
 }
 
 /** 按键分类：可打印字符、退格、光标移动（含其余控制序列）、Tab、回车、
- * Esc；多字符/未知序列归 other。采纳（accept）不在此判——它取决于
- * 「候选可见时 ⇧→ 被消费」的运行时事实，由 markGhostConsumed 覆写。 */
+ * Esc；多字符/未知序列归 other。采纳（accept）不在此判——它取决于「命令行编辑态下
+ * ⇧→ 被消费（采纳或吞掉）」的运行时事实，由 markGhostConsumed 覆写。 */
 export function classifyKeyData(data: string): InputTraceKeyCategory {
   if (data === TAB_KEY) return "tab";
   if (data === ESC_KEY) return "esc";
@@ -457,19 +458,19 @@ export class InputTrace {
     r.candidate.cleared = this.decorationClearedInKey;
   }
 
-  /** T3 + 采纳判定（handleData 返回 true 的路径，只在 ⇧→ 采纳成功时被调）：
-   * accept 类别 + 记候选文本。Esc 不被灰字层消费，不会走到这里。 */
+  /** T3 + ⇧→ 结果（handleData 返回采纳或吞掉的路径）：accept 类别；只有真写了
+      候选文本（采纳）才记 accepted 与写入的文本。Esc 不被灰字层消费，不会走到这里。 */
   markGhostConsumed(data: string, result: SuggestionResult): void {
     const now = performance.now();
     const r = this.currentKey();
     if (!r) return;
     r.t3 = now;
     r.candidate.cleared = this.decorationClearedInKey;
-    if (data === ACCEPT_SEQUENCE && result.kind === "accepted") {
-      r.category = "accept";
-      r.candidate.accepted = true;
-      r.candidate.suffix = this.activeGhostText;
-    }
+    if (data !== ACCEPT_SEQUENCE) return;
+    r.category = "accept";
+    if (result.kind !== "accepted") return;
+    r.candidate.accepted = true;
+    r.candidate.suffix = result.text;
   }
 
   /** T4：write_session invoke 调用前（writeToSession 单点）。 */

@@ -16,7 +16,9 @@
 //   为基准，但灰字与采纳都等这个键的回显确认。
 //
 // 安全面：采纳会把文本写进 PTY，写错即误执行。只有「候选完整画到屏幕上 + 此刻
-// 有效性五条全成立（含现读对账）」时 ⇧→ 才被消费，其余一律原样透传。
+// 有效性五条全成立（含现读对账）」时 ⇧→ 才写入候选文本。命令行编辑态（开关开、
+// 在提示符、主缓冲、非组字、终端在位）下 ⇧→ 是采纳键，没有可采纳的完整候选就
+// 吞掉——不写、也不转给终端；不在编辑态（开关关、失焦等）才原样透传。
 import {
   ACCEPT_SEQUENCE,
   cellWidthOf,
@@ -35,7 +37,7 @@ export interface SuggestionHooks {
   sources(): CompletionSources;
   /** 历史缓存是否就绪（未就绪不出灰字，含内置表——冷启动不跳变）。 */
   sourcesReady(): boolean;
-  /** 功能开关（设置关、trzsz 传输态）：false = 不出灰字不采纳，跟踪保留。 */
+  /** 功能开关（设置关、trzsz 传输态）：false = 不出灰字不采纳，⇧→ 原样透传，跟踪保留。 */
   enabled(): boolean;
   /** 本会话终端有焦点且其页签/分屏是当前的。 */
   isActive(): boolean;
@@ -51,7 +53,8 @@ export type SuggestionResult =
   | { readonly kind: "swallowed" }
   | { readonly kind: "passthrough" };
 
-/** 透传不带数据：共用同一对象，按键路径上不分配。 */
+/** 吞掉、透传不带数据：共用同一对象，按键路径上不分配。 */
+const SWALLOWED: SuggestionResult = { kind: "swallowed" };
 const PASSTHROUGH: SuggestionResult = { kind: "passthrough" };
 
 const CTRL_C = "\x03";
@@ -97,7 +100,8 @@ export class SuggestionController {
   }
 
   /** onData 前置。返回对按键的处置（SuggestionResult）：被消费的只有 ⇧→——
-      候选可见且有效时采纳并带出写入的文本；其余按键一律透传，按类更新跟踪。 */
+      候选可见且有效时采纳并带出写入的文本，命令行编辑态下其余情况吞掉；
+      其余按键一律透传，按类更新跟踪。 */
   handleData(data: string): SuggestionResult {
     if (this.state.phase !== "atPrompt") return PASSTHROUGH;
     if (this.composing || this.committing) {
@@ -186,8 +190,8 @@ export class SuggestionController {
     this.reset();
   }
 
-  /** ⇧→：候选完整画到屏幕上且此刻有效才采纳，带出写入的文本；否则透传，并按
-      不可追踪键转待重读。 */
+  /** ⇧→：候选完整画到屏幕上且此刻有效才采纳，带出写入的文本；否则按不可追踪键
+      转待重读——命令行编辑态下吞掉（不写、不透传），不在编辑态才透传。 */
   private accept(): SuggestionResult {
     if (!this.reconcile()) this.forgetInput();
     const suffix = this.candidate();
@@ -195,7 +199,7 @@ export class SuggestionController {
     // 对不上 → 不可采纳（画出来的才写）
     if (suffix === null || this.view.suffix !== suffix || !this.view.rendered) {
       this.untrack();
-      return PASSTHROUGH;
+      return this.isEditing() ? SWALLOWED : PASSTHROUGH;
     }
     // 采纳文本并入影子输入，锚点与跟踪保留：同一行继续打字、连按 ⇧→ 照常出新建议
     this.view.clear();
@@ -203,6 +207,18 @@ export class SuggestionController {
     this.hooks.onAccept(suffix);
     this.update();
     return { kind: "accepted", text: suffix };
+  }
+
+  /** 命令行编辑态：功能开关开着、在命令行（atPrompt）、主缓冲、不在组字中、终端
+      在位。编辑态下 ⇧→ 是采纳键——没有可采纳的完整候选就吞掉，不到 shell。 */
+  private isEditing(): boolean {
+    return (
+      this.state.phase === "atPrompt" &&
+      !this.composing &&
+      this.term.buffer.active.type === "normal" &&
+      this.hooks.enabled() &&
+      this.hooks.isActive()
+    );
   }
 
   /** 不可追踪的键改了输入行而无法逐键推定：作废候选、丢掉在途输入，回到待重读

@@ -17,15 +17,11 @@ use ottr_vault::{
     Vault,
 };
 
-/// 钥匙串 mock：**全测试共用一个**——重开同一个库时主密钥要从钥匙串里取，
-/// 每次新建 InMemoryStorage 会丢钥匙（KeyringLost）。
-fn shared_storage() -> &'static InMemoryStorage {
-    static S: std::sync::OnceLock<InMemoryStorage> = std::sync::OnceLock::new();
-    S.get_or_init(InMemoryStorage::new)
-}
-
-fn open_vault(dir: &std::path::Path) -> Vault {
-    Vault::open_with(dir, shared_storage()).expect("open vault")
+/// 用给定的钥匙串 mock 开库。mock 由用例自己建、全程复用：重开同一个库时
+/// 主密钥要从同一个实例里取，中途换实例会丢钥匙（KeyringLost）；用例之间
+/// 不共用——libtest 并发跑，共用一个槽位时并发开新库会互相覆盖主密钥。
+fn open_vault(dir: &std::path::Path, storage: &InMemoryStorage) -> Vault {
+    Vault::open_with(dir, storage).expect("open vault")
 }
 
 fn make_credential(v: &Vault, name: &str) -> i64 {
@@ -101,8 +97,9 @@ fn migration_0026_preserves_credential_bindings() {
     // credentials 表），建一条带绑定的主机，再重新打开让迁移器跑 0026/0027/0028
     // —— 绑定必须还在。
     let dir = tempfile::tempdir().expect("tmp");
+    let storage = InMemoryStorage::new();
     {
-        let v = open_vault(dir.path());
+        let v = open_vault(dir.path(), &storage);
         let conn = v.connection();
         // 回到 0025 的表形状（kind 不含 'agent'）+ 版本号 25。
         conn.pragma_update(None, "foreign_keys", "OFF")
@@ -129,7 +126,7 @@ fn migration_0026_preserves_credential_bindings() {
 
     // 用 v25 形状的库建凭据 + 绑定（模拟用户升级前的库）。
     {
-        let v = open_vault(dir.path());
+        let v = open_vault(dir.path(), &storage);
         // open 会跑迁移（25 → 28），所以这里直接在 v25 库里手工插：先关掉
         // 迁移（把版本改回 25 已在上面做完，但 open 又会跑 26 起）——
         // 故改为：让 open 跑完迁移，再用它的表建数据、再把版本号压回 25。
@@ -166,7 +163,7 @@ fn migration_0026_preserves_credential_bindings() {
     }
 
     // 重新打开 → 迁移器跑 0026（重建 credentials 表）。
-    let v = open_vault(dir.path());
+    let v = open_vault(dir.path(), &storage);
     let conn = v.connection();
     let bound: i64 = conn
         .query_row(
@@ -184,7 +181,8 @@ fn migration_0026_preserves_credential_bindings() {
 #[test]
 fn repair_restores_binding_by_name() {
     let dir = tempfile::tempdir().expect("tmp");
-    let v = open_vault(dir.path());
+    let storage = InMemoryStorage::new();
+    let v = open_vault(dir.path(), &storage);
 
     let c_office = make_credential(&v, "办公电脑");
     let c_nas = make_credential(&v, "NAS");
@@ -218,7 +216,8 @@ fn repair_restores_binding_by_name() {
 #[test]
 fn repair_skips_ambiguous_hosts() {
     let dir = tempfile::tempdir().expect("tmp");
-    let v = open_vault(dir.path());
+    let storage = InMemoryStorage::new();
+    let v = open_vault(dir.path(), &storage);
 
     // 两个凭据名都能匹配上 "web" —— 歧义，不能瞎绑。
     let c1 = make_credential(&v, "web-prod");
@@ -236,7 +235,8 @@ fn repair_skips_ambiguous_hosts() {
 #[test]
 fn repair_is_noop_when_bindings_intact() {
     let dir = tempfile::tempdir().expect("tmp");
-    let v = open_vault(dir.path());
+    let storage = InMemoryStorage::new();
+    let v = open_vault(dir.path(), &storage);
     let cred = make_credential(&v, "office");
     let host = make_host(&v, "office-box", Some(cred));
 
@@ -249,7 +249,8 @@ fn repair_is_noop_when_bindings_intact() {
 #[test]
 fn repair_keeps_unrelated_credentials_untouched() {
     let dir = tempfile::tempdir().expect("tmp");
-    let v = open_vault(dir.path());
+    let storage = InMemoryStorage::new();
+    let v = open_vault(dir.path(), &storage);
 
     // 无名凭据（name 为空）—— 不该被任何主机名误匹配。
     let c = Credentials::create(
@@ -279,7 +280,8 @@ fn repair_keeps_unrelated_credentials_untouched() {
 fn credential_patch_does_not_clear_binding() {
     // 顺手钉住：改凭据（改名/改密）不得动主机绑定（曾担心重建表之外的路）。
     let dir = tempfile::tempdir().expect("tmp");
-    let v = open_vault(dir.path());
+    let storage = InMemoryStorage::new();
+    let v = open_vault(dir.path(), &storage);
     let cred = make_credential(&v, "old-name");
     let host = make_host(&v, "box", Some(cred));
 
@@ -307,13 +309,14 @@ fn open_vault_runs_repair_and_publishes_report_to_settings() {
     // 端到端：开库 → 修复器自动接回绑定 → 报告写进 **settings 表**（前端经
     // Settings::get 读的就是这张表；写进 meta 的话前端读不到）。
     let dir = tempfile::tempdir().expect("tmp");
+    let storage = InMemoryStorage::new();
     {
-        let v = open_vault(dir.path());
+        let v = open_vault(dir.path(), &storage);
         let _cred = make_credential(&v, "办公电脑");
         let _host = make_host(&v, "办公Ubuntu", None); // 绑定为空（= 中招后的样子）
     }
     {
-        let v = open_vault(dir.path());
+        let v = open_vault(dir.path(), &storage);
         let conn = v.connection();
         let bound: i64 = conn
             .query_row(

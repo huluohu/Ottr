@@ -26,7 +26,8 @@
 // 智能补全（Phase 2 Task 8，B8）：fish 风格 ghost text——SuggestionController 挂在
 // onData **前置位**（先于 trzsz）：命令行上的击键先在本地更新灰字（影子输入，
 // 不等回显），只有候选可见且此刻有效时 Shift+→ 采纳（补全剩余文本走
-// writeToSession 同一出口）；其余按键一律透传 shell。渲染是 xterm
+// writeToSession 同一出口）；命令行编辑态下没有可采纳的候选时 Shift+→ 吞掉，
+// 不进 PTY；其余按键一律透传 shell。渲染是 xterm
 // decoration 纯视觉层（PTY 零污染）；建议来源 = 历史缓存（history/cache.ts，
 // history_search 空 query 复用 + onCommandFinished 增量）+ 内置命令表
 // （terminal/completion.ts 纯引擎），缓存就绪前不出灰字。开关在右键菜单（默认开）。
@@ -598,10 +599,11 @@ export const SessionTerminal = memo(function SessionTerminal({ sessionId }: { se
 
     // B8 智能补全（fish 风格 ghost text）：候选模型挂在 onData 前置位——命令行
     // 上的击键先在本地更新灰字（影子输入，不等回显），只有候选可见且此刻有效
-    // 时 Shift+→ 采纳；采纳写入走 writeToSession 同一出口，其余按键透传。
-    // 挂起面（I-2）：设置关或 trzsz 传输态 → enabled()=false → 不出灰字不采纳
-    // （Tab 归 trzsz 管辖，采纳不旁路传输态拦截）。alt buffer（C-1）在控制器内
-    // 判 buffer.active.type。
+    // 时 Shift+→ 采纳；采纳写入走 writeToSession 同一出口，其余按键透传。命令行
+    // 编辑态下没有可采纳的候选时 Shift+→ 吞掉，不进 PTY。
+    // 挂起面（I-2）：设置关或 trzsz 传输态 → enabled()=false → 不出灰字不采纳，
+    // Shift+→ 照旧透传（Tab 归 trzsz 管辖，采纳不旁路传输态拦截）。alt buffer
+    // （C-1）在控制器内判 buffer.active.type。
     const isCurrentPane = () => {
       const { activeId, activePane } = useSessionStore.getState();
       return activeId != null && (activePane[activeId] ?? activeId) === sessionId;
@@ -666,12 +668,13 @@ export const SessionTerminal = memo(function SessionTerminal({ sessionId }: { se
       trace?.markOnData(d); // T1（测量构建专用）
       observeDangerInput(d);
       trace?.markAfterDanger(); // T2：规则扫描结束（测量构建专用）
-      if (suggestion.handleData(d)) {
-        trace?.markGhostConsumed(d); // T3 + ⇧→ 采纳判定
-        return; // ⇧→ 采纳已消费，不进 PTY
+      const handled = suggestion.handleData(d);
+      if (handled.kind === "passthrough") {
+        trace?.markAfterGhost(); // T3：灰字前置处理返回（测量构建专用）
+        trzsz.processTerminalInput(d);
+      } else {
+        trace?.markGhostConsumed(d, handled); // T3 + ⇧→ 结果（测量构建专用）：采纳或吞掉，都不进 PTY
       }
-      trace?.markAfterGhost(); // T3：灰字前置处理返回（测量构建专用）
-      trzsz.processTerminalInput(d);
     });
 
     // 测量构建：把 term 登记给测试驱动（场景按目标会话取用）。

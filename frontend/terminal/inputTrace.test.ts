@@ -192,7 +192,7 @@ describe("InputTrace 按键链路", () => {
     trace.dispose();
   });
 
-  it("⇧→ 消费改判 accept 并记候选文本", () => {
+  it("⇧→ 采纳：类别记 accept，候选文本取 handleData 带出的写入文本", () => {
     const term = fakeTerm();
     const trace = InputTrace.attach({ sessionId: "trace-consume", term, hostEl: document.createElement("div") });
     const fake = fakeDecoration();
@@ -211,11 +211,32 @@ describe("InputTrace 按键链路", () => {
     fake.fire(document.createElement("div"));
     trace.markOnData("c");
     trace.markAfterGhost();
+    // 真实链路：采纳先撤下灰字（装饰 dispose 把 activeGhostText 清空），候选文本
+    // 写向 PTY 之后才回到 onData 记 T3——候选文本只能取 handleData 带出的那段
     trace.markOnData("\x1b[1;2C");
-    trace.markGhostConsumed("\x1b[1;2C");
-    expect(trace.keystrokes[1].category).toBe("accept");
-    expect(trace.keystrokes[1].candidate.accepted).toBe(true);
-    expect(trace.keystrokes[1].candidate.suffix).toBe("eckout main");
+    deco!.dispose();
+    trace.markWrite();
+    trace.markGhostConsumed("\x1b[1;2C", { kind: "accepted", text: "eckout main" });
+    const k = trace.keystrokes[1];
+    expect(k.category).toBe("accept");
+    expect(k.candidate.accepted).toBe(true);
+    expect(k.candidate.suffix).toBe("eckout main");
+    expect(k.t4).not.toBeNull();
+    expect(trace.currentGhostText()).toBeNull();
+    trace.dispose();
+  });
+
+  it("⇧→ 吞掉：类别记 accept，accepted 为 false、无候选文本、T4 为空", () => {
+    const trace = newTrace();
+    trace.markOnData("\x1b[1;2C");
+    trace.markGhostConsumed("\x1b[1;2C", { kind: "swallowed" });
+    const [k] = trace.keystrokes;
+    expect(k.category).toBe("accept");
+    expect(k.candidate.accepted).toBe(false);
+    expect(k.candidate.suffix).toBeNull();
+    expect(k.t3).not.toBeNull();
+    expect(k.t4).toBeNull(); // 没写候选：不进 writeToSession，也就没有回显
+    expect(k.t5).toBeNull();
     trace.dispose();
   });
 });

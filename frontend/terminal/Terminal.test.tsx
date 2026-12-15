@@ -544,7 +544,7 @@ describe("智能补全开关（Task 8 B8）", () => {
     expect(t.writes.every((w) => w.id === "pty-b8")).toBe(true);
   });
 
-  it("透传面：→、Tab、粘贴、命令执行中 ⇧→ 均原样到 PTY；Tab 补全与粘贴后回显确认才出灰字", async () => {
+  it("透传面：→、Tab、粘贴、命令执行中 ⇧→ 均原样到 PTY；提示符下没有灰字的 ⇧→ 吞掉；Tab 补全与粘贴后回显确认才出灰字", async () => {
     completionHistory.resetForTests();
     completionHistory.append(GHOST_HOST, "docker ps -a");
     const t = await mountSuggestable(GHOST_HOST);
@@ -556,7 +556,7 @@ describe("智能补全开关（Task 8 B8）", () => {
       t.term.input("\x1b[C"); // →：恢复纯光标键
       expect(t.ghostText()).toBe(null);
       await t.output("\x1b[C");
-      t.term.input(ACCEPT); // 没有灰字：透传
+      t.term.input(ACCEPT); // 提示符下没有灰字：吞掉，不进 PTY
       await t.prompt();
       t.typed([..."do"]);
       await t.output("do"); // 按补全键之前 do 已回显到屏幕
@@ -586,12 +586,52 @@ describe("智能补全开关（Task 8 B8）", () => {
       expect(t.ghostText()).toBe(" -la");
     });
     expect(t.writes.map((w) => t.text(w.bytes))).toEqual([
-      ..."doc", "\x1b[C", ACCEPT,
+      ..."doc", "\x1b[C",
       ..."do", "\t", " ", "ps -a",
       "doc",
       "\r", ..."ls", ACCEPT,
       ..."ls",
     ]);
+  });
+
+  // 没有可采纳的完整候选时，命令行编辑态下的 ⇧→ 是「采纳键但无事可做」：吞掉，
+  // 不进 PTY（bash 3.2 会把它写进输入行，变成 c;2Cls）。
+  it("行中没有灰字时按 ⇧→：PTY 什么都没收到，输入行不变", async () => {
+    completionHistory.resetForTests();
+    completionHistory.append(GHOST_HOST, "docker ps -a");
+    const t = await mountSuggestable(GHOST_HOST);
+    await act(async () => {
+      t.typed([..."doc"]);
+      await t.output("doc");
+      await rendered();
+      expect(t.ghostText()).toBe("ker ps -a");
+      t.term.input("\x01"); // Ctrl-A：光标回输入起点，右边留着 doc
+      await t.output("\x1b[3D");
+      expect(t.ghostText()).toBe(null);
+    });
+    const buffer = t.term.buffer.active;
+    const line = () => buffer.getLine(buffer.baseY + buffer.cursorY)!.translateToString(true);
+    const writesBefore = t.writes.length;
+    const cursorX = buffer.cursorX;
+    await act(async () => {
+      t.term.input(ACCEPT);
+    });
+    expect(t.writes).toHaveLength(writesBefore);
+    expect(line()).toBe("$ doc");
+    expect(buffer.cursorX).toBe(cursorX);
+    expect(t.ghostText()).toBe(null);
+  });
+
+  it("灰字开关关闭时按 ⇧→：不在编辑态，原序列照常到 PTY", async () => {
+    completionHistory.resetForTests();
+    completionHistory.append(GHOST_HOST, "docker ps -a");
+    const t = await mountSuggestable(GHOST_HOST);
+    await act(async () => {
+      saveTerminalSettings({ ...loadTerminalSettings(), completionEnabled: false });
+      const writesBefore = t.writes.length;
+      t.term.input(ACCEPT);
+      expect(t.writes.slice(writesBefore).map((w) => t.text(w.bytes))).toEqual([ACCEPT]);
+    });
   });
 
   // 每段先让 doc 回显到齐（灰字 ker ps -a 已画到屏幕上）再中断：被拒的 ⇧→ 转待
@@ -649,7 +689,7 @@ describe("智能补全开关（Task 8 B8）", () => {
     ]);
   });
 
-  it("非按键外部写入（历史面板插入）：候选当场作废、⇧→ 不采纳；下一键回显后按现读重出", async () => {
+  it("非按键外部写入（历史面板插入）：候选当场作废、⇧→ 不采纳（吞掉，不进 PTY）；下一键回显后按现读重出", async () => {
     completionHistory.resetForTests();
     completionHistory.append(GHOST_HOST, "docker ps -al --latest");
     completionHistory.append(GHOST_HOST, "docker ps -a");
@@ -661,7 +701,7 @@ describe("智能补全开关（Task 8 B8）", () => {
       expect(t.ghostText()).toBe("cker ps -a");
       useSessionStore.getState().insertToFocusedPane("ker ps -a");
       expect(t.ghostText()).toBe(null); // 插入的回显还没到，灰字已撤
-      t.term.input(ACCEPT);
+      t.term.input(ACCEPT); // 吞掉：不写，也不进 PTY
       await t.output("ker ps -a");
       t.term.input("l");
       await t.output("l");
@@ -669,7 +709,7 @@ describe("智能补全开关（Task 8 B8）", () => {
       t.term.input(ACCEPT);
     });
     expect(t.writes.map((w) => t.text(w.bytes))).toEqual([
-      ..."do", "ker ps -a", ACCEPT, "l", " --latest",
+      ..."do", "ker ps -a", "l", " --latest",
     ]);
   });
 

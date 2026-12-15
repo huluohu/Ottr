@@ -20,6 +20,8 @@
 //!   **不无限等**（子进程半死不活时 UI 必须能拿到失败，而不是转圈）。
 //! * **帧上限**：单行 JSON 超过 [`MAX_FRAME_BYTES`]（1 MiB，与 server 侧同量级）
 //!   → 报错并断开；读侧**有界缓冲**（绝不 `read_to_end` 一把梭）。
+//! * **逐行取用**：stdout 一次读到的多行（banner 噪声与应答同批到达）逐行处理，
+//!   换行之后的字节留给下一行——跳过噪声行不得连带丢掉应答。
 //! * **子进程退出** → 立即把死因（退出状态 + stderr 尾巴）回给所有在途请求，
 //!   后续请求立刻失败（不静默挂起）。
 //! * **stderr 不是协议**：协议只在 stdout；stderr 内容截断后并进错误消息，
@@ -34,13 +36,15 @@
 
 use std::collections::HashMap;
 use std::io;
+use std::pin::Pin;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
+use std::task::{Context, Poll};
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::io::{AsyncBufRead, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
 use tokio::process::Child;
 use tokio::sync::{Mutex, oneshot};
 use tokio::time::{sleep, timeout};
@@ -532,8 +536,46 @@ fn minimal_env() -> Vec<(String, String)> {
     out
 }
 
+/// 逐行放行的读端：替 [`read_line_capped`] 留着「读过头」的字节。
+///
+/// [`read_line_capped`] 一次 `read()` 只认**第一个换行**，其后的字节不带走。
+/// 子进程常把 banner/日志和应答写在同一批字节里，所以交给它的读端必须做到
+/// 「一次 read 最多交出一行」：本读端内含缓冲，底层流一次读上来的内容每次只
+/// 交出到第一个换行（含）为止，其余留给下一次调用。
+struct LineReader<R> {
+    /// 带缓冲的底层流：同批到达的多行先落在这里，再逐行交出去。
+    inner: tokio::io::BufReader<R>,
+}
+
+impl<R: AsyncRead + Unpin> AsyncRead for LineReader<R> {
+    /// 交出至多一行（到第一个换行、含换行）；缓冲里没有换行时交出已有的全部
+    /// 字节（半行由 [`read_line_capped`] 自己拼），底层流 EOF 时交出 0 字节。
+    fn poll_read(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        let mut inner = Pin::new(&mut self.get_mut().inner);
+        let buffered = std::task::ready!(inner.as_mut().poll_fill_buf(cx))?;
+        let line_end = buffered
+            .iter()
+            .position(|&b| b == b'\n')
+            .map_or(buffered.len(), |pos| pos + 1);
+        let n = line_end.min(buf.remaining());
+        buf.put_slice(&buffered[..n]);
+        inner.consume(n);
+        Poll::Ready(Ok(()))
+    }
+}
+
 /// 读循环：按行读 stdout → 解析 JSON-RPC 响应 → 按 id 分发。
-async fn read_loop(mut reader: Box<dyn AsyncRead + Send + Unpin>, state: Arc<State>) {
+///
+/// stdout 先包成 [`LineReader`] 再交给 [`read_line_capped`]：真子进程和测试的
+/// 内存管道都走这里，一次读到的多行逐行取用，噪声行后面的应答不会被带走丢掉。
+async fn read_loop(reader: Box<dyn AsyncRead + Send + Unpin>, state: Arc<State>) {
+    let mut reader = LineReader {
+        inner: tokio::io::BufReader::new(reader),
+    };
     loop {
         match read_line_capped(&mut reader, MAX_FRAME_BYTES).await {
             Ok(Some(line)) => {
@@ -570,6 +612,10 @@ async fn read_loop(mut reader: Box<dyn AsyncRead + Send + Unpin>, state: Arc<Sta
 
 /// stderr 排空循环：**必须持续读**（否则子进程写满 stderr 管道会挂住——
 /// 这是 stdio 传输最经典的死锁面）。stderr 不是协议，只留尾巴供排障。
+///
+/// 这里有意传裸流、不包 [`LineReader`]：同一次 read 里换行之后的 stderr 行会被
+/// [`read_line_capped`] 丢掉，但丢的只是排障尾巴里的一截——不影响协议，也不
+/// 妨碍持续排空。
 async fn stderr_loop(mut reader: Box<dyn AsyncRead + Send + Unpin>, state: Arc<State>) {
     loop {
         match read_line_capped(&mut reader, STDERR_LINE_MAX).await {
@@ -643,6 +689,11 @@ fn dispatch_response(state: &State, v: Value) {
 
 /// 读一行（不含换行）。**有界缓冲**：超过 `max` 字节即丢弃该行剩余部分并
 /// 返回错误——绝不无界累积（防御对端失控的超长行）。
+///
+/// **前提**：一次 `read()` 读到的字节只取到第一个换行为止，换行之后的字节本
+/// 函数不带走、也不保留——`reader` 必须在两次调用之间留着这些字节，并且一次
+/// read 不交出多行；直接传裸流的话，同批到达的后续行会丢。承载协议的 stdout
+/// 经 [`LineReader`] 传入；[`stderr_loop`] 传裸流（那边丢行无害）。
 ///
 /// 返回：`Ok(Some(line))` = 一行；`Ok(None)` = EOF；`Err` = 行超限/IO 错误。
 async fn read_line_capped<R: AsyncRead + Unpin>(

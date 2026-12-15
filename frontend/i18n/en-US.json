@@ -683,7 +683,6 @@
       "rulePattern": "Regex (e.g. OTTR-\\d{6})",
       "errRuleIncomplete": "Both rule name and regex are required",
       "errRuleInvalid": "Regex does not compile",
-      "errRemoteHttp": "Remote endpoints must use https:// (plain http would send the API key unencrypted, and the app only allows plain http to localhost)",
       "defaultExecMode": "Default execution mode for new conversations",
       "defaultExecModeHint": "The execution mode a new conversation starts in. Plan mode only produces a plan and never runs a command; manual mode runs each command only after you click Run; auto mode needs per-host authorization, and once a host is authorized read-only commands run directly while the rest are downgraded to your confirmation and dangerous commands are rejected outright.",
       "readProbe": "AI read-only probing (read host files and directories)",
@@ -1662,7 +1661,7 @@
     "bindingRepairPending": "These hosts still need a credential: {{count}}."
   },
   "outbound": {
-    "scopeDenied": "Blocked {{origin}} for security: only https addresses are allowed, or http on this machine (localhost / 127.0.0.1).",
+    "scopeDenied": "Access to {{origin}} denied: the app only allows http and https addresses.",
     "unreachable": "Could not reach {{target}}: {{detail}}"
   }
 }

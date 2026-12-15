@@ -68,7 +68,7 @@ describe("能力清单（desktop/capabilities/default.json）", () => {
     }
   });
 
-  it("出网范围（AI 端点与通知渠道共用）：https 任意主机 + 本机 http；元数据地址在拒绝段", () => {
+  it("出网范围（AI 端点与通知渠道共用）：https 与 http 任意主机", () => {
     const http = capability().permissions.find(
       (p): p is ScopedPermission => typeof p !== "string" && p.identifier === "http:default",
     );
@@ -76,10 +76,6 @@ describe("能力清单（desktop/capabilities/default.json）", () => {
     const urls = (scope: { url: string }[]): string[] => scope.map((s) => s.url);
     const allow = urls(http?.allow ?? []);
     expect(allow).toContain("https://*:*/*");
-    expect(allow).toContain("http://localhost:*/*");
-    expect(allow).toContain("http://127.0.0.1:*/*");
-    // 明文 http 不得放开到任意主机（会把 API key / webhook 令牌裸传在链路上）。
-    expect(allow.some((u) => /^http:\/\/\*/.test(u))).toBe(false);
-    expect(urls(http?.deny ?? [])).toContain("http://169.254.169.254/*");
+    expect(allow).toContain("http://*:*/*");
   });
 });

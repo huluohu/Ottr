@@ -683,7 +683,6 @@
       "rulePattern": "정규식 (예: OTTR-\\d{6})",
       "errRuleIncomplete": "규칙 이름과 정규식을 모두 입력해야 합니다",
       "errRuleInvalid": "정규식을 컴파일할 수 없습니다",
-      "errRemoteHttp": "원격 엔드포인트는 https://를 사용해야 합니다(평문 http는 API 키를 암호화 없이 전송하며, 앱은 로컬 http만 허용합니다)",
       "defaultExecMode": "새 대화의 기본 실행 모드",
       "defaultExecModeHint": "새 대화의 시작 실행 모드입니다. 계획 모드는 계획만 만들고 명령을 실행하지 않습니다. 수동 모드는 각 명령을 [실행]으로 눌러야 실제로 실행됩니다. 자동 모드는 호스트별 승인이 필요하며, 승인된 호스트에서는 읽기 전용 명령이 바로 실행되고 나머지는 확인 대기로 낮아지며 위험한 명령은 즉시 거부됩니다.",
       "readProbe": "AI 읽기 전용 탐색(호스트 파일 및 디렉터리 읽기)",
@@ -1662,7 +1661,7 @@
     "bindingRepairPending": "바인딩이 필요한 호스트: {{count}}"
   },
   "outbound": {
-    "scopeDenied": "보안을 위해 {{origin}} 접근을 차단했습니다: https 주소 또는 이 컴퓨터의 http 주소(localhost / 127.0.0.1)만 허용됩니다.",
+    "scopeDenied": "{{origin}} 접근을 거부했습니다: 앱은 http와 https 주소만 허용합니다.",
     "unreachable": "{{target}}에 연결할 수 없습니다: {{detail}}"
   }
 }

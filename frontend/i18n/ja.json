@@ -683,7 +683,6 @@
       "rulePattern": "正規表現 (例: OTTR-\\d{6})",
       "errRuleIncomplete": "ルール名と正規表現の両方が必須です",
       "errRuleInvalid": "正規表現をコンパイルできません",
-      "errRemoteHttp": "リモートのエンドポイントには https:// が必要です（平文 http では API キーが平文で送られ、アプリもローカル http のみ許可しています）",
       "defaultExecMode": "新しい対話の既定実行モード",
       "defaultExecModeHint": "新しい会話の開始時の実行モード。計画モードは計画を作るだけでコマンドは実行しません。手動モードでは各コマンドは「実行」を押して初めて実行されます。自動モードはホストごとの許可が必要で、許可したホストでは読み取り専用コマンドがそのまま実行され、それ以外は確認待ちに降格され、危険なコマンドはその場で拒否されます。",
       "readProbe": "AI の読み取り専用探索（ホストのファイルとディレクトリの読み取り）",
@@ -1662,7 +1661,7 @@
     "bindingRepairPending": "バインドが必要なホスト：{{count}}"
   },
   "outbound": {
-    "scopeDenied": "セキュリティのため {{origin}} へのアクセスを拒否しました：https アドレス、またはこの端末上の http アドレス（localhost / 127.0.0.1）のみ許可されます。",
+    "scopeDenied": "{{origin}} へのアクセスを拒否しました：アプリは http と https のアドレスのみ許可します。",
     "unreachable": "{{target}} に接続できませんでした：{{detail}}"
   }
 }

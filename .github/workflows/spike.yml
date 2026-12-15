@@ -163,15 +163,22 @@ jobs:
           node scripts/prepare-mcp-sidecar.mjs
           npm test
 
+      # ftpd 夹具是宿主进程形态，FTPS 控制端口要绑 990；1024 以下是 Linux 特权端口，
+      # 托管 runner 的任务用户非特权绑不了——只在这台一次性 runner 上放开。
+      - name: Open privileged port 990 for ftpd fixture (host process)
+        run: sudo sysctl -w net.ipv4.ip_unprivileged_port_start=990
+
       # Rust 全工作区单测 + 集成测试（传输/密钥/录制/定时等夹具测试依赖
-      # sshd 容器与宿主进程 ftpd）。**首轮先观察**：Linux runner 上有没有
-      # 环境性红尚未验证过，continue-on-error 不拦 PR；首个跑绿的 PR 之后
-      # 去掉这一行，转为强制门。
+      # sshd 容器与宿主进程 ftpd）。**尚非必过**：Linux runner 上有两条已知
+      # 失败（FTPS 上传后服务端文件缺尾、MCP 进程级用例间歇超时），修掉之前
+      # continue-on-error 不拦 PR；失败会原样列在本步日志里。
       - name: Run Rust tests (workspace)
         continue-on-error: true
         run: |
           bash scripts/spike-ftpd.sh
-          cargo test --workspace
+          # --no-fail-fast：一个测试目标失败不中断，一轮拿全量信号；任一目标
+          # 失败时退出码仍非零，不掩盖失败（与构建矩阵 fail-fast: false 同取向）
+          cargo test --workspace --no-fail-fast
 
       # 包 A（终端输入埋点/测试驱动，2026-12-14）：驱动代码平时无人编译，
       # 坏了要到测量时才发现——PR 门带开关编译并跑驱动/钥匙串单测/启动

@@ -1088,8 +1088,12 @@ mod tests {
             )
             .expect("spawn");
             let err = client.initialize().await.expect_err("子进程已退");
+            // 退出被看护循环发现之前，请求可能先撞上已关闭的管道（Broken pipe）
+            // ——同样是立即失败、原因可读，也算过。
             assert!(
-                err.contains("exited") || err.contains("closed its output"),
+                err.contains("exited")
+                    || err.contains("closed its output")
+                    || err.contains("Broken pipe"),
                 "死因可读: {err}"
             );
             // 后续请求立即失败（不等超时）。

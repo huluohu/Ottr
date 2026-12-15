@@ -26,7 +26,7 @@
 //!
 //! ```no_run
 //! # async fn demo(session: &ottr_ssh::SshSession) -> Result<(), ottr_monitor::MonitorError> {
-//! let sample = ottr_monitor::collect(session).await?;
+//! let sample = ottr_monitor::collect(session, std::time::Duration::from_secs(10)).await?;
 //! println!("mem total {} kB, {} mounts", sample.mem.total_kb, sample.disk.len());
 //! # Ok(())
 //! # }

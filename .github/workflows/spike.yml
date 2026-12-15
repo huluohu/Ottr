@@ -168,14 +168,16 @@ jobs:
       - name: Open privileged port 990 for ftpd fixture (host process)
         run: sudo sysctl -w net.ipv4.ip_unprivileged_port_start=990
 
+      # FTP/FTPS 集成测试的 ftpd 夹具（明文 2121、显式 FTPS 990）。和 Rust 测试
+      # 分成两步：夹具起不来在这一步就红、后面的测试不再跑，不和用例失败混在一起。
+      - name: Start ftpd fixture
+        run: bash scripts/spike-ftpd.sh
+
       # Rust 全工作区单测 + 集成测试（传输/密钥/录制/定时等夹具测试依赖
-      # sshd 容器与宿主进程 ftpd）。**尚非必过**：Linux runner 上有两条已知
-      # 失败（FTPS 上传后服务端文件缺尾、MCP 进程级用例间歇超时），修掉之前
-      # continue-on-error 不拦 PR；失败会原样列在本步日志里。
+      # sshd 容器与上面起的 ftpd 夹具）。必过步骤：任一目标失败本步即红，
+      # 作业失败、后续步骤跳过——失败要挡住合并，所以不挂 continue-on-error。
       - name: Run Rust tests (workspace)
-        continue-on-error: true
         run: |
-          bash scripts/spike-ftpd.sh
           # --no-fail-fast：一个测试目标失败不中断，一轮拿全量信号；任一目标
           # 失败时退出码仍非零，不掩盖失败（与构建矩阵 fail-fast: false 同取向）
           cargo test --workspace --no-fail-fast

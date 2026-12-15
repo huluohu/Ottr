@@ -64,13 +64,20 @@ fn run_mock_server() {
     }
 }
 
+/// 拉起 mock 的命令：当前测试二进制，带参只跑 `mock_server_entrypoint` 一个用例。
+///
+/// 必须把其余用例过滤掉：同一个测试二进制里，libtest 其他用例的进度行和 mock
+/// 的协议应答共用 stdout 行缓冲。进度行分几次写入（用例名、`ok`、换行），不带
+/// 换行的半行留在缓冲里，mock 的应答恰好在这时写出就会粘连成一行非 JSON 文本，
+/// 被客户端当噪声跳过，请求等到超时（间歇失败）。只跑这一个用例，服务期间
+/// 测试框架不再往 stdout 打印任何东西。
 fn mock_command() -> (String, Vec<String>) {
     (
         std::env::current_exe()
             .expect("current test exe")
             .to_string_lossy()
             .to_string(),
-        vec![],
+        vec!["--exact".to_string(), "mock_server_entrypoint".to_string()],
     )
 }
 

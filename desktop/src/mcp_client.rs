@@ -1055,6 +1055,141 @@ mod tests {
         });
     }
 
+    /// mock：读够 `want` 个带 id 的请求后调 `reply` 拿到若干块字节，**逐块一次
+    /// 写出**（同一块里的多行会被客户端同一次 read 读到），之后挂到 EOF——
+    /// 客户端读走应答之前不关管道。
+    async fn reply_in_blocks<R, W, F>(mut reader: R, mut writer: W, want: usize, reply: F)
+    where
+        R: AsyncRead + Unpin,
+        W: AsyncWrite + Unpin,
+        F: FnOnce(Vec<Value>) -> Vec<Vec<u8>>,
+    {
+        let mut ids = Vec::new();
+        let mut buf: Vec<u8> = Vec::new();
+        let mut chunk = [0u8; 4096];
+        while ids.len() < want {
+            let n = match reader.read(&mut chunk).await {
+                Ok(0) | Err(_) => return,
+                Ok(n) => n,
+            };
+            buf.extend_from_slice(&chunk[..n]);
+            while let Some(pos) = buf.iter().position(|&b| b == b'\n') {
+                let line: Vec<u8> = buf.drain(..=pos).collect();
+                let Ok(req) = serde_json::from_slice::<Value>(&line[..line.len() - 1]) else {
+                    continue;
+                };
+                if let Some(id) = req.get("id").cloned() {
+                    ids.push(id);
+                }
+            }
+        }
+        for block in reply(ids) {
+            if writer.write_all(&block).await.is_err() {
+                return;
+            }
+        }
+        let _ = writer.flush().await;
+        while let Ok(n) = reader.read(&mut chunk).await {
+            if n == 0 {
+                return;
+            }
+        }
+    }
+
+    /// 造一对内存管道，接上 [`reply_in_blocks`]（读够 `want` 个请求后按 `reply`
+    /// 应答），返回客户端（单请求超时 5 秒）。
+    fn client_with_block_mock<F>(want: usize, reply: F) -> McpClient
+    where
+        F: FnOnce(Vec<Value>) -> Vec<Vec<u8>> + Send + 'static,
+    {
+        let (client_writer, mock_reader) = pipe::pipe();
+        let (mock_writer, client_reader) = pipe::pipe();
+        tokio::spawn(reply_in_blocks(mock_reader, mock_writer, want, reply));
+        McpClient::from_streams(
+            Box::new(client_writer),
+            Box::new(client_reader),
+            Duration::from_secs(5),
+        )
+        .expect("client")
+    }
+
+    /// 一条 JSON-RPC 成功应答的完整行（含换行）。
+    fn reply_line(id: &Value) -> Vec<u8> {
+        let mut out =
+            serde_json::to_string(&json!({ "jsonrpc": "2.0", "id": id, "result": { "ok": true } }))
+                .unwrap();
+        out.push('\n');
+        out
+    }
+
+    /// 「一行非 JSON 噪声」与「给该请求的应答」：各是完整的一行（含换行）。
+    fn noise_line_and_reply(id: &Value) -> (Vec<u8>, Vec<u8>) {
+        (b"Starting mock server v1\n".to_vec(), reply_line(id))
+    }
+
+    /// 噪声行与应答**同批**到达（对端一次写出，客户端一次 read 读到两行）：
+    /// 应答不得丢，请求不能等满超时。
+    ///
+    /// 现有 [`non_json_noise_line_is_skipped_and_connection_survives`] 把噪声行与
+    /// 应答分两次写，覆盖不到「一次 read 读到两行」——那正是丢应答的触发条件。
+    #[test]
+    fn response_in_same_batch_as_noise_line_is_delivered() {
+        let rt = test_runtime();
+        rt.block_on(async {
+            let client = client_with_block_mock(1, |ids| {
+                // 噪声行与应答拼成一批、一次写出。
+                let (noise, reply) = noise_line_and_reply(&ids[0]);
+                let mut batch = noise;
+                batch.extend_from_slice(&reply);
+                vec![batch]
+            });
+            let v = client
+                .initialize()
+                .await
+                .expect("噪声行与应答同批到达：应答不得丢");
+            assert_eq!(v["ok"], true);
+        });
+    }
+
+    /// 对照：同样的噪声行与应答分两次写出（客户端两次 read 各读到一行）。
+    /// 只钉住「分开到达本来就没事」，和上一条互为参照。
+    #[test]
+    fn response_in_separate_write_from_noise_line_is_delivered() {
+        let rt = test_runtime();
+        rt.block_on(async {
+            let client = client_with_block_mock(1, |ids| {
+                // 同样的内容，分两次写出。
+                let (noise, reply) = noise_line_and_reply(&ids[0]);
+                vec![noise, reply]
+            });
+            let v = client
+                .initialize()
+                .await
+                .expect("噪声行与应答分两次写：应答应拿到");
+            assert_eq!(v["ok"], true);
+        });
+    }
+
+    /// 两条应答同批到达（两个在途请求，对端一次写出）：两条都要按 id 归位。
+    #[test]
+    fn two_responses_in_same_batch_are_both_delivered() {
+        let rt = test_runtime();
+        rt.block_on(async {
+            let client = client_with_block_mock(2, |ids| {
+                // 两条应答拼成一批、一次写出。
+                let mut batch = Vec::new();
+                for id in &ids {
+                    batch.extend_from_slice(&reply_line(id));
+                }
+                vec![batch]
+            });
+            let (first, second) = tokio::join!(client.initialize(), client.initialize());
+            first.expect("两条应答同批到达：第一条应归位");
+            let v = second.expect("两条应答同批到达：第二条不得丢");
+            assert_eq!(v["ok"], true);
+        });
+    }
+
     #[test]
     fn protocol_error_response_is_surfaced_with_code() {
         let rt = test_runtime();

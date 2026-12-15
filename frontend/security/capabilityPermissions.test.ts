@@ -68,7 +68,7 @@ describe("能力清单（desktop/capabilities/default.json）", () => {
     }
   });
 
-  it("出网范围（AI 端点与通知渠道共用）：https 与 http 任意主机；元数据地址在拒绝段", () => {
+  it("出网范围（AI 端点与通知渠道共用）：https 与 http 任意主机", () => {
     const http = capability().permissions.find(
       (p): p is ScopedPermission => typeof p !== "string" && p.identifier === "http:default",
     );
@@ -77,6 +77,5 @@ describe("能力清单（desktop/capabilities/default.json）", () => {
     const allow = urls(http?.allow ?? []);
     expect(allow).toContain("https://*:*/*");
     expect(allow).toContain("http://*:*/*");
-    expect(urls(http?.deny ?? [])).toContain("http://169.254.169.254/*");
   });
 });

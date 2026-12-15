@@ -1661,7 +1661,7 @@
     "bindingRepairPending": "バインドが必要なホスト：{{count}}"
   },
   "outbound": {
-    "scopeDenied": "{{origin}} へのアクセスを拒否しました：このアドレスはアプリのアウトバウンドブロックリスト（クラウドのメタデータアドレス、この端末の機微サービスポート）に含まれています。",
+    "scopeDenied": "{{origin}} へのアクセスを拒否しました：アプリは http と https のアドレスのみ許可します。",
     "unreachable": "{{target}} に接続できませんでした：{{detail}}"
   }
 }

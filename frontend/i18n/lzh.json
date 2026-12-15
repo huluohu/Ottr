@@ -1658,7 +1658,7 @@
     "bindingRepairPending": "尚須手動綁定憑據之主機：{{count}}。"
   },
   "outbound": {
-    "scopeDenied": "已拒 {{origin}}：此址列於應用出網之攔截名單（雲端元數據之址、本機敏感服務之埠）。",
+    "scopeDenied": "已拒 {{origin}}：應用唯許 http 與 https 之址。",
     "unreachable": "不能連至 {{target}}：{{detail}}"
   }
 }

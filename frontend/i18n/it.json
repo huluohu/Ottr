@@ -1661,7 +1661,7 @@
     "bindingRepairPending": "Questi host non hanno ancora una credenziale: {{count}}."
   },
   "outbound": {
-    "scopeDenied": "Accesso a {{origin}} negato: questo indirizzo è nell'elenco di blocco delle connessioni in uscita dell'app (indirizzi dei metadati cloud, porte di servizi locali sensibili).",
+    "scopeDenied": "Accesso a {{origin}} negato: l'app consente solo indirizzi http e https.",
     "unreachable": "Impossibile connettersi a {{target}}: {{detail}}"
   }
 }

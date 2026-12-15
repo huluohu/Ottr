@@ -1658,7 +1658,7 @@
     "bindingRepairPending": "仍需手动绑定凭据的主机：{{count}}。"
   },
   "outbound": {
-    "scopeDenied": "已拒绝访问 {{origin}}：这个地址在应用的出网拦截名单里（云元数据地址、本机敏感服务端口）。",
+    "scopeDenied": "已拒绝访问 {{origin}}：应用只放行 http 和 https 地址。",
     "unreachable": "无法连接到 {{target}}：{{detail}}"
   }
 }

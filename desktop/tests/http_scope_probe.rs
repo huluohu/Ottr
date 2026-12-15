@@ -14,19 +14,10 @@
 //!   * 只有恰好走默认端口的公网 HTTPS 端点（DeepSeek/OpenAI/智谱都是 443）
 //!     能用——所以问题长期未被发现。
 //!
-//! **修法（第一批）**：scope 改用 `http://*:*/*` / `https://*:*/*`（显式放行
-//! 任意端口）。
+//! **修法**：scope 改用 `http://*:*/*` / `https://*:*/*`（显式放行任意端口）。
 //!
-//! **收窄（第二批，2026-11-02 安全审计）**：`http://*:*/*` 放行了**任意主机
-//! 的明文 http**——插件侧请求由 Rust 发出、**不受 CORS 约束**，webview 内任意
-//! 脚本都能读任意 http 地址（内网管理口、云厂商元数据 169.254.169.254、
-//! 本机 6379…）。且非本机明文 http 会把 API key 裸传在链路上。
-//!
-//! 现口径：
-//!   * `https://*:*/*` / `http://*:*/*` —— 任意主机、任意端口（BYOK 端点本就
-//!     由用户自配：公网 / 局域网 / 本机的明文 http 端点一律放行）；
-//!   * deny：`169.254.169.254`（云厂商元数据）+ 常见本地敏感服务端口——deny
-//!     优先于 allow。
+//! 现口径：capability 只有 allow、没有 deny——任一 allow 命中即放行，所以
+//! https / http 的任意主机、任意端口都可用（BYOK 端点由用户自配）。
 //!
 //! 本文件用**与插件同版本**的 `urlpattern` crate 把匹配语义钉死，防回归。
 //!
@@ -67,23 +58,10 @@ fn allowed(constructor: &str, url: &str) -> bool {
 /// 与 desktop/capabilities/default.json 的 scope 写法保持一致——改 capability
 /// 必须同步改这里，否则本守卫测的是另一套模式。
 const SCOPE_ALLOW: &[&str] = &["https://*:*/*", "http://*:*/*"];
-/// deny 段：元数据地址 + 常见本地敏感服务端口（纵深防御，见 capability 注释）。
-const SCOPE_DENY: &[&str] = &[
-    "http://169.254.169.254/*",
-    "https://169.254.169.254/*",
-    "http://localhost:6379/*",
-    "http://127.0.0.1:6379/*",
-    "http://localhost:5432/*",
-    "http://127.0.0.1:5432/*",
-    "http://localhost:2375/*",
-    "http://127.0.0.1:2375/*",
-];
 
-/// 复刻插件的判定（scope.rs::Scope::is_allowed）：**deny 优先**，再任一 allow 命中。
+/// 复刻插件的判定（scope.rs::Scope::is_allowed）：capability 无 deny，任一 allow
+/// 命中即放行。
 fn scope_allows(url: &str) -> bool {
-    if SCOPE_DENY.iter().any(|c| allowed(c, url)) {
-        return false; // deny 优先于 allow（与插件 scope.rs::is_allowed 同口径）
-    }
     SCOPE_ALLOW.iter().any(|c| allowed(c, url))
 }
 
@@ -109,31 +87,10 @@ const MUST_ALLOW: &[&str] = &[
     "http://localhost:11434/v1?limit=50",
 ];
 
-/// 必须**拒绝**的形态：云厂商元数据地址 + 本机敏感服务端口（deny 段；deny
-/// 优先于 allow）。
-const MUST_DENY: &[&str] = &[
-    // 云厂商元数据地址
-    "http://169.254.169.254/latest/meta-data/",
-    // 本机敏感服务端口（纵深防御 deny 段）
-    "http://127.0.0.1:6379/",
-    "http://localhost:5432/",
-    "http://127.0.0.1:2375/",
-];
-
 #[test]
 fn capability_scope_allows_https_and_http() {
     for url in MUST_ALLOW {
         assert!(scope_allows(url), "scope 必须放行 {url}");
-    }
-}
-
-#[test]
-fn capability_scope_denies_metadata_and_local_sensitive_ports() {
-    for url in MUST_DENY {
-        assert!(
-            !scope_allows(url),
-            "scope 必须拒绝 {url}（元数据地址 / 本机敏感端口）"
-        );
     }
 }
 

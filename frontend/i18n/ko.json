@@ -1661,7 +1661,7 @@
     "bindingRepairPending": "바인딩이 필요한 호스트: {{count}}"
   },
   "outbound": {
-    "scopeDenied": "{{origin}} 접근을 거부했습니다: 이 주소가 앱의 아웃바운드 차단 목록(클라우드 메타데이터 주소, 이 컴퓨터의 민감 서비스 포트)에 포함되어 있습니다.",
+    "scopeDenied": "{{origin}} 접근을 거부했습니다: 앱은 http와 https 주소만 허용합니다.",
     "unreachable": "{{target}}에 연결할 수 없습니다: {{detail}}"
   }
 }

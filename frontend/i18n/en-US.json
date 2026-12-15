@@ -1661,7 +1661,7 @@
     "bindingRepairPending": "These hosts still need a credential: {{count}}."
   },
   "outbound": {
-    "scopeDenied": "Access to {{origin}} denied: this address is on the app's outbound blocklist (cloud metadata addresses, local sensitive service ports).",
+    "scopeDenied": "Access to {{origin}} denied: the app only allows http and https addresses.",
     "unreachable": "Could not reach {{target}}: {{detail}}"
   }
 }

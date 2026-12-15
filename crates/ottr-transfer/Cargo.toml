@@ -22,7 +22,7 @@ base64 = { workspace = true }
 # FTP/FTPS 第二后端（Phase 2 Task 5）：suppaftp 12（tokio 运行时 + native-tls
 # FTPS 显式/隐式；`deprecated` 只为 connect_secure_implicit——pyftpdlib 夹具
 # 只支持显式，隐式路径客户端能力保留）。被动模式为 suppaftp 默认。
-suppaftp = { version = "12.1.1", features = ["tokio", "tokio-async-native-tls", "deprecated"] }
+suppaftp = { version = "12.2.2", features = ["tokio", "tokio-async-native-tls", "deprecated"] }
 # FTPS 连接器构造面（accept_invalid_certs 可配）：与 suppaftp 内部同版本同源
 # （async-native-tls 0.6，runtime 对齐 tokio）。
 async-native-tls = { version = "0.6", default-features = false, features = ["runtime-tokio"] }

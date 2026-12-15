@@ -169,10 +169,9 @@ jobs:
         run: sudo sysctl -w net.ipv4.ip_unprivileged_port_start=990
 
       # Rust 全工作区单测 + 集成测试（传输/密钥/录制/定时等夹具测试依赖
-      # sshd 容器与宿主进程 ftpd）。**尚非必过**：Linux runner 上有已知失败
-      # （FTPS 上传后服务端文件缺尾、MCP 进程级用例间歇超时、ottr-vault 一条
-      # 用例的钥匙串 mock 并发竞态），修掉之前 continue-on-error 不拦 PR；
-      # 失败会原样列在本步日志里。
+      # sshd 容器与宿主进程 ftpd）。**尚非必过**：Linux runner 上有两条已知
+      # 失败（FTPS 上传后服务端文件缺尾、MCP 进程级用例间歇超时），修掉之前
+      # continue-on-error 不拦 PR；失败会原样列在本步日志里。
       - name: Run Rust tests (workspace)
         continue-on-error: true
         run: |

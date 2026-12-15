@@ -69,9 +69,11 @@ def run(label, steps, pkg="C", shell="zsh", hosts=None, timeout=80, extra=None):
 
 
 def probe():
-    steps = [dict(type="openLocal"), prediction(True), typed("echo warmup"), wait(250),
-             key("Enter"), prompt(), wait(450), capture("start"), typed("echo wa"),
-             wait(500), capture("hint")]
+    from paired import seed
+    run("initialize", [dict(type="openLocal"), wait(500)])
+    print("synthetic seed", seed(), flush=True)
+    steps = [dict(type="openLocal"), prediction(True), wait(800), capture("start"),
+             typed("ech"), capture("prefix"), typed("o wa"), wait(500), capture("hint")]
     a = run("probe", steps)
     cs = a["captures"]
     ks = [k for k in a["keystrokes"] if k["t0"] >= cs[0]["at"]]
@@ -79,11 +81,13 @@ def probe():
     counts = {t: sum(k[t] is not None for k in ks) for t in ("t4","t5","t6","t7","p2","p3","p4")}
     print("FRAME_PROBE", json.dumps(dict(osc133=a["milestones"]["a1"], gaps=gaps,
           present=counts, decorationFrames=len(a.get("decorationFrames") or []),
+          prefixLength=len(cs[1]["ghost"] or ""), historyReady=a["milestones"]["h1"],
           expectedGhost=cs[-1]["ghost"]=="rmup",
           times=[[k[t] for t in ("t0","t4","t5","t7","p2","p3","p4")] for k in ks])), flush=True)
     assert a["milestones"]["a1"] is not None and len(ks)==7 and a["renders"]
     assert all(counts[t]==7 for t in ("t4","t5","t6","t7"))
-    assert counts["p3"] and counts["p4"] and cs[-1]["ghost"]=="rmup"
+    assert counts["p3"] and counts["p4"] and a["decorationFrames"] and cs[1]["ghost"]
+    assert cs[-1]["ghost"]=="rmup"
     assert 80 <= statistics.median(gaps) <= 120
 
 

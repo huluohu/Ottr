@@ -7,7 +7,7 @@ permissions:
 jobs:
   measure:
     runs-on: macos-latest
-    timeout-minutes: 45
+    timeout-minutes: 65
     env:
       CANDIDATE: b9287aecb3a6a26a27174e0080003a08e84fe48c
       BASELINE: 39eb038d8754b785deb4fb4aa997403043e7e737
@@ -45,3 +45,30 @@ jobs:
       - name: Verify real terminal frames
         timeout-minutes: 4
         run: python3 suite/verification/probe.py
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          ref: ${{ env.BASELINE }}
+          path: base
+      - name: Build baseline against the same toolchain
+        working-directory: base
+        run: |
+          test "$(git rev-parse HEAD)" = "$BASELINE"
+          mv ../app/target target
+          trap 'mv target ../app/target' EXIT
+          cargo clean --release --package ottr
+          bash ../suite/verification/build.sh A
+          if cmp -s "$RUNNER_TEMP/A/ottr" "$RUNNER_TEMP/C/ottr"; then exit 1; fi
+      - name: Run paired samples and candidate interactions
+        timeout-minutes: 38
+        run: |
+          python3 -m venv "$RUNNER_TEMP/tools"
+          "$RUNNER_TEMP/tools/bin/python" -m pip install -q asyncssh==2.21.1
+          "$RUNNER_TEMP/tools/bin/python" suite/verification/paired.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: synthetic-metrics
+          path: ${{ runner.temp }}/metrics.jsonl
+          retention-days: 7
+          if-no-files-found: ignore

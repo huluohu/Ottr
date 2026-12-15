@@ -43,6 +43,17 @@ export interface SuggestionHooks {
   onAccept(text: string): void;
 }
 
+/** onData 的处置（handleData 的返回值）。采纳 = 候选文本已交给 onAccept 写入
+    （text 就是写入的那段），按键不进 PTY；吞掉 = 没写，按键也不进 PTY；
+    透传 = 按键照常进 PTY。 */
+export type SuggestionResult =
+  | { readonly kind: "accepted"; readonly text: string }
+  | { readonly kind: "swallowed" }
+  | { readonly kind: "passthrough" };
+
+/** 透传不带数据：共用同一对象，按键路径上不分配。 */
+const PASSTHROUGH: SuggestionResult = { kind: "passthrough" };
+
 const CTRL_C = "\x03";
 const CTRL_L = "\x0c";
 const CARRIAGE_RETURN = "\r";
@@ -85,15 +96,15 @@ export class SuggestionController {
     this.view.setColor(color);
   }
 
-  /** onData 前置。返回 true = 已消费，调用方不得透传 PTY。消费面只有一处：
-      候选可见且有效时的 ⇧→ 采纳；其余按键一律透传，按类更新跟踪。 */
-  handleData(data: string): boolean {
-    if (this.state.phase !== "atPrompt") return false;
+  /** onData 前置。返回对按键的处置（SuggestionResult）：被消费的只有 ⇧→——
+      候选可见且有效时采纳并带出写入的文本；其余按键一律透传，按类更新跟踪。 */
+  handleData(data: string): SuggestionResult {
+    if (this.state.phase !== "atPrompt") return PASSTHROUGH;
     if (this.composing || this.committing) {
       // 组字态的数据（含上屏的那一次，无论单字多字）统一按粘贴处理
       this.committing = false;
       this.untrack();
-      return false;
+      return PASSTHROUGH;
     }
     if (data === ACCEPT_SEQUENCE) return this.accept();
     this.view.clear();
@@ -105,7 +116,7 @@ export class SuggestionController {
     } else {
       this.untrack(); // Esc、Tab、粘贴、方向键、Home/End、Ctrl-A 等无法逐键推定
     }
-    return false;
+    return PASSTHROUGH;
   }
 
   /** OSC 133 A：新的提示符，全量清态后进入 atPrompt。 */
@@ -175,22 +186,23 @@ export class SuggestionController {
     this.reset();
   }
 
-  /** ⇧→：候选完整画到屏幕上且此刻有效才采纳；否则透传，并按不可追踪键转待重读。 */
-  private accept(): boolean {
+  /** ⇧→：候选完整画到屏幕上且此刻有效才采纳，带出写入的文本；否则透传，并按
+      不可追踪键转待重读。 */
+  private accept(): SuggestionResult {
     if (!this.reconcile()) this.forgetInput();
     const suffix = this.candidate();
     // 视图登记的是实际画出的文本：终端右缘放不下整个候选时它被截短，与完整候选
     // 对不上 → 不可采纳（画出来的才写）
     if (suffix === null || this.view.suffix !== suffix || !this.view.rendered) {
       this.untrack();
-      return false;
+      return PASSTHROUGH;
     }
     // 采纳文本并入影子输入，锚点与跟踪保留：同一行继续打字、连按 ⇧→ 照常出新建议
     this.view.clear();
     this.pending += suffix;
     this.hooks.onAccept(suffix);
     this.update();
-    return true;
+    return { kind: "accepted", text: suffix };
   }
 
   /** 不可追踪的键改了输入行而无法逐键推定：作废候选、丢掉在途输入，回到待重读

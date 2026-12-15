@@ -666,12 +666,13 @@ export const SessionTerminal = memo(function SessionTerminal({ sessionId }: { se
       trace?.markOnData(d); // T1（测量构建专用）
       observeDangerInput(d);
       trace?.markAfterDanger(); // T2：规则扫描结束（测量构建专用）
-      if (suggestion.handleData(d)) {
-        trace?.markGhostConsumed(d); // T3 + ⇧→ 采纳判定
-        return; // ⇧→ 采纳已消费，不进 PTY
+      const handled = suggestion.handleData(d);
+      if (handled.kind === "passthrough") {
+        trace?.markAfterGhost(); // T3：灰字前置处理返回（测量构建专用）
+        trzsz.processTerminalInput(d);
+      } else {
+        trace?.markGhostConsumed(d, handled); // T3 + ⇧→ 结果，不进 PTY（测量构建专用）
       }
-      trace?.markAfterGhost(); // T3：灰字前置处理返回（测量构建专用）
-      trzsz.processTerminalInput(d);
     });
 
     // 测量构建：把 term 登记给测试驱动（场景按目标会话取用）。

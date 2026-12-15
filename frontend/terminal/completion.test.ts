@@ -239,11 +239,11 @@ function fakeTerm(opts: FakeOpts): GhostTerm & {
   };
 }
 
-/** 逐键驱动控制器，收集透传字节（返回 false 的 onData 原文）。 */
+/** 逐键驱动控制器，收集透传字节（处置为 passthrough 的 onData 原文）。 */
 function type(controller: SuggestionController, keys: string[]): string[] {
   const forwarded: string[] = [];
   for (const k of keys) {
-    if (!controller.handleData(k)) forwarded.push(k);
+    if (controller.handleData(k).kind === "passthrough") forwarded.push(k);
   }
   return forwarded;
 }
@@ -346,7 +346,7 @@ describe("SuggestionController：影子输入、回显对账与按键语义", ()
     const { term, controller, onAccept } = setup(["docker ps -a", "docker ps -al --latest"]);
     type(controller, [..."doc"]);
     shownGhost(term);
-    expect(controller.handleData(accept)).toBe(true);
+    expect(controller.handleData(accept).kind).toBe("accepted");
     expect(onAccept).toHaveBeenCalledWith("ker ps -a");
     expect(shownGhost(term)).toBe("l --latest"); // 回显还没到
     const deco = lastDecoration(term);
@@ -360,7 +360,7 @@ describe("SuggestionController：影子输入、回显对账与按键语义", ()
     expect(lastDecoration(term)).toBe(deco);
     expect(term.decorations).toHaveLength(built);
     expect(shownGhost(term)).toBe("l --latest");
-    expect(controller.handleData(accept)).toBe(true);
+    expect(controller.handleData(accept).kind).toBe("accepted");
     expect(onAccept).toHaveBeenLastCalledWith("l --latest");
   });
 
@@ -368,24 +368,24 @@ describe("SuggestionController：影子输入、回显对账与按键语义", ()
     const { term, controller, onAccept } = setup(["docker ps -a", "docker ps -al --latest"]);
     type(controller, [..."doc"]);
     shownGhost(term);
-    expect(controller.handleData(accept)).toBe(true);
+    expect(controller.handleData(accept).kind).toBe("accepted");
     expect(type(controller, ["l"])).toEqual(["l"]); // 采纳的文本还没回显就接着打
     expect(shownGhost(term)).toBe(" --latest");
     expect(lastOption(term).x).toBe(INPUT_COL + cellWidthOf("docker ps -al"));
     echo(term, "docker ps -al");
     controller.handleWriteParsed();
     expect(shownGhost(term)).toBe(" --latest");
-    expect(controller.handleData(accept)).toBe(true);
+    expect(controller.handleData(accept).kind).toBe("accepted");
     expect(onAccept).toHaveBeenLastCalledWith(" --latest");
   });
 
-  // 采纳文本并入影子输入、锚点与跟踪保留。没有下一条建议时再按 ⇧→：透传不
+  // 采纳文本并入影子输入、锚点与跟踪保留。没有下一条建议时再按 ⇧→：吞掉，不
   // 二次写入，也不清跟踪——随后继续编辑照常出建议。
-  it("采纳后没有下一条建议：再按 ⇧→ 透传不二次写入，跟踪保留", () => {
+  it("采纳后没有下一条建议：再按 ⇧→ 吞掉不二次写入，跟踪保留", () => {
     const { term, controller, onAccept } = visible();
-    expect(controller.handleData(accept)).toBe(true);
+    expect(controller.handleData(accept).kind).toBe("accepted");
     expect(liveDecorations(term)).toHaveLength(0);
-    expect(controller.handleData(accept)).toBe(false);
+    expect(controller.handleData(accept).kind).toBe("swallowed");
     expect(onAccept).toHaveBeenCalledTimes(1);
     echo(term, "docker ps -a");
     controller.handleWriteParsed();
@@ -395,27 +395,27 @@ describe("SuggestionController：影子输入、回显对账与按键语义", ()
       ["docker ps -", "a"],
       ["docker ps ", "-a"],
     ] as const) {
-      expect(controller.handleData("\x7f")).toBe(false);
+      expect(controller.handleData("\x7f").kind).toBe("passthrough");
       echo(term, line);
       controller.handleWriteParsed();
       expect(shownGhost(term)).toBe(ghost);
     }
   });
 
-  it("没有灰字时按 ⇧→：透传并转待重读，之后第一个键回显确认后出灰字", () => {
+  it("没有灰字时按 ⇧→：吞掉并转待重读，之后第一个键回显确认后出灰字", () => {
     const { term, controller, onAccept } = setup();
-    expect(controller.handleData(accept)).toBe(false);
+    expect(controller.handleData(accept).kind).toBe("swallowed");
     expect(onAccept).not.toHaveBeenCalled();
     expect(type(controller, [..."doc"])).toEqual([..."doc"]);
     expect(liveDecorations(term)).toHaveLength(0); // 待重读：回显确认前不出
     echo(term, "doc");
     controller.handleWriteParsed();
     expect(shownGhost(term)).toBe("ker ps -a");
-    expect(controller.handleData(accept)).toBe(true);
+    expect(controller.handleData(accept).kind).toBe("accepted");
     expect(onAccept).toHaveBeenCalledWith("ker ps -a");
   });
 
-  // --- ⇧→ 守卫：只有「候选已画到屏幕上 + 此刻有效」才消费 ---
+  // --- ⇧→ 守卫：只有「候选已画到屏幕上 + 此刻有效」才采纳 ---
 
   it.each([
     ["普通右键", "doc", 3, "\x1b[C"],
@@ -428,7 +428,8 @@ describe("SuggestionController：影子输入、回显对账与按键语义", ()
   ] as const)("%s 不采纳旧候选", (_, input, cursor, key) => {
     const { term, controller, onAccept } = visible();
     echo(term, input, cursor); // 输出已改变，onWriteParsed 尚未通知
-    expect(controller.handleData(key)).toBe(false);
+    // 右键照旧透传；⇧→ 落空停在编辑态，吞掉
+    expect(controller.handleData(key).kind).toBe(key === accept ? "swallowed" : "passthrough");
     expect(onAccept).not.toHaveBeenCalled();
     expect(liveDecorations(term)).toHaveLength(0);
   });
@@ -441,8 +442,9 @@ describe("SuggestionController：影子输入、回显对账与按键语义", ()
     expect(el.style.pointerEvents).toBe("none");
     expect(el.classList.contains("ottr-ghost")).toBe(true);
     expect(el.classList.contains("xterm-decoration")).toBe(true);
-    expect(controller.handleData(accept)).toBe(true);
-    expect(controller.handleData(accept)).toBe(false);
+    // 采纳态带出的就是写入的文本；同一个候选连按两次只写一次，第二次落空吞掉
+    expect(controller.handleData(accept)).toEqual({ kind: "accepted", text: "ker ps -a" });
+    expect(controller.handleData(accept)).toEqual({ kind: "swallowed" });
     expect(onAccept).toHaveBeenCalledTimes(1);
     expect(onAccept).toHaveBeenCalledWith("ker ps -a");
     expect(liveDecorations(term)).toHaveLength(0);
@@ -452,7 +454,7 @@ describe("SuggestionController：影子输入、回显对账与按键语义", ()
     const { term, controller, onAccept } = setup();
     type(controller, [..."doc"]);
     expect(liveDecorations(term)).toHaveLength(1);
-    expect(controller.handleData(accept)).toBe(false);
+    expect(controller.handleData(accept).kind).toBe("swallowed");
     expect(onAccept).not.toHaveBeenCalled();
     expect(liveDecorations(term)).toHaveLength(0);
   });
@@ -480,21 +482,21 @@ describe("SuggestionController：影子输入、回显对账与按键语义", ()
     echo(term, "doc");
     controller.handleWriteParsed();
     expect(shownGhost(term)).toBe("ker ps -a");
-    expect(controller.handleData(accept)).toBe(true);
+    expect(controller.handleData(accept).kind).toBe("accepted");
     expect(onAccept).toHaveBeenCalledWith("ker ps -a");
   });
 
   it.each([
     ["差一列", "docker ps -a", "ker ps -"],
     ["末尾宽字符截在半个字上", "docker ps -a中文", "ker ps -a中"],
-  ] as const)("灰字没完整显示（%s）：只画放得下的部分，⇧→ 不采纳、不写、透传", (_, command, shown) => {
+  ] as const)("灰字没完整显示（%s）：只画放得下的部分，⇧→ 不采纳、不写、吞掉", (_, command, shown) => {
     const { term, controller, onAccept } = setup([command]);
     term.cols = INPUT_COL + cellWidthOf(command) - 1; // 比整条命令放下少一列
     type(controller, [..."doc"]);
     echo(term, "doc");
     controller.handleWriteParsed();
     expect(shownGhost(term)).toBe(shown);
-    expect(controller.handleData(accept)).toBe(false);
+    expect(controller.handleData(accept).kind).toBe("swallowed");
     expect(onAccept).not.toHaveBeenCalled();
     expect(liveDecorations(term)).toHaveLength(0); // 候选作废，转待重读
   });
@@ -502,15 +504,105 @@ describe("SuggestionController：影子输入、回显对账与按键语义", ()
   it.each([
     ["一个空位都没有", "docker ps -a", "doc", 0],
     ["宽字符只剩一列", "docker中文", "docker", 1],
-  ] as const)("灰字首字就放不下（%s）：不出灰字，⇧→ 不采纳、不写、透传", (_, command, typed, spare) => {
+  ] as const)("灰字首字就放不下（%s）：不出灰字，⇧→ 不采纳、不写、吞掉", (_, command, typed, spare) => {
     const { term, controller, onAccept } = setup([command]);
     term.cols = INPUT_COL + cellWidthOf(typed) + spare;
     type(controller, [...typed]);
     echo(term, typed);
     controller.handleWriteParsed();
     expect(liveDecorations(term)).toHaveLength(0);
-    expect(controller.handleData(accept)).toBe(false);
+    expect(controller.handleData(accept).kind).toBe("swallowed");
     expect(onAccept).not.toHaveBeenCalled();
+  });
+
+  // --- ⇧→ 落空：命令行编辑态（开关开、在提示符、主缓冲、非组字、终端在位）下它是
+  // 采纳键，没有可采纳的完整候选就吞掉——不写、也不转给终端 ---
+
+  /** 摆出一种「⇧→ 落空」的局面，都停在命令行编辑态。 */
+  const missCases: Array<[string, () => ReturnType<typeof setup>]> = [
+    ["没有候选", () => setup()], // 提示符后空行
+    ["右缘只画了一部分", () => {
+      const state = setup();
+      state.term.cols = INPUT_COL + cellWidthOf("docker ps -a") - 1;
+      type(state.controller, [..."doc"]);
+      echo(state.term, "doc");
+      state.controller.handleWriteParsed();
+      lastDecoration(state.term).fireRender();
+      return state;
+    }],
+    ["光标在行中", () => {
+      const state = visible();
+      state.controller.handleData("\x01"); // Ctrl-A：光标回输入起点
+      echo(state.term, "doc", 0);
+      return state;
+    }],
+    ["待重读", () => {
+      const state = visible();
+      state.controller.handleData("\t"); // Tab：不可追踪的键，转待重读
+      return state;
+    }],
+    ["退格在途", () => {
+      const state = visible();
+      state.controller.handleData("\x7f"); // 退格的回显还没到
+      return state;
+    }],
+    ["新候选还没画出", () => {
+      const state = setup();
+      type(state.controller, [..."doc"]);
+      echo(state.term, "doc");
+      state.controller.handleWriteParsed(); // 装饰已登记，渲染回调还没触发
+      return state;
+    }],
+    ["历史未就绪", () => {
+      const state = setup();
+      state.flags.ready = false;
+      type(state.controller, [..."doc"]);
+      echo(state.term, "doc");
+      state.controller.handleWriteParsed();
+      return state;
+    }],
+  ];
+
+  it.each(missCases)("编辑态下 ⇧→ 落空（%s）：吞掉，不写、不透传", (_, arrange) => {
+    const { term, controller, onAccept } = arrange();
+    expect(controller.handleData(accept)).toEqual({ kind: "swallowed" });
+    expect(onAccept).not.toHaveBeenCalled();
+    expect(liveDecorations(term)).toHaveLength(0);
+  });
+
+  it("行中吞掉后回到行尾继续打字：建议照常出，⇧→ 可采纳", () => {
+    const { term, controller, onAccept } = visible();
+    expect(controller.handleData("\x01").kind).toBe("passthrough"); // Ctrl-A：光标回输入起点
+    echo(term, "doc", 0);
+    controller.handleWriteParsed();
+    expect(controller.handleData(accept).kind).toBe("swallowed");
+    expect(onAccept).not.toHaveBeenCalled();
+    expect(controller.handleData("\x05").kind).toBe("passthrough"); // Ctrl-E：回行尾
+    echo(term, "doc");
+    controller.handleWriteParsed();
+    expect(type(controller, ["k"])).toEqual(["k"]);
+    expect(liveDecorations(term)).toHaveLength(0); // 待重读：这一键的回显确认前不出
+    echo(term, "dock");
+    controller.handleWriteParsed();
+    expect(shownGhost(term)).toBe("er ps -a");
+    expect(controller.handleData(accept)).toEqual({ kind: "accepted", text: "er ps -a" });
+    expect(onAccept).toHaveBeenCalledTimes(1);
+  });
+
+  it("退格回显未到时吞掉：回显到、接着打字，建议照常出，⇧→ 可采纳", () => {
+    const { term, controller, onAccept } = visible();
+    expect(controller.handleData("\x7f").kind).toBe("passthrough");
+    expect(controller.handleData(accept).kind).toBe("swallowed");
+    expect(onAccept).not.toHaveBeenCalled();
+    echo(term, "do");
+    controller.handleWriteParsed();
+    expect(type(controller, ["c"])).toEqual(["c"]);
+    expect(liveDecorations(term)).toHaveLength(0); // 待重读：这一键的回显确认前不出
+    echo(term, "doc");
+    controller.handleWriteParsed();
+    expect(shownGhost(term)).toBe("ker ps -a");
+    expect(controller.handleData(accept)).toEqual({ kind: "accepted", text: "ker ps -a" });
+    expect(onAccept).toHaveBeenCalledTimes(1);
   });
 
   // --- 不可追踪的键：撤下、透传、锚点保留；下一键以终端现读为基准，等回显确认 ---
@@ -519,17 +611,18 @@ describe("SuggestionController：影子输入、回显对账与按键语义", ()
     "%j 透传，撤下候选且旧回显不令其复活",
     (key) => {
       const { term, controller, onAccept } = visible();
-      expect(controller.handleData(key)).toBe(false);
+      expect(controller.handleData(key).kind).toBe("passthrough");
       controller.handleWriteParsed();
       expect(liveDecorations(term)).toHaveLength(0);
-      expect(controller.handleData(accept)).toBe(false);
+      // 回车后命令在执行：⇧→ 透传；其余键之后仍停在提示符：吞掉
+      expect(controller.handleData(accept).kind).toBe(key === "\r" ? "passthrough" : "swallowed");
       expect(onAccept).not.toHaveBeenCalled();
     },
   );
 
   it("Esc 透传到 shell：候选收起，下一键回显确认后恢复", () => {
     const { term, controller, onAccept } = visible();
-    expect(controller.handleData("\x1b")).toBe(false);
+    expect(controller.handleData("\x1b").kind).toBe("passthrough");
     expect(liveDecorations(term)).toHaveLength(0);
     controller.handleWriteParsed();
     expect(liveDecorations(term)).toHaveLength(0); // 旧回显不令其复活
@@ -538,7 +631,7 @@ describe("SuggestionController：影子输入、回显对账与按键语义", ()
     echo(term, "dock");
     controller.handleWriteParsed();
     expect(shownGhost(term)).toBe("er ps -a");
-    expect(controller.handleData(accept)).toBe(true);
+    expect(controller.handleData(accept).kind).toBe("accepted");
     expect(onAccept).toHaveBeenCalledWith("er ps -a");
   });
 
@@ -553,7 +646,7 @@ describe("SuggestionController：影子输入、回显对账与按键语义", ()
     ["Ctrl-W 删词", ["\x17"], "", "d", "ocker ps -a"],
   ] as const)("%s 之后继续打字：下一键回显确认后出灰字", (_, keys, line, key, ghost) => {
     const { term, controller, onAccept } = visible(); // 已输入 doc
-    for (const forwarded of keys) expect(controller.handleData(forwarded)).toBe(false);
+    for (const forwarded of keys) expect(controller.handleData(forwarded).kind).toBe("passthrough");
     echo(term, line);
     controller.handleWriteParsed();
     expect(liveDecorations(term)).toHaveLength(0);
@@ -562,7 +655,7 @@ describe("SuggestionController：影子输入、回显对账与按键语义", ()
     echo(term, line + key);
     controller.handleWriteParsed();
     expect(shownGhost(term)).toBe(ghost);
-    expect(controller.handleData(accept)).toBe(true);
+    expect(controller.handleData(accept).kind).toBe("accepted");
     expect(onAccept).toHaveBeenCalledWith(ghost);
   });
 
@@ -573,7 +666,7 @@ describe("SuggestionController：影子输入、回显对账与按键语义", ()
     ["Home", ["\x1b[H"], "", "d", "ocker ps -a"],
   ] as const)("提示符后第一个键是%s：锚点记在它生效之前，下一键按整行跟踪", (_, keys, line, key, ghost) => {
     const { term, controller, onAccept } = setup();
-    for (const forwarded of keys) expect(controller.handleData(forwarded)).toBe(false);
+    for (const forwarded of keys) expect(controller.handleData(forwarded).kind).toBe("passthrough");
     echo(term, line);
     controller.handleWriteParsed();
     expect(term.decorations).toHaveLength(0);
@@ -581,50 +674,52 @@ describe("SuggestionController：影子输入、回显对账与按键语义", ()
     echo(term, line + key);
     controller.handleWriteParsed();
     expect(shownGhost(term)).toBe(ghost);
-    expect(controller.handleData(accept)).toBe(true);
+    expect(controller.handleData(accept).kind).toBe("accepted");
     expect(onAccept).toHaveBeenCalledWith(ghost);
   });
 
   it("空行粘贴「git 」后打 c：按「git c」算，不按「c」算", () => {
     const { term, controller, onAccept } = setup(["git checkout main"]);
-    expect(controller.handleData("git ")).toBe(false);
+    expect(controller.handleData("git ").kind).toBe("passthrough");
     echo(term, "git ");
     controller.handleWriteParsed();
     type(controller, ["c"]);
     echo(term, "git c");
     controller.handleWriteParsed();
     expect(shownGhost(term)).toBe("heckout main");
-    expect(controller.handleData(accept)).toBe(true);
+    expect(controller.handleData(accept).kind).toBe("accepted");
     expect(onAccept).toHaveBeenCalledWith("heckout main");
   });
 
   it("多字符可打印 onData（粘贴）：透传、撤下，不出灰字", () => {
     const { term, controller, onAccept } = visible();
-    expect(controller.handleData("ker")).toBe(false);
+    expect(controller.handleData("ker").kind).toBe("passthrough");
     expect(liveDecorations(term)).toHaveLength(0);
     echo(term, "docker");
     controller.handleWriteParsed();
     expect(liveDecorations(term)).toHaveLength(0);
-    expect(controller.handleData(accept)).toBe(false);
+    expect(controller.handleData(accept).kind).toBe("swallowed");
     expect(onAccept).not.toHaveBeenCalled();
   });
 
   // --- 令输入行不复存在的键 ---
 
+  // 回车与带换行的粘贴之后命令在执行，⇧→ 透传；Ctrl-C、Ctrl-L 之后仍停在提示符
+  // （行非空，封印到下一个提示符），⇧→ 落空吞掉。
   it.each([
-    ["回车", "\r"],
-    ["Ctrl-C", "\x03"],
-    ["Ctrl-L", "\x0c"],
-    ["带换行的粘贴", "ps\n-a"],
-  ] as const)("%s 透传后不出灰字，等下一个提示符", (_, key) => {
+    ["回车", "\r", "passthrough"],
+    ["Ctrl-C", "\x03", "swallowed"],
+    ["Ctrl-L", "\x0c", "swallowed"],
+    ["带换行的粘贴", "ps\n-a", "passthrough"],
+  ] as const)("%s 透传后不出灰字，等下一个提示符；其后 ⇧→ 是 %s", (_, key, kind) => {
     const { term, controller, onAccept } = visible();
-    expect(controller.handleData(key)).toBe(false);
+    expect(controller.handleData(key).kind).toBe("passthrough");
     expect(liveDecorations(term)).toHaveLength(0);
     expect(type(controller, ["k"])).toEqual(["k"]);
     echo(term, "dock");
     controller.handleWriteParsed();
     expect(liveDecorations(term)).toHaveLength(0);
-    expect(controller.handleData(accept)).toBe(false);
+    expect(controller.handleData(accept).kind).toBe(kind);
     expect(onAccept).not.toHaveBeenCalled();
   });
 
@@ -641,7 +736,7 @@ describe("SuggestionController：影子输入、回显对账与按键语义", ()
     echo(term, "ls");
     controller.handleWriteParsed();
     expect(term.decorations).toHaveLength(built); // 封印中：不出灰字
-    expect(controller.handleData(accept)).toBe(false);
+    expect(controller.handleData(accept).kind).toBe("swallowed");
     expect(onAccept).not.toHaveBeenCalled();
     echo(term, "");
     controller.handlePromptStart(); // 新提示符解封
@@ -651,15 +746,15 @@ describe("SuggestionController：影子输入、回显对账与按键语义", ()
 
   it("待重读中行上仍有内容时 Ctrl-L：照样清锚封印，下一键不在行尾误记锚", () => {
     const { term, controller, onAccept } = visible();
-    expect(controller.handleData("\t")).toBe(false); // Tab：转待重读，终端上是 docker
+    expect(controller.handleData("\t").kind).toBe("passthrough"); // Tab：转待重读，终端上是 docker
     echo(term, "docker ");
     controller.handleWriteParsed();
-    expect(controller.handleData("\x0c")).toBe(false);
+    expect(controller.handleData("\x0c").kind).toBe("passthrough");
     expect(type(controller, [..."ps"])).toEqual([..."ps"]);
     echo(term, "docker ps");
     controller.handleWriteParsed();
     expect(liveDecorations(term)).toHaveLength(0); // 行非空：封印到下一个提示符
-    expect(controller.handleData(accept)).toBe(false);
+    expect(controller.handleData(accept).kind).toBe("swallowed");
     expect(onAccept).not.toHaveBeenCalled();
   });
 
@@ -672,7 +767,7 @@ describe("SuggestionController：影子输入、回显对账与按键语义", ()
     type(controller, ["d"]);
     echo(term, "d");
     controller.handleWriteParsed();
-    expect(controller.handleData("\x7f")).toBe(false); // 删到行空
+    expect(controller.handleData("\x7f").kind).toBe("passthrough"); // 删到行空
     echo(term, "");
     controller.handleWriteParsed();
     act(controller);
@@ -698,7 +793,7 @@ describe("SuggestionController：影子输入、回显对账与按键语义", ()
     controller.handleWriteParsed();
     expect(lastDecoration(term)).toBe(deco);
     expect(term.decorations).toHaveLength(built);
-    expect(controller.handleData(accept)).toBe(true);
+    expect(controller.handleData(accept).kind).toBe("accepted");
     expect(onAccept).toHaveBeenCalledWith("ker ps -a");
   });
 
@@ -717,14 +812,14 @@ describe("SuggestionController：影子输入、回显对账与按键语义", ()
     echo(term, "do"); // 行被改短（如 shell 的删词）
     controller.handleWriteParsed();
     expect(liveDecorations(term)).toHaveLength(0);
-    expect(controller.handleData(accept)).toBe(false);
+    expect(controller.handleData(accept).kind).toBe("swallowed");
     expect(onAccept).not.toHaveBeenCalled();
     expect(type(controller, ["g"])).toEqual(["g"]); // 没有新的提示符
     expect(liveDecorations(term)).toHaveLength(0);
     echo(term, "dog");
     controller.handleWriteParsed();
     expect(shownGhost(term)).toBe(" --all");
-    expect(controller.handleData(accept)).toBe(true);
+    expect(controller.handleData(accept).kind).toBe("accepted");
     expect(onAccept).toHaveBeenCalledWith(" --all");
   });
 
@@ -734,7 +829,7 @@ describe("SuggestionController：影子输入、回显对账与按键语义", ()
     const { term, controller, onAccept } = visible(["docker ps -a", "docker ps -a-x"]);
     controller.handleExternalInput();
     expect(liveDecorations(term)).toHaveLength(0);
-    expect(controller.handleData(accept)).toBe(false);
+    expect(controller.handleData(accept).kind).toBe("swallowed");
     expect(onAccept).not.toHaveBeenCalled();
     echo(term, "docker ps -a"); // 插入内容的回显这时才到
     controller.handleWriteParsed();
@@ -750,7 +845,7 @@ describe("SuggestionController：影子输入、回显对账与按键语义", ()
     echo(term, "docker ps -a");
     controller.handleWriteParsed();
     expect(liveDecorations(term)).toHaveLength(0);
-    expect(controller.handleData(accept)).toBe(false);
+    expect(controller.handleData(accept).kind).toBe("swallowed");
     expect(onAccept).not.toHaveBeenCalled();
   });
 
@@ -760,31 +855,31 @@ describe("SuggestionController：影子输入、回显对账与按键语义", ()
     const { term, controller } = setup(["docker ps -a", "docker ps -al --latest"]);
     type(controller, [..."doc"]);
     shownGhost(term);
-    expect(controller.handleData(accept)).toBe(true);
+    expect(controller.handleData(accept).kind).toBe("accepted");
     expect(type(controller, ["l"])).toEqual(["l"]);
     expect(shownGhost(term)).toBe(" --latest");
-    expect(controller.handleData("\x7f")).toBe(false);
+    expect(controller.handleData("\x7f").kind).toBe("passthrough");
     expect(shownGhost(term)).toBe("l --latest");
     expect(lastOption(term).x).toBe(INPUT_COL + cellWidthOf("docker ps -a"));
-    expect(controller.handleData("\x7f")).toBe(false);
+    expect(controller.handleData("\x7f").kind).toBe("passthrough");
     expect(shownGhost(term)).toBe("a"); // 候选换了，不是恢复旧的
     expect(lastOption(term).x).toBe(INPUT_COL + cellWidthOf("docker ps -"));
   });
 
   it("行尾退格：当下撤下，回显到且位置核对成立后按缩短后的输入重出", () => {
     const { term, controller, onAccept } = visible();
-    expect(controller.handleData("\x7f")).toBe(false);
+    expect(controller.handleData("\x7f").kind).toBe("passthrough");
     expect(liveDecorations(term)).toHaveLength(0);
     echo(term, "do");
     controller.handleWriteParsed();
     expect(shownGhost(term)).toBe("cker ps -a");
-    expect(controller.handleData(accept)).toBe(true);
+    expect(controller.handleData(accept).kind).toBe("accepted");
     expect(onAccept).toHaveBeenCalledWith("cker ps -a");
   });
 
   it("退格后回显到达前补打一字：回显到后按「缩短 + 补字」出灰字", () => {
     const { term, controller } = visible(["docker ps -a", "dokku apps:list"]);
-    expect(controller.handleData("\x7f")).toBe(false);
+    expect(controller.handleData("\x7f").kind).toBe("passthrough");
     expect(type(controller, ["k"])).toEqual(["k"]);
     expect(liveDecorations(term)).toHaveLength(0);
     echo(term, "do"); // 退格的回显先到
@@ -798,7 +893,7 @@ describe("SuggestionController：影子输入、回显对账与按键语义", ()
 
   it("退格删到已记输入之外不清态，继续打字照常出灰字", () => {
     const { term, controller } = visible();
-    for (let i = 0; i < 4; i++) expect(controller.handleData("\x7f")).toBe(false);
+    for (let i = 0; i < 4; i++) expect(controller.handleData("\x7f").kind).toBe("passthrough");
     echo(term, "");
     controller.handleWriteParsed();
     expect(liveDecorations(term)).toHaveLength(0);
@@ -814,13 +909,13 @@ describe("SuggestionController：影子输入、回显对账与按键语义", ()
 
   it("zsh 退格：回显到齐后光标右边一格是被写上的空格，照常按缩短后的输入重出", () => {
     const { term, controller, onAccept } = visible();
-    expect(controller.handleData("\x7f")).toBe(false);
+    expect(controller.handleData("\x7f").kind).toBe("passthrough");
     expect(liveDecorations(term)).toHaveLength(0);
     echo(term, "do", 2, 1);
     controller.handleWriteParsed();
     expect(shownGhost(term)).toBe("cker ps -a");
     expect(lastOption(term).x).toBe(INPUT_COL + cellWidthOf("do"));
-    expect(controller.handleData(accept)).toBe(true);
+    expect(controller.handleData(accept).kind).toBe("accepted");
     expect(onAccept).toHaveBeenCalledWith("cker ps -a");
   });
 
@@ -829,7 +924,7 @@ describe("SuggestionController：影子输入、回显对账与按键语义", ()
     type(controller, [..."doc"]);
     echo(term, "doc");
     controller.handleWriteParsed();
-    for (let i = 0; i < 3; i++) expect(controller.handleData("\x7f")).toBe(false);
+    for (let i = 0; i < 3; i++) expect(controller.handleData("\x7f").kind).toBe("passthrough");
     echo(term, "", 0, 3);
     controller.handleWriteParsed();
     expect(liveDecorations(term)).toHaveLength(0); // 行空：没有建议
@@ -849,7 +944,7 @@ describe("SuggestionController：影子输入、回显对账与按键语义", ()
 
   it("zsh 清行（Ctrl-A、Ctrl-K）：光标右边一串被写上的空格，第一个键回显确认后出灰字，之后的键按下即出", () => {
     const { term, controller, onAccept } = visible();
-    for (const key of ["\x01", "\x0b"]) expect(controller.handleData(key)).toBe(false);
+    for (const key of ["\x01", "\x0b"]) expect(controller.handleData(key).kind).toBe("passthrough");
     echo(term, "", 0, 3);
     controller.handleWriteParsed();
     expect(liveDecorations(term)).toHaveLength(0);
@@ -860,7 +955,7 @@ describe("SuggestionController：影子输入、回显对账与按键语义", ()
     expect(shownGhost(term)).toBe("ocker ps -a");
     expect(type(controller, ["o"])).toEqual(["o"]);
     expect(shownGhost(term)).toBe("cker ps -a"); // 之后的键：按下即出
-    expect(controller.handleData(accept)).toBe(true);
+    expect(controller.handleData(accept).kind).toBe("accepted");
     expect(onAccept).toHaveBeenCalledWith("cker ps -a");
   });
 
@@ -869,20 +964,20 @@ describe("SuggestionController：影子输入、回显对账与按键语义", ()
     ["  doc", "d  doc"],
   ] as const)("zsh 行中：光标右边「%s」有非空白字符，不出灰字、⇧→ 不采纳", (before, after) => {
     const { term, controller, onAccept } = visible();
-    expect(controller.handleData("\x01")).toBe(false); // Ctrl-A：光标回输入起点
+    expect(controller.handleData("\x01").kind).toBe("passthrough"); // Ctrl-A：光标回输入起点
     echo(term, before, 0);
     controller.handleWriteParsed();
     expect(type(controller, ["d"])).toEqual(["d"]);
     echo(term, after, 1);
     controller.handleWriteParsed();
     expect(liveDecorations(term)).toHaveLength(0);
-    expect(controller.handleData(accept)).toBe(false);
+    expect(controller.handleData(accept).kind).toBe("swallowed");
     expect(onAccept).not.toHaveBeenCalled();
   });
 
   it("光标右边只有不换行空格（U+00A0）：是占位的内容字符，不算行尾，不出灰字、⇧→ 不采纳", () => {
     const { term, controller, onAccept } = visible();
-    expect(controller.handleData("\x01")).toBe(false); // Ctrl-A：光标回输入起点
+    expect(controller.handleData("\x01").kind).toBe("passthrough"); // Ctrl-A：光标回输入起点
     const row = (input: string): GhostBufferLine =>
       cellLineView([...("root@h:~$ " + input)].map((ch): [string, number] => [ch, 1]));
     term.setRow(0, row("\u00a0"));
@@ -893,13 +988,13 @@ describe("SuggestionController：影子输入、回显对账与按键语义", ()
     term.buffer.active.cursorX = INPUT_COL + 1;
     controller.handleWriteParsed();
     expect(liveDecorations(term)).toHaveLength(0);
-    expect(controller.handleData(accept)).toBe(false);
+    expect(controller.handleData(accept).kind).toBe("swallowed");
     expect(onAccept).not.toHaveBeenCalled();
   });
 
   // --- 有效性：行中不出、非命令行不出、失焦撤下、冷启动门控 ---
 
-  it("光标落在行中打字：右侧有内容不出灰字，→/⇧→ 透传", () => {
+  it("光标落在行中打字：右侧有内容不出灰字，→ 透传、⇧→ 吞掉", () => {
     const { term, controller, onAccept } = setup();
     echo(term, "ls", 0);
     expect(type(controller, [..."doc"])).toEqual([..."doc"]);
@@ -907,8 +1002,8 @@ describe("SuggestionController：影子输入、回显对账与按键语义", ()
     echo(term, "docls", 3);
     controller.handleWriteParsed();
     expect(liveDecorations(term)).toHaveLength(0);
-    expect(controller.handleData("\x1b[C")).toBe(false);
-    expect(controller.handleData(accept)).toBe(false);
+    expect(controller.handleData("\x1b[C").kind).toBe("passthrough");
+    expect(controller.handleData(accept).kind).toBe("swallowed");
     expect(onAccept).not.toHaveBeenCalled();
   });
 
@@ -916,7 +1011,7 @@ describe("SuggestionController：影子输入、回显对账与按键语义", ()
     const { term, controller, onAccept } = setup(["ls -la"]);
     type(controller, [..."ls"]);
     shownGhost(term);
-    expect(controller.handleData("\x01")).toBe(false); // Ctrl-A：光标回行首
+    expect(controller.handleData("\x01").kind).toBe("passthrough"); // Ctrl-A：光标回行首
     expect(liveDecorations(term)).toHaveLength(0);
     echo(term, "ls", 0);
     controller.handleWriteParsed();
@@ -925,21 +1020,21 @@ describe("SuggestionController：影子输入、回显对账与按键语义", ()
     echo(term, "cdls", 2);
     controller.handleWriteParsed();
     expect(liveDecorations(term)).toHaveLength(0);
-    expect(controller.handleData("\x1b[C")).toBe(false);
-    expect(controller.handleData(accept)).toBe(false);
+    expect(controller.handleData("\x1b[C").kind).toBe("passthrough");
+    expect(controller.handleData(accept).kind).toBe("swallowed");
     expect(onAccept).not.toHaveBeenCalled();
   });
 
   it("透传键之后照旧核对光标右侧：右边有内容不出灰字", () => {
     const { term, controller, onAccept } = visible();
-    expect(controller.handleData("\t")).toBe(false);
+    expect(controller.handleData("\t").kind).toBe("passthrough");
     echo(term, "docker ps -a", 7); // 补全整条，光标停在 docker 之后
     controller.handleWriteParsed();
     expect(type(controller, ["p"])).toEqual(["p"]);
     echo(term, "docker pps -a", 8);
     controller.handleWriteParsed();
     expect(liveDecorations(term)).toHaveLength(0);
-    expect(controller.handleData(accept)).toBe(false);
+    expect(controller.handleData(accept).kind).toBe("swallowed");
     expect(onAccept).not.toHaveBeenCalled();
   });
 
@@ -950,7 +1045,7 @@ describe("SuggestionController：影子输入、回显对账与按键语义", ()
     echo(term, "doc");
     controller.handleWriteParsed();
     expect(term.decorations).toHaveLength(0);
-    expect(controller.handleData(accept)).toBe(false);
+    expect(controller.handleData(accept).kind).toBe("passthrough");
     expect(onAccept).not.toHaveBeenCalled();
   });
 
@@ -962,13 +1057,13 @@ describe("SuggestionController：影子输入、回显对账与按键语义", ()
     echo(term, "doc");
     controller.handleWriteParsed();
     expect(term.decorations).toHaveLength(0);
-    expect(controller.handleData(accept)).toBe(false);
+    expect(controller.handleData(accept).kind).toBe("passthrough");
     expect(onAccept).not.toHaveBeenCalled();
   });
 
   it("回车后进入 running（sh 系无 C 标记），下一个 A 恢复出灰字", () => {
     const { term, controller } = visible();
-    expect(controller.handleData("\r")).toBe(false);
+    expect(controller.handleData("\r").kind).toBe("passthrough");
     expect(liveDecorations(term)).toHaveLength(0);
     type(controller, [..."ls"]);
     echo(term, "ls");
@@ -980,12 +1075,12 @@ describe("SuggestionController：影子输入、回显对账与按键语义", ()
     expect(shownGhost(term)).toBe(" -la");
   });
 
-  it("光标换行后不出灰字，⇧→ 透传", () => {
+  it("光标换行后不出灰字，⇧→ 吞掉", () => {
     const { term, controller, onAccept } = visible();
     term.buffer.active.cursorY++;
     controller.handleWriteParsed();
     expect(liveDecorations(term)).toHaveLength(0);
-    expect(controller.handleData(accept)).toBe(false);
+    expect(controller.handleData(accept).kind).toBe("swallowed");
     expect(onAccept).not.toHaveBeenCalled();
   });
 
@@ -1002,23 +1097,24 @@ describe("SuggestionController：影子输入、回显对账与按键语义", ()
     echo(term, "docke");
     controller.handleWriteParsed();
     expect(shownGhost(term)).toBe("r ps -a");
-    expect(controller.handleData(accept)).toBe(true);
+    expect(controller.handleData(accept).kind).toBe("accepted");
     expect(onAccept).toHaveBeenCalledWith("r ps -a");
   });
 
   it("失焦后 ⇧→ 透传，不采纳", () => {
-    const { term, controller, onAccept } = visible();
+    const { term, controller, onAccept, flags } = visible();
+    flags.active = false; // 失焦/切页签：终端不在位，不在编辑态
     controller.dismiss();
     expect(liveDecorations(term)).toHaveLength(0);
-    expect(controller.handleData(accept)).toBe(false);
+    expect(controller.handleData(accept).kind).toBe("passthrough");
     expect(onAccept).not.toHaveBeenCalled();
   });
 
-  it("滚离底部只是撤下：装饰移除，⇧→ 透传", () => {
+  it("滚离底部只是撤下：装饰移除，⇧→ 吞掉", () => {
     const { term, controller, onAccept } = visible();
     controller.dismiss();
     expect(liveDecorations(term)).toHaveLength(0);
-    expect(controller.handleData(accept)).toBe(false);
+    expect(controller.handleData(accept).kind).toBe("swallowed");
     expect(onAccept).not.toHaveBeenCalled();
   });
 
@@ -1032,8 +1128,10 @@ describe("SuggestionController：影子输入、回显对账与按键语义", ()
     echo(term, "d");
     controller.handleWriteParsed();
     expect(liveDecorations(term)).toHaveLength(0); // 组字期间不出
+    expect(controller.handleData(accept).kind).toBe("passthrough"); // 组字中：照旧到终端
+    expect(onAccept).not.toHaveBeenCalled();
     controller.handleCompositionEnd();
-    expect(controller.handleData("o")).toBe(false); // 单字上屏
+    expect(controller.handleData("o").kind).toBe("passthrough"); // 单字上屏
     echo(term, "do");
     controller.handleWriteParsed();
     expect(liveDecorations(term)).toHaveLength(0);
@@ -1041,7 +1139,7 @@ describe("SuggestionController：影子输入、回显对账与按键语义", ()
     echo(term, "doc");
     controller.handleWriteParsed();
     expect(shownGhost(term)).toBe("ker ps -a");
-    expect(controller.handleData(accept)).toBe(true);
+    expect(controller.handleData(accept).kind).toBe("accepted");
     expect(onAccept).toHaveBeenCalledWith("ker ps -a");
   });
 
@@ -1063,7 +1161,8 @@ describe("SuggestionController：影子输入、回显对账与按键语义", ()
       if (change === "alternate") term.buffer.active.type = "alternate";
       if (change === "disabled") flags.enabled = false;
       if (change === "source") host[0] = "docker run";
-      expect(controller.handleData(accept)).toBe(false);
+      // 开关关、备用缓冲：不在编辑态，透传；来源变了仍停在编辑态，落空吞掉
+      expect(controller.handleData(accept).kind).toBe(change === "source" ? "swallowed" : "passthrough");
       expect(onAccept).not.toHaveBeenCalled();
     }
   });

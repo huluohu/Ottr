@@ -14,6 +14,7 @@
 // T3 − T1 近似（预测在按键路径上同步耗时的上限），P1 字段保留、恒记空；
 // 基线里 T3 − T1 的 P95 超过 1 毫秒再补钩子。
 import { ACCEPT_SEQUENCE, type GhostDecoration, type GhostDecorationOptions, type GhostMarker, type GhostTerm } from "./completion";
+import type { SuggestionResult } from "./suggestion";
 
 // ---------------------------------------------------------------------------
 // 类型
@@ -458,13 +459,13 @@ export class InputTrace {
 
   /** T3 + 采纳判定（handleData 返回 true 的路径，只在 ⇧→ 采纳成功时被调）：
    * accept 类别 + 记候选文本。Esc 不被灰字层消费，不会走到这里。 */
-  markGhostConsumed(data: string): void {
+  markGhostConsumed(data: string, result: SuggestionResult): void {
     const now = performance.now();
     const r = this.currentKey();
     if (!r) return;
     r.t3 = now;
     r.candidate.cleared = this.decorationClearedInKey;
-    if (data === ACCEPT_SEQUENCE) {
+    if (data === ACCEPT_SEQUENCE && result.kind === "accepted") {
       r.category = "accept";
       r.candidate.accepted = true;
       r.candidate.suffix = this.activeGhostText;

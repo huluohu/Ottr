@@ -1,0 +1,47 @@
+name: Hosted Mac measurement
+on:
+  push:
+    branches: [verify/hosted-mac-b9287ae]
+permissions:
+  contents: read
+jobs:
+  measure:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    env:
+      CANDIDATE: b9287aecb3a6a26a27174e0080003a08e84fe48c
+      BASELINE: 39eb038d8754b785deb4fb4aa997403043e7e737
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          path: suite
+          sparse-checkout: verification
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          ref: ${{ env.CANDIDATE }}
+          path: app
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app -> target
+          shared-key: hosted-measurement
+          cache-on-failure: true
+      - name: Host and native build
+        working-directory: app
+        run: |
+          sw_vers
+          sysctl hw.model hw.ncpu hw.memsize
+          uname -m
+          node -v
+          rustc -V
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          bash ../suite/verification/build.sh C
+      - name: Verify real terminal frames
+        timeout-minutes: 4
+        run: python3 suite/verification/probe.py

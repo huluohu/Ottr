@@ -23,12 +23,11 @@
 //! 本机 6379…）。且非本机明文 http 会把 API key 裸传在链路上。
 //!
 //! 现口径：
-//!   * `https://*:*/*` —— 任意 https 主机（BYOK 端点本就由用户自配）；
-//!   * `http://localhost:*/*` / `http://127.0.0.1:*/*` / `http://[::1]:*/*`
-//!     —— 明文 http 只放行**本机**（Ollama / LM Studio 等本地端点预设）；
-//!   * deny：`169.254.169.254`（云厂商元数据）——deny 优先于 allow。
+//!   * `https://*:*/*` / `http://*:*/*` —— 任意主机、任意端口（BYOK 端点本就
+//!     由用户自配：公网 / 局域网 / 本机的明文 http 端点一律放行）；
+//!   * deny：`169.254.169.254`（云厂商元数据）+ 常见本地敏感服务端口——deny
+//!     优先于 allow。
 //!
-//! 非本机端点必须用 https（设置页保存时校验并给文案）。
 //! 本文件用**与插件同版本**的 `urlpattern` crate 把匹配语义钉死，防回归。
 //!
 //! 用法：cargo test --test http_scope_probe
@@ -67,11 +66,7 @@ fn allowed(constructor: &str, url: &str) -> bool {
 
 /// 与 desktop/capabilities/default.json 的 scope 写法保持一致——改 capability
 /// 必须同步改这里，否则本守卫测的是另一套模式。
-const SCOPE_ALLOW: &[&str] = &[
-    "https://*:*/*",
-    "http://localhost:*/*",
-    "http://127.0.0.1:*/*",
-];
+const SCOPE_ALLOW: &[&str] = &["https://*:*/*", "http://*:*/*"];
 /// deny 段：元数据地址 + 常见本地敏感服务端口（纵深防御，见 capability 注释）。
 const SCOPE_DENY: &[&str] = &[
     "http://169.254.169.254/*",
@@ -92,31 +87,32 @@ fn scope_allows(url: &str) -> bool {
     SCOPE_ALLOW.iter().any(|c| allowed(c, url))
 }
 
-/// 必须放行的 AI 端点形态：公网 https（任意端口）+ 本机明文 http。
+/// 必须放行的 AI 端点形态：任意主机的 https 与明文 http（任意端口）。
 const MUST_ALLOW: &[&str] = &[
     // 公网默认端口（DeepSeek / OpenAI / 智谱 —— 恰好都是 443，问题长期未暴露）
     "https://api.deepseek.com/chat/completions",
     "https://api.openai.com/v1/chat/completions",
     // 公网显式端口（自建网关 / 反代，走 https）
     "https://api.example.com:8443/v1/chat/completions",
+    // 非本机明文 http（局域网 / 自托管端点）：显式端口与默认端口
+    "http://example.com:8443/v1/chat/completions",
+    "http://192.168.9.102:8080/v1",
+    "http://192.168.9.102/v1",
     // 本机（Ollama 预设 = 应用内置项）
     "http://localhost:11434/v1/chat/completions",
     "http://127.0.0.1:11434/v1/chat/completions",
+    // IPv6 本机地址：可用，由通配 `http://*:*/*` 放行——scope 里没有、也不需要
+    // 针对它的单列模式
+    "http://[::1]:11434/v1/chat/completions",
     // 无端口本机 / 带查询串
     "http://localhost/",
     "http://localhost:11434/v1?limit=50",
 ];
 
-/// 必须**拒绝**的形态：非本机明文 http + 云厂商元数据地址。
-///
-/// 注：`http://[::1]:*/*`（IPv6 本机）**无法表达**——URLPattern 的 hostname
-/// 词法器不吃方括号（实测 `UrlPattern::parse` 报 invalid name）。故 IPv6 本机
-/// 地址不在这份 scope 里，本机端点请用 localhost / 127.0.0.1。
+/// 必须**拒绝**的形态：云厂商元数据地址 + 本机敏感服务端口（deny 段；deny
+/// 优先于 allow）。
 const MUST_DENY: &[&str] = &[
-    // 非本机明文 http（API key 裸传 + webview 内任意脚本可读）
-    "http://example.com:8443/v1/chat/completions",
-    "http://192.168.9.102:8080/v1",
-    "http://192.168.9.102/v1",
+    // 云厂商元数据地址
     "http://169.254.169.254/latest/meta-data/",
     // 本机敏感服务端口（纵深防御 deny 段）
     "http://127.0.0.1:6379/",
@@ -125,18 +121,18 @@ const MUST_DENY: &[&str] = &[
 ];
 
 #[test]
-fn capability_scope_allows_https_and_localhost_http() {
+fn capability_scope_allows_https_and_http() {
     for url in MUST_ALLOW {
         assert!(scope_allows(url), "scope 必须放行 {url}");
     }
 }
 
 #[test]
-fn capability_scope_denies_remote_http_and_metadata() {
+fn capability_scope_denies_metadata_and_local_sensitive_ports() {
     for url in MUST_DENY {
         assert!(
             !scope_allows(url),
-            "scope 必须拒绝 {url}（明文 http 非本机 / 元数据）"
+            "scope 必须拒绝 {url}（元数据地址 / 本机敏感端口）"
         );
     }
 }

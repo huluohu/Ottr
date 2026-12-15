@@ -6,8 +6,8 @@
 // vi.stubGlobal("fetch") 桩零扰动。
 //
 // 出网范围由 desktop/capabilities/default.json 的 http:default 作用域决定：
-// https 任意主机 + **仅本机** http（localhost / 127.0.0.1）——AI 端点与
-// 通知渠道共用这一条通道，所以局域网明文地址会被拒（有意收窄，理由见该文件）。
+// https 与 http 均为任意主机、任意端口——AI 端点与通知渠道共用这一条通道，
+// 只有命中该文件 deny 段的地址（云元数据地址、本机敏感服务端口）会被拒。
 import i18n from "../../i18n";
 
 const IS_TAURI = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;

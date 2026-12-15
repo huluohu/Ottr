@@ -682,7 +682,6 @@
       "rulePattern": "正則（如 OTTR-\\d{6}）",
       "errRuleIncomplete": "規則名與正則都要填",
       "errRuleInvalid": "正則未能編譯",
-      "errRemoteHttp": "非本機端點須用 https://（明文 http 露 API key 於鏈路，且應用唯放行本機 http）",
       "defaultExecMode": "新對話之預設執行式",
       "defaultExecModeHint": "新建對話時之預設執行模式。規劃模式只產計畫、不執行任何命令；手動模式下每條命令待汝點「執行」方真行；自動模式需逐主機授權，授權後唯讀命令徑行，其餘降為待汝確認，危險命令徑自拒絕。",
       "readProbe": "AI 只讀探查（讀主機之檔與錄）",
@@ -1659,7 +1658,7 @@
     "bindingRepairPending": "尚須手動綁定憑據之主機：{{count}}。"
   },
   "outbound": {
-    "scopeDenied": "蓋為安計，已拒 {{origin}}：唯許 https 之址，或本機 http 之址（localhost / 127.0.0.1）。",
+    "scopeDenied": "已拒 {{origin}}：此址列於應用出網之攔截名單（雲端元數據之址、本機敏感服務之埠）。",
     "unreachable": "不能連至 {{target}}：{{detail}}"
   }
 }

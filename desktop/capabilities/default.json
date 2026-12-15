@@ -22,10 +22,7 @@
           "url": "https://*:*/*"
         },
         {
-          "url": "http://localhost:*/*"
-        },
-        {
-          "url": "http://127.0.0.1:*/*"
+          "url": "http://*:*/*"
         }
       ],
       "deny": [
@@ -144,7 +141,7 @@
           "url": "http://127.0.0.1:15672/*"
         }
       ],
-      "description": "AI 出网（BYOK 端点）。https 任意主机（端点由用户在设置页自配）；http 仅放行本机（Ollama/LM Studio 等本地端点）——非本机明文 http 会把 API key 裸传在链路上，且插件侧无 CORS、webview 内任意脚本都能读任意 http 地址（含云厂商元数据 169.254.169.254），故默认收窄。deny 段是纵深防御：元数据地址 + 常见本地敏感服务端口（Redis/DB/Docker 等）。非本机端点请用 https。注：IPv6 本机地址（http://[::1]:…）无法用 URLPattern 表达（hostname 词法器不吃方括号，实测编译失败），故本机端点请用 localhost / 127.0.0.1。"
+      "description": "AI 出网（BYOK 端点）。https、http 均放行任意主机、任意端口——端点由用户在设置页自配，局域网 / 自托管的明文 http 端点同样可用；IPv6 本机地址（http://[::1]:…）由通配一并放行，无需单列。插件侧请求不受 CORS 约束、webview 内任意脚本都能借这条通道发请求，故 deny 段作纵深防御：云厂商元数据地址 169.254.169.254 + 常见本地敏感服务端口（Redis/DB/Docker 等）；deny 优先于 allow。"
     },
     "opener:default",
     "opener:allow-open-path",

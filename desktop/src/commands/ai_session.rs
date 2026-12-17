@@ -33,14 +33,11 @@
 //!   * manual 档本步同样**只登记不执行**（真执行是第二步的 pending 确认流）；
 //!   * auto 档：**主机已授权 + 命令在白名单/授权类别内** → 当场执行；
 //!     其余降级为逐条确认；red 级命令**直接拒**——绝不"先跑起来"；
-//!   * 本地会话（kind=local）**一律不给执行权**（设计裁定：本地是用户自己的
-//!     机器与交互 shell，误操作代价最高且无法与用户输入隔离）——只给只读
-//!     上下文（终端输出尾）；
-//!   * 本地会话**同样不开放主机文件读取面**（读文件 / 列目录一律拒，见
-//!     [`LOCAL_READ_DENIED`]）：本地只读根曾被实现自选为「Ottr 进程用户的
-//!     整个 HOME」，等于把 `~/.ssh`、`~/.aws`、`~/.kube`、`~/.gnupg` 默认
-//!     交给外部模型，而脱敏层覆盖不到那些形态。远端家目录之外的放开（按主机
-//!     授权表）逐主机开启；
+//!   * 本地会话（kind=local）与远程**同权**（2026-12-17 用户裁定放开）：执行
+//!     走独立 shell 进程（`commands/ai_local.rs`，不落用户终端、不进 shell
+//!     历史），读取面的只读根 = 本机家目录（远程是远端家目录）。原「本地
+//!     一律不给执行权、不开放读取面」是 2026-11-04 设计稿 §2.1 里**代理替
+//!     用户定的判断**——用户从未提过这个要求；
 //!   * 执行面的 actionId 是**一次性**的（登记计划之前即消费）：同一 actionId
 //!     第二次调用即拒「already consumed」。
 //!
@@ -139,6 +136,18 @@ pub struct AiScopeTarget {
     pub host_id: Option<i64>,
 }
 
+/// 本地会话的目标机器说明（仅 kind=local 的作用域有值）：前端据此在首轮
+/// 消息里告诉模型「这是用户本机，系统与 shell 是什么」——命令提得对不对全看
+/// 这句（macOS 的 zsh 与 Windows 的 PowerShell 差得远）。
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct AiScopeLocalInfo {
+    /// `std::env::consts::OS`：`macos` / `linux` / `windows` …
+    pub os: String,
+    /// 本地终端所用 shell 的短名（`zsh` / `bash` / `powershell` / `cmd` …）。
+    pub shell: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct AiScope {
@@ -147,6 +156,17 @@ pub struct AiScope {
     pub scope_id: String,
     pub endpoint: String,
     pub username: Option<String>,
+    /// 本地会话 = 系统与 shell；SSH 会话恒 `None`。
+    pub local: Option<AiScopeLocalInfo>,
+}
+
+/// 本地作用域的目标机器说明：系统 + 本地终端所用 shell 的短名——与执行面
+/// 同一个 `pick_shell`，告诉模型的 shell 就是命令真正跑在里面的那个。
+fn local_target_info() -> AiScopeLocalInfo {
+    AiScopeLocalInfo {
+        os: std::env::consts::OS.to_string(),
+        shell: super::ai_local::shell_label(&super::local_term::pick_shell()),
+    }
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize, specta::Type)]
@@ -587,6 +607,7 @@ fn open_scope(
                 scope_id,
                 endpoint: stored.endpoint.clone(),
                 username: stored.username.clone(),
+                local: None,
             })
         }
         AiSessionKind::Local => {
@@ -628,6 +649,7 @@ fn open_scope(
                 scope_id,
                 endpoint: "local".into(),
                 username: None,
+                local: Some(local_target_info()),
             })
         }
     }
@@ -921,19 +943,15 @@ fn path_within(child: &str, dir: &str) -> bool {
     child == dir || child.starts_with(&format!("{dir}/"))
 }
 
-/// 本机（kind=local）会话**一律不开放主机文件读取面**。
+/// 本机（kind=local）会话的读取面：**与远程同口径**——只读根 = 本机家目录
+/// （远程是远端家目录），上限同值，实现在 `ai_local.rs`。
 ///
-/// 裁定（2026-11-04 修补 A1）：本地终端会话的只读面**只保留终端输出尾**
-/// （那本来就是用户自己屏幕上的东西），读文件 / 列目录**一律拒**——本地会话
-/// 的只读根曾被实现自选为「Ottr 进程用户的整个 HOME」，等于把 `~/.ssh`、
-/// `~/.aws`、`~/.kube`、`~/.gnupg` 等凭据默认交给外部模型，而脱敏层只覆盖
-/// PEM/AKIA/`password=` 等已知形态（`~/.kube/config` 的 `client-key-data`、
-/// PGP 私钥块并不覆盖）。远端家目录之外的放开（按主机授权表）是第三步的事。
-///
-/// 错误文案要能直接说清原因（前端另有 8 语本地化文案，见 i18n `ai.hostTool.
-/// localReadRejected`）。
-const LOCAL_READ_DENIED: &str =
-    "AI read rejected: local terminal sessions do not expose host file reads";
+/// 沿革（如实记录）：2026-11-04 设计稿 §2.1 把「本地不开放读取面」列为
+/// **代理替用户定的判断（可否决）**——担心的是家目录里的 `~/.ssh`、`~/.aws`
+/// 等直接交给模型。用户从未提过这个要求；2026-12-17 用户明确后裁定放开。
+/// 「逐条确认模式下不直接读本地文件」这条规则由**前端**按当前模式落实
+/// （`runHostTool`，与远程读取、「AI 只读探查」总开关是同一个落实位置；
+/// 后端无从核验「用户已点过确认」）。
 
 /// IO 之后的二次身份复核（读取面专用）：作用域若在 IO 期间被撤销/过期/
 /// 运行时被替换 → **不返回已取到的数据**（读取面同样守"撤销即失效"；
@@ -1117,11 +1135,11 @@ async fn sftp_read_file(
     })
 }
 
-/// 只读面：列目录（**仅 SSH 走 SFTP**；本地会话一律拒——见 [`LOCAL_READ_DENIED`]）。
+/// 只读面：列目录。SSH 走 SFTP（只读根 = 远端家目录）；本地走本机文件系统
+/// （只读根 = 本机家目录，沿革见上方）。
 ///
 /// 闸门顺序：锁定 → 作用域在册/未过期 → 运行时身份复核（被替换/移除即拒）
-/// → 本地面关闭（kind=local 一律拒）→ 路径规则（远端：绝对 + 无 `..`）→ IO
-/// （带超时与字节/条目上限）。
+/// → 路径规则（绝对 + 无 `..`）→ IO（带超时与条目上限）→ IO 后二次复核。
 async fn list_dir_scope(
     state: &AppState,
     vault: &Vault,
@@ -1165,12 +1183,17 @@ async fn list_dir_scope(
             recheck_scope(state, scope_id, &entry, "read")?;
             result
         }
-        // 本地会话**不开放主机文件读取面**（A1 裁定）：一律拒，零 IO。
-        AiSessionKind::Local => Err(LOCAL_READ_DENIED.to_string()),
+        // 本地：只读根 = 家目录；IO 超时在 `ai_local` 里包好。
+        AiSessionKind::Local => {
+            let root = super::ai_local::local_read_root().await?;
+            let result = super::ai_local::list_dir_within(&root, path).await;
+            recheck_scope(state, scope_id, &entry, "read")?;
+            result
+        }
     }
 }
 
-/// 只读面：读文件（**仅 SSH 走 SFTP**；本地会话一律拒——见 [`LOCAL_READ_DENIED`]）。
+/// 只读面：读文件。SSH 走 SFTP；本地走本机文件系统（口径同列目录）。
 /// 路径规则与列目录同口径（绝对路径、无 `..` 段、canonical 终判落在只读根内）。
 async fn read_file_scope(
     state: &AppState,
@@ -1211,8 +1234,13 @@ async fn read_file_scope(
             recheck_scope(state, scope_id, &entry, "read")?;
             result
         }
-        // 本地会话**不开放主机文件读取面**（A1 裁定）：一律拒，零 IO。
-        AiSessionKind::Local => Err(LOCAL_READ_DENIED.to_string()),
+        // 本地：只读根 = 家目录；IO 超时在 `ai_local` 里包好。
+        AiSessionKind::Local => {
+            let root = super::ai_local::local_read_root().await?;
+            let result = super::ai_local::read_file_within(&root, path).await;
+            recheck_scope(state, scope_id, &entry, "read")?;
+            result
+        }
     }
 }
 
@@ -1327,13 +1355,14 @@ fn claim_step_execution(
 /// 3. **作用域有效性**（在册 + 未过期）→ 拒——错误面先说作用域的问题，
 ///    不用「auto 未启用」盖住真实原因；
 /// 4. **模式判定**（auto → 拒）；
-/// 5. 本地会话无执行权 → 拒；运行时身份复核（被替换/移除 → 拒）；
+/// 5. 运行时身份复核（被替换/移除 → 拒）；
 /// 6. **一次性消费 actionId**（claim 面，与 insert 同款纪律）→ 同一 actionId
 ///    第二次调用即拒「already consumed」；
 /// 7. 登记计划步骤（只登记不执行）。
 ///
-/// 本地会话（kind=local）**一律不给执行权**（设计裁定：本地是用户自己的
-/// 机器与交互 shell，AI 在其中自动跑命令的误操作代价最高）。
+/// 本地会话（kind=local）与远程同权（2026-12-17 用户裁定放开；原「一律不给
+/// 执行权」是 2026-11-04 设计稿 §2.1 里**代理替用户定的判断**，用户从未提过
+/// 这个要求）。登记是零副作用的；真执行见 [`run_step_scope`]。
 async fn exec_scope(
     state: &AppState,
     vault: &Vault,
@@ -1367,12 +1396,6 @@ async fn exec_scope(
             return auto_exec_scope(state, vault, &entry, scope_id, action_id, command).await;
         }
     };
-    // 本地会话无执行权：只给只读上下文。
-    if entry.target.kind == AiSessionKind::Local {
-        return Err(
-            "AI exec rejected: local terminal sessions never grant AI execution rights".into(),
-        );
-    }
     // 运行时身份复核（被替换/移除 → 拒；此时仍未产生任何副作用）。
     verify_runtime(state, &entry, "exec")?;
     // **一次性消费 actionId**（登记计划之前 claim）：同一 actionId 第二次调用
@@ -1396,14 +1419,13 @@ async fn exec_scope(
 /// 直接可用；分级闸不变）。
 ///
 /// 顺序（顺序不可换）：
-/// 1. 本地会话 → 拒（本地不给 AI 执行权）；
-/// 2. 运行时身份复核 → 拒（连接被替换/移除）；
-/// 3. **命令分级**（[`classify_command`]）：
+/// 1. 运行时身份复核 → 拒（连接被替换/移除）；
+/// 2. **命令分级**（[`classify_command`]）：
 ///    * red → **直接拒绝**（不登记、不降级）；
 ///    * 只读白名单 / 写操作 → **放行**（立即执行）；
 ///    * 逃逸形态 / 未知命令 → **降级为逐条确认**
 ///      （登记成 manual 档步骤，等用户点「执行」）；
-/// 4. 放行路径：登记一条 **auto 档且后端已放行**的步骤，再走**与手动档
+/// 3. 放行路径：登记一条 **auto 档且后端已放行**的步骤，再走**与手动档
 ///    同一条**执行路径（同一套九道闸门 + 消费侧硬超时 + 64 KiB 截断）。
 async fn auto_exec_scope(
     state: &AppState,
@@ -1413,15 +1435,9 @@ async fn auto_exec_scope(
     action_id: &str,
     command: &str,
 ) -> Result<AiScopeExecOutcome, String> {
-    // 1. 本地会话无执行权。
-    if entry.target.kind == AiSessionKind::Local {
-        return Err(
-            "AI exec rejected: local terminal sessions never grant AI execution rights".into(),
-        );
-    }
-    // 2. 运行时身份复核。
+    // 1. 运行时身份复核。
     verify_runtime(state, entry, "exec")?;
-    // 3. 命令分级（red 直接拒；只读/写操作放行；逃逸/未知降级）。
+    // 2. 命令分级（red 直接拒；只读/写操作放行；逃逸/未知降级）。
     //    2026-11-29 用户裁定：主机授权表前置闸移除（原「授权 + 写类别勾选」
     //    不再存在）——写操作一律放行，分级闸（red 拒 / 逃逸降级）保持。
     let verdict = classify_command(command);
@@ -1446,10 +1462,10 @@ async fn auto_exec_scope(
     };
     // 一次性消费 actionId（登记之前 claim——同款纪律）。
     state.ai_scopes.claim_action(entry, action_id)?;
-    // 5. **后端护栏**（步数 / 单轮总时长）：护栏写在「前端数一下」等于没有
+    // 3. **后端护栏**（步数 / 单轮总时长）：护栏写在「前端数一下」等于没有
     //    护栏——前端那份只是提前止损，后端才是最后一道闸。
     check_auto_guardrails(entry, vault)?;
-    // 6. 放行：登记成 auto 档（后端已放行）→ 走同一条执行路径。
+    // 4. 放行：登记成 auto 档（后端已放行）→ 走同一条执行路径。
     let step_id = register_plan_step(
         entry,
         action_id,
@@ -1530,10 +1546,9 @@ fn exec_timeout(vault: &Vault) -> Duration {
 /// 4. 源步骤必须已登记（否则拒——不接受前端传来的任意命令）；
 /// 5. 源步骤必须登记在 **plan 档**（manual 档无需升级；auto 档不存在）；
 /// 6. 新 actionId 与原 actionId 不同；
-/// 7. 本地会话 → 拒（不给执行权）；
-/// 8. 运行时身份复核（连接被替换/移除 → 拒，此时零副作用）；
-/// 9. 命令原文静态校验（登记簿里的原文——与 insert 面同口径）；
-/// 10. **一次性消费新 actionId**（await 前的同步动作）→ 再登记新步骤。
+/// 7. 运行时身份复核（连接被替换/移除 → 拒，此时零副作用）；
+/// 8. 命令原文静态校验（登记簿里的原文——与 insert 面同口径）；
+/// 9. **一次性消费新 actionId**（await 前的同步动作）→ 再登记新步骤。
 ///
 /// 拒绝路径**一律零副作用**（不开通道、不执行、不改原步骤）。
 async fn upgrade_step_scope(
@@ -1552,19 +1567,12 @@ async fn upgrade_step_scope(
     }
     // 3. 作用域在册 + 未过期（撤销/过期一律按不存在拒绝）。
     let entry = state.ai_scopes.valid(scope_id)?;
-    // 4. 本地会话无执行权（与登记面 / 执行面同款裁定；本地作用域**不可能**
-    //    有登记步骤——登记面已拒——这道是防御性双保险，且让错误面更准）。
-    if entry.target.kind == AiSessionKind::Local {
-        return Err(
-            "AI upgrade rejected: local terminal sessions never grant AI execution rights".into(),
-        );
-    }
-    // 5. 源步骤必须已登记（本函数**不接受**前端传来的命令——命令原文只从
+    // 4. 源步骤必须已登记（本函数**不接受**前端传来的命令——命令原文只从
     //    登记簿里取）。
     let source = find_plan_step(&entry, step_id).ok_or_else(|| {
         format!("AI upgrade rejected: step {step_id} is not registered in this scope")
     })?;
-    // 6. 源步骤必须登记在 plan 档（manual 档本来就能执行，无需升级）。
+    // 5. 源步骤必须登记在 plan 档（manual 档本来就能执行，无需升级）。
     match source.mode {
         AiExecMode::Plan => {}
         AiExecMode::Manual => {
@@ -1583,17 +1591,17 @@ async fn upgrade_step_scope(
             );
         }
     }
-    // 7. 新 actionId 必须与原 id 不同（复用原 id = 原地改档位的绕行口）。
+    // 6. 新 actionId 必须与原 id 不同（复用原 id = 原地改档位的绕行口）。
     if action_id == source.action_id {
         return Err(
             "AI upgrade rejected: actionId must differ from the registered step's actionId".into(),
         );
     }
-    // 8. 运行时身份复核（连接被替换/移除 → 拒；此时零副作用）。
+    // 7. 运行时身份复核（连接被替换/移除 → 拒；此时零副作用）。
     verify_runtime(state, &entry, "upgrade")?;
-    // 9. 命令静态校验（**登记簿里的原文**——与 insert 面同口径）。
+    // 8. 命令静态校验（**登记簿里的原文**——与 insert 面同口径）。
     validate_single_line_text(&source.command, "upgrade")?;
-    // 10. 一次性消费新 actionId（await 前的同步动作）→ 再登记新步骤。
+    // 9. 一次性消费新 actionId（await 前的同步动作）→ 再登记新步骤。
     //     「同一个 actionId 第二次升级即拒」（作用域动作账本）。
     state.ai_scopes.claim_action(&entry, action_id)?;
     let step_id = register_plan_step(
@@ -1626,18 +1634,19 @@ async fn upgrade_step_scope(
 /// 4. **档位判定**（按登记时落账的档位）：manual 才继续；plan 档登记的步骤
 ///    即拒（「plan 模式不执行」）；auto 档仅放行**后端已判定**的那条
 ///    （`auto_approved`），其余拒；
-/// 5. **本地会话** → 拒（无执行权）；
-/// 6. **运行时身份复核**（连接被替换/移除 → 拒，此时零副作用）；
-/// 7. **一次性 claim**（await 前的同步动作：步骤未被领走 + actionId 一致）；
-/// 8. **从作用域捕获的 `ssh` 句柄**开 exec 通道执行（**绝不按 hostId 或表
-///    另找连接**）；
-/// 9. **消费侧硬超时**（[`AI_SCOPE_EXEC_TIMEOUT`]）：超时 → **显式关闭
-///    channel**（`exec_with_timeout` 内做）→ 结果按「超时」文案回灌模型；
-/// 10. **输出上限** 64 KiB（stdout / stderr 各自）→ 截断 + `truncated`。
+/// 5. **运行时身份复核**（连接被替换/移除 → 拒，此时零副作用）；
+/// 6. **一次性 claim**（await 前的同步动作：步骤未被领走 + actionId 一致）；
+/// 7. **执行**（按会话类型分派，命令一律不落用户终端）：SSH → 从作用域
+///    捕获的 `ssh` 句柄开 exec 通道（**绝不按 hostId 或表另找连接**）；
+///    本地 → 独立 shell 进程（`ai_local::exec_with_timeout`）；
+/// 8. **消费侧硬超时**（[`AI_SCOPE_EXEC_TIMEOUT`]）：超时 → **显式收尾**
+///    （SSH 关 channel、本地杀整组进程，各在 `exec_with_timeout` 内做）
+///    → 结果按「超时」文案回灌模型；
+/// 9. **输出上限** 64 KiB（stdout / stderr 各自）→ 截断 + `truncated`。
 ///
 /// 拒绝路径**一律零副作用**（不开通道、不消费步骤）：作用域撤销/过期/
-/// 被替换、库锁定、档位不对、本地会话、运行时失配、未登记的 stepId、
-/// actionId 不符——都只是拒。
+/// 被替换、库锁定、档位不对、运行时失配、未登记的 stepId、actionId 不符
+/// ——都只是拒。
 async fn run_step_scope(
     state: &AppState,
     vault: &Vault,
@@ -1680,22 +1689,16 @@ async fn run_step_scope(
             }
         }
     }
-    // 5. 本地会话无执行权（本地是用户自己的机器与交互 shell）。
-    if entry.target.kind == AiSessionKind::Local {
-        return Err(
-            "AI run rejected: local terminal sessions never grant AI execution rights".into(),
-        );
-    }
-    // 5b. **自动档产出的步骤：执行前复核**（登记时的判定是**快照**——
+    // 4b. **自动档产出的步骤：执行前复核**（登记时的判定是**快照**——
     // 登记之后用户可能撤销了主机授权、收紧了写类别勾选）。
     if let Some(verdict) = &step.auto_verdict {
         reverify_auto_verdict(vault, &entry, &step.command, verdict)?;
     }
     // 命令静态校验（登记簿里的原文——与 insert 面同口径）。
     validate_single_line_text(&step.command, "run")?;
-    // 6. 运行时身份复核（连接被替换/移除 → 拒；此时零副作用）。
+    // 5. 运行时身份复核（连接被替换/移除 → 拒；此时零副作用）。
     verify_runtime(state, &entry, "run")?;
-    // 7. 一次性 claim（await 前的同步动作）：未登记 / actionId 不符 / 已消费
+    // 6. 一次性 claim（await 前的同步动作）：未登记 / actionId 不符 / 已消费
     //    → 拒。**闸门没过就不消费**（前 6 道判定失败时步骤仍可被合法调用
     //    执行）；claim 一旦落账即消费（后续 exec 失败也不回滚——fail-closed：
     //    命令已发出或已被中止，重放不是安全动作）。
@@ -1705,20 +1708,29 @@ async fn run_step_scope(
     if !Arc::ptr_eq(&live, &entry) {
         return Err("AI run rejected: scope revoked or expired".into());
     }
-    // 8. 从作用域捕获的 ssh 句柄开 exec 通道执行（不落用户终端、不进 shell
-    //    历史、不与用户输入抢行缓冲）。
-    let session = entry
-        .ssh
-        .as_ref()
-        .ok_or_else(|| "AI run rejected: scope has no SSH runtime".to_string())?;
-    // 9. 消费侧硬超时：超时由 `exec_with_timeout` **显式关闭通道**后返回
-    //    （不留悬挂远端 shell）——**不在这一层再包一层 timeout**（外层超时
-    //    会 drop future = 通道悬空，正是本步要修的缺陷）。
-    let outcome = session
-        .exec_with_timeout(&claimed.command, timeout)
-        .await
-        .map_err(|e| format!("AI run failed: {e}"))?;
-    // 10. 输出上限 64 KiB（stdout / stderr 各自）→ 截断 + 标记。
+    // 7. 执行（不落用户终端、不进 shell 历史、不与用户输入抢行缓冲）：SSH
+    //    从作用域捕获的句柄开 exec 通道（绝不按 hostId 或表另找连接）；本地
+    //    另起独立 shell 进程（与远程同权，2026-12-17 用户裁定放开）。
+    // 8. 消费侧硬超时：SSH 超时由 `exec_with_timeout` **显式关闭通道**后返回
+    //    （不留悬挂远端 shell）；本地由 `ai_local` 杀整组进程——**不在这一层
+    //    再包一层 timeout**（外层超时会 drop future = 通道 / 进程悬空，正是
+    //    本步要修的缺陷）。
+    let outcome = match entry.target.kind {
+        AiSessionKind::Ssh => {
+            let session = entry
+                .ssh
+                .as_ref()
+                .ok_or_else(|| "AI run rejected: scope has no SSH runtime".to_string())?;
+            session
+                .exec_with_timeout(&claimed.command, timeout)
+                .await
+                .map_err(|e| format!("AI run failed: {e}"))?
+        }
+        AiSessionKind::Local => super::ai_local::exec_with_timeout(&claimed.command, timeout)
+            .await
+            .map_err(|e| format!("AI run failed: {e}"))?,
+    };
+    // 9. 输出上限 64 KiB（stdout / stderr 各自）→ 截断 + 标记。
     let (stdout, stdout_truncated) = cap_exec_output(&outcome.stdout);
     let (stderr, stderr_truncated) = cap_exec_output(&outcome.stderr);
     let truncated = stdout_truncated || stderr_truncated;
@@ -1786,12 +1798,6 @@ fn reverify_auto_verdict(
     command: &str,
     verdict: &AutoVerdict,
 ) -> Result<(), String> {
-    // 本地会话无执行权（登记面已拒，此处兜底）。
-    if entry.target.kind == AiSessionKind::Local {
-        return Err(
-            "AI run rejected: local terminal sessions never grant AI execution rights".into(),
-        );
-    }
     let now = classify_command(command);
     if matches!(now.class, AiCommandClass::Red) {
         return Err(format!(
@@ -1931,7 +1937,7 @@ pub(crate) async fn ai_scope_read_file(
 ///   才调 [`ai_scope_run_step`]。
 /// * `auto`：主机已授权 + 命令分级放行时才执行（第三步已实现）。
 ///
-/// 本地会话（kind=local）一律拒——本地不给 AI 执行权。
+/// 本地会话（kind=local）与远程同权（2026-12-17 用户裁定放开）。
 #[tauri::command]
 pub(crate) async fn ai_scope_exec(
     state: State<'_, AppState>,
@@ -1953,7 +1959,7 @@ pub(crate) async fn ai_scope_exec(
 ///   `actionId` 必须与登记时那条一致——**不接受前端传来的任意命令**。
 /// * 执行走**独立 exec 通道**（不落用户终端、不进 shell 历史），消费侧硬超时
 ///   30s（超时 → 显式关闭通道 → 结果按「超时」文案回灌）。
-/// * 本地会话（kind=local）一律拒——本地不给 AI 执行权。
+/// * 本地会话与远程同权：执行走独立 shell 进程（2026-12-17 用户裁定放开）。
 #[tauri::command]
 pub(crate) async fn ai_scope_run_step(
     state: State<'_, AppState>,
@@ -3005,50 +3011,82 @@ mod tests {
         );
     }
 
-    /// 本地会话**不给执行权**：plan 档同样拒（连登记都不登记）。
+    /// 本地会话与远程同权（2026-12-17 用户裁定放开；原「本地不给执行权」是
+    /// 2026-11-04 设计稿 §2.1 里代理替用户定的判断，用户从未提过这个要求）：
+    /// plan / manual 档照常登记步骤——登记是零副作用的，**不碰用户终端**。
     #[tokio::test]
-    async fn local_sessions_never_grant_execution_rights() {
+    async fn local_sessions_register_steps_like_ssh() {
         let f = Fixture::new();
         let bytes = f.local("local-a");
         let scope = f.open(f.target("local-a", AiSessionKind::Local, None));
-        for mode in [AiExecMode::Plan, AiExecMode::Manual, AiExecMode::Auto] {
-            let err = f.exec(&scope, "local", "pwd", mode).await.unwrap_err();
-            assert!(err.starts_with("AI exec rejected"), "{err}");
+        for (i, mode) in [AiExecMode::Plan, AiExecMode::Manual]
+            .into_iter()
+            .enumerate()
+        {
+            let out = f
+                .exec(&scope, &format!("local-{i}"), "pwd", mode)
+                .await
+                .unwrap();
+            assert!(out.planned && !out.executed, "{mode:?}");
+            assert!(out.result.is_none(), "{mode:?}");
         }
         assert!(bytes.lock().unwrap().is_empty());
     }
 
-    /// 本地会话**不开放主机文件读取面**（2026-11-04 修补 A1）：读文件 / 列
-    /// 目录一律拒，且**零文件读取副作用**（内容一个字节都不回）。
-    ///
-    /// 为什么必须关：本地只读根曾被实现自选为「Ottr 进程用户的整个 HOME」，
-    /// 等于把 `~/.ssh`、`~/.aws`、`~/.kube/config`、`~/.gnupg` 默认交给外部
-    /// 模型，而脱敏层覆盖不到那些形态（client-key-data / PGP 私钥块）。
+    /// 开立本地作用域时回报「本机是什么机器」（系统 + shell）——前端据此告诉
+    /// 模型该提哪种命令（macOS 的 zsh 与 Windows 的 PowerShell 差得远）。SSH
+    /// 作用域恒为 None。
     #[tokio::test]
-    async fn local_sessions_never_expose_host_file_reads() {
+    async fn local_scope_reports_os_and_shell() {
         let f = Fixture::new();
         f.local("local-a");
         let scope = f.open(f.target("local-a", AiSessionKind::Local, None));
-        // 造一份「就在本机、路径合法、内容敏感」的文件——它必须读不出来。
-        let root = tempfile::tempdir().unwrap();
-        std::fs::write(root.path().join("secret.txt"), b"top-secret-token").unwrap();
-        let file_path = root.path().join("secret.txt").to_str().unwrap().to_string();
-        let dir_path = root.path().to_str().unwrap().to_string();
+        let local = scope.local.as_ref().expect("local scope carries os/shell");
+        assert_eq!(local.os, std::env::consts::OS);
+        assert!(!local.shell.is_empty());
 
-        let err = read_file_scope(&f.state, &f.vault, &scope.scope_id, &file_path)
-            .await
-            .unwrap_err();
-        assert!(err.contains("local terminal sessions"), "{err}");
+        let ssh = f.ssh(Some(42), "user").await;
+        let scope = f.open(f.target(&ssh.id, AiSessionKind::Ssh, Some(42)));
+        assert!(scope.local.is_none());
+    }
+
+    /// 本地会话的读取面与远程同口径：只读根 = 本机家目录。家目录外的路径照拒
+    ///（拒因是「越界」）；家目录本身列得到。**不往用户家目录里写任何东西**——
+    /// 正向读文件由独立测试二进制 `tests/ai_local_exec.rs` 用临时目录覆盖。
+    #[tokio::test]
+    async fn local_sessions_read_within_home_only() {
+        let f = Fixture::new();
+        f.local("local-a");
+        let scope = f.open(f.target("local-a", AiSessionKind::Local, None));
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::write(outside.path().join("secret.txt"), b"top-secret-token").unwrap();
+
+        let err = read_file_scope(
+            &f.state,
+            &f.vault,
+            &scope.scope_id,
+            &outside.path().join("secret.txt").to_string_lossy(),
+        )
+        .await
+        .unwrap_err();
+        assert!(err.contains("outside the scope read root"), "{err}");
         assert!(!err.contains("top-secret-token"), "{err}");
-        let err = list_dir_scope(&f.state, &f.vault, &scope.scope_id, &dir_path)
+        let err = list_dir_scope(
+            &f.state,
+            &f.vault,
+            &scope.scope_id,
+            &outside.path().to_string_lossy(),
+        )
+        .await
+        .unwrap_err();
+        assert!(err.contains("outside the scope read root"), "{err}");
+
+        let home = crate::commands::ai_local::home_dir().unwrap();
+        let listing = list_dir_scope(&f.state, &f.vault, &scope.scope_id, &home.to_string_lossy())
             .await
-            .unwrap_err();
-        assert!(err.contains("local terminal sessions"), "{err}");
-        assert!(!err.contains("secret.txt"), "{err}");
-        // 零读取副作用：文件内容与条目名都没进过返回值（上面两处断言已覆盖
-        // 「回包不含内容」；这里再钉一次「拒绝发生在任何 IO 之前」——路径
-        // 合法也照样拒，说明不是路径规则挡下的）。
-        assert!(LOCAL_READ_DENIED.contains("local terminal sessions"));
+            .unwrap();
+        let canonical = std::fs::canonicalize(&home).unwrap();
+        assert_eq!(listing.path, canonical.to_string_lossy());
     }
 
     /// 远端路径规则（静态面先于任何 IO）：相对路径 / `..` 段 / NUL 一律拒。
@@ -3263,17 +3301,29 @@ mod tests {
         );
     }
 
-    /// **本地会话 → 拒绝**（本地不给 AI 执行权；自动档也不例外）。
+    /// **本地会话与远程同权**：自动档常规命令当场执行（输出回带），红档照拦
+    ///（零执行）；全程不碰用户终端。
     #[tokio::test]
-    async fn auto_mode_rejects_local_sessions() {
+    async fn auto_mode_executes_local_and_still_rejects_red() {
         let f = Fixture::new();
         let local = f.local("local-1");
         let scope = f.open(f.target("local-1", AiSessionKind::Local, None));
+        let out = f
+            .exec(&scope, "action-1", "echo local-auto", AiExecMode::Auto)
+            .await
+            .unwrap();
+        assert!(out.executed && !out.planned, "{out:?}");
+        let result = out.result.expect("auto mode returns the run result");
+        assert_eq!(result.exit_code, Some(0), "{result:?}");
+        assert!(result.stdout.contains("local-auto"), "{:?}", result.stdout);
         let err = f
-            .exec(&scope, "action-1", "ls", AiExecMode::Auto)
+            .exec(&scope, "action-2", "rm -rf /", AiExecMode::Auto)
             .await
             .unwrap_err();
-        assert!(err.contains("local terminal"), "{err}");
+        assert!(
+            err.contains("blocked by the auto-mode safety rules"),
+            "{err}"
+        );
         assert!(local.lock().unwrap().is_empty());
     }
 
@@ -3576,24 +3626,35 @@ mod tests {
         assert!(ssh.execs.lock().unwrap().is_empty());
     }
 
-    /// 本地会话**不给执行权**：执行面一律拒。
+    /// 本地会话的 manual 步骤可执行（与远程同权）：命令在**独立进程**里跑，
+    /// 用户终端的写入端零字节。
     #[tokio::test]
-    async fn local_sessions_never_grant_run_step_rights() {
+    async fn local_manual_step_runs_without_touching_the_terminal() {
         let f = Fixture::new();
         let bytes = f.local("local-a");
         let scope = f.open(f.target("local-a", AiSessionKind::Local, None));
-        // 本地会话连登记都拒 → 没有可执行的步骤。
-        let err = f
-            .exec(&scope, "action-1", "pwd", AiExecMode::Manual)
+        let registered = f
+            .exec(&scope, "action-1", "echo local-manual", AiExecMode::Manual)
             .await
-            .unwrap_err();
-        assert!(err.starts_with("AI exec rejected"), "{err}");
-        // 即便拿到一个未登记的 stepId，也是「未登记」拒绝，绝不执行。
-        let err = f
-            .run_step(&scope, "ai-step-x", "action-1", Duration::from_secs(5))
+            .unwrap();
+        assert!(registered.planned && !registered.executed);
+
+        let result = f
+            .run_step(
+                &scope,
+                &registered.step_id,
+                "action-1",
+                Duration::from_secs(20),
+            )
             .await
-            .unwrap_err();
-        assert!(err.starts_with("AI run rejected"), "{err}");
+            .unwrap();
+        assert!(result.executed);
+        assert_eq!(result.exit_code, Some(0), "{result:?}");
+        assert!(
+            result.stdout.contains("local-manual"),
+            "{:?}",
+            result.stdout
+        );
         assert!(bytes.lock().unwrap().is_empty());
     }
 
@@ -3870,10 +3931,10 @@ mod tests {
         );
     }
 
-    /// 升级面的其它闸门：未登记的 stepId / manual 档步骤 / 本地会话 /
-    /// 锁库 → 一律拒，且**零执行**。
+    /// 升级面的其它闸门：未登记的 stepId / manual 档步骤 / 锁库 → 一律拒，
+    /// 且**零执行**；本地会话的 plan 步骤则与远程一样可以升档。
     #[tokio::test]
-    async fn upgrade_rejects_unknown_step_manual_step_local_and_locked() {
+    async fn upgrade_rejects_unknown_step_manual_step_and_locked() {
         let f = Fixture::new();
         let ssh = f.ssh(Some(42), "user").await;
         let scope = f.open(f.target(&ssh.id, AiSessionKind::Ssh, Some(42)));
@@ -3897,15 +3958,18 @@ mod tests {
             .await
             .unwrap_err();
         assert!(err.contains("already registered in manual mode"), "{err}");
-        // 本地会话 → 拒（不给执行权）。
+        // 本地会话的 plan 步骤可以升档（与远程同权）；升档只登记、零执行。
         let bytes = f.local("local-a");
         let local_scope = f.open(f.target("local-a", AiSessionKind::Local, None));
-        let err = f
-            .upgrade_step(&local_scope, &registered.step_id, "action-z")
+        let local_plan = f
+            .exec(&local_scope, "action-local", "echo hi", AiExecMode::Plan)
             .await
-            .unwrap_err();
-        assert!(err.contains("local terminal sessions"), "{err}");
-        assert!(bytes.lock().unwrap().is_empty()); // 锁库 → 拒。
+            .unwrap();
+        f.upgrade_step(&local_scope, &local_plan.step_id, "action-local-2")
+            .await
+            .unwrap();
+        assert!(bytes.lock().unwrap().is_empty());
+        // 锁库 → 拒。
         let f2 = Fixture::password();
         let ssh2 = f2.ssh(Some(42), "user").await;
         let scope2 = f2.open(f2.target(&ssh2.id, AiSessionKind::Ssh, Some(42)));

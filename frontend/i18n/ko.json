@@ -517,6 +517,11 @@
       "iac-destroy": "배포된 클라우드 리소스 제거 (terraform destroy 등)",
       "storage-destroy": "스토리지 풀 / 파티션 테이블 삭제",
       "system-file-clobber": "중요 시스템 파일 덮어쓰기 (passwd / fstab 등)",
+      "windows-delete-root": "드라이브 루트 / 시스템 디렉터리 / 홈 디렉터리 / 레지스트리 루트의 재귀 삭제 (Windows)",
+      "windows-disk-wipe": "디스크 포맷 / 초기화 (Windows)",
+      "windows-host-crash": "종료 / 재부팅 / 부팅 구성 훼손 (Windows)",
+      "windows-data-destroy": "복원 지점 / 컴퓨터 단위 레지스트리 / WSL 배포판 삭제 또는 드라이브 전체 권한 개방 (Windows)",
+      "macos-disk-wipe": "디스크 지우기 / 재파티션 또는 Time Machine 백업 삭제 (macOS)",
       "find-mass-delete": "시스템 디렉터리 내 파일 대량 삭제 (find -delete)"
     },
     "menuExplain": "설명",

@@ -467,6 +467,178 @@ export function matchRmProtectedTarget(cmd: string): string | null {
 }
 
 /**
+ * Windows 的删除类命令（PowerShell 的 Remove-Item、它的别名、cmd 的内建），不分
+ * 大小写。值 = 递归旗标是否还认 cmd 风格（`/s`）。
+ */
+const WIN_DELETE_NAMES: ReadonlyMap<string, boolean> = new Map([
+  ["remove-item", false],
+  ["rm", false],
+  ["ri", false],
+  ["rmdir", true],
+  ["rd", true],
+  ["del", true],
+  ["erase", true],
+]);
+
+/** Windows 的递归旗标：`-r`、`-rec` … `-recurse`（PowerShell 参数可缩写）；cmd 风格另有 `/s`。 */
+function isWinRecursiveFlag(tok: string, cmdStyle: boolean): boolean {
+  const t = tok.toLowerCase();
+  if (cmdStyle && t === "/s") return true;
+  const m = /^-([a-z]+)$/.exec(t);
+  return m !== null && "recurse".startsWith(m[1]);
+}
+
+/** Windows 系统环境变量 → 对应的位置（归一成路径形态后再判）。 */
+const WIN_ENV_ROOTS: ReadonlyMap<string, string> = new Map([
+  ["systemdrive", "c:"],
+  ["homedrive", "c:"],
+  ["systemroot", "\\windows"],
+  ["windir", "\\windows"],
+  ["userprofile", "\\users\\me"],
+  ["homepath", "\\users\\me"],
+  ["programfiles", "\\program files"],
+  ["programfiles(x86)", "\\program files (x86)"],
+  ["programdata", "\\programdata"],
+]);
+
+/** 盘符之外的系统目录（带不带盘符前缀都算）。 */
+const WIN_SYSTEM_DIRS: ReadonlySet<string> = new Set([
+  "users", "windows", "program files", "program files (x86)", "programdata", "boot", "recovery",
+]);
+
+/**
+ * Windows 路径归一：小写、`/` → `\`、系统环境变量根换成路径（`%SystemDrive%\Windows`
+ * → `c:\windows`）、`.` / `..` 段折叠。非系统的变量（`$env:TEMP`、`$dir`）原样保留
+ * ——它们打头的路径不是受保护位置。
+ */
+function normalizeWinTarget(rawTok: string): string {
+  let t = unquote(rawTok).toLowerCase().replace(/\//g, "\\");
+  const envVar = /^\$(?:\{env:|env:)([a-z_()]+)\}?/.exec(t) ?? /^%([a-z_()]+)%/.exec(t);
+  if (envVar) {
+    const root = WIN_ENV_ROOTS.get(envVar[1]);
+    if (root !== undefined) t = root + "\\" + t.slice(envVar[0].length);
+  }
+  const drive = /^[a-z]:/.exec(t)?.[0] ?? "";
+  const absolute = drive !== "" || t.startsWith("\\");
+  const out: string[] = [];
+  let lead = 0;
+  for (const part of t.slice(drive.length).split("\\")) {
+    if (part === "" || part === ".") continue;
+    if (part === "..") {
+      if (out.length > 0) out.pop();
+      else if (!absolute) lead++;
+      continue;
+    }
+    out.push(part);
+  }
+  const leadPart = lead ? "..\\".repeat(lead).slice(0, -1) : "";
+  const body = `${leadPart}${lead && out.length ? "\\" : ""}${out.join("\\")}`;
+  return drive + (absolute ? "\\" : "") + body;
+}
+
+/** 去掉盘符与打头反斜杠之后的目录路径是不是系统目录本体（`\Users\<用户>` 算某个人的家目录）。 */
+function isProtectedWinSystemPath(base: string): boolean {
+  const cut = base.indexOf("\\");
+  const first = cut < 0 ? base : base.slice(0, cut);
+  const rest = cut < 0 ? "" : base.slice(cut + 1);
+  if (!WIN_SYSTEM_DIRS.has(first)) return false;
+  if (rest === "") return true;
+  return first === "users" && !rest.includes("\\");
+}
+
+/**
+ * Windows 的**受保护删除目标**（与后端 `is_protected_win_target` 同义）：
+ *  * 任一盘符根及其全部内容（`C:\`、`C:`、`C:\*`、`\`）、系统环境变量根；
+ *  * 当前目录 / 上级目录 / 通配（AI 的命令从家目录开始，`.` 与 `*` 就是家目录的
+ *    全部内容）；
+ *  * 用户家目录本体（`~`、`~\*`；`~\Documents\proj` 这类其下的路径不在此列）；
+ *  * 系统目录本体（`\Users`、`\Windows`、`\Program Files`、`\ProgramData`、`\Boot`、
+ *    `\Recovery`，带或不带盘符）与 `\Users\<用户>`——其下的具体路径不在此列，
+ *    但 `..` / `.` 段先折叠再判；brace / 通配展开的固定前缀落在系统目录也算；
+ *  * 注册表：机器级配置（HKLM / HKCR / HKU）整体，以及各根键本体。
+ */
+export function isProtectedWinTarget(rawTok: string): boolean {
+  const t = normalizeWinTarget(rawTok);
+  // 盘符根（`c:`、`c:\`、`c:\*`）与根相对的根（`\`、`\*`）
+  if (/^[a-z]:$/.test(t) || /^(?:[a-z]:)?\\(?:\*|\*\*)?$/.test(t)) return true;
+  // 当前目录 / 上级目录 / 通配（`.` 归一后是空串）
+  if (t === "" || /^(\*|\*\*|\.{1,2})(\\(\*|\*\*)?)?$/.test(t)) return true;
+  if (/^~\\?(\*|\*\*)?$/.test(t)) return true;
+  if (/^hk(?:lm|cr|u)(?::|\\)/.test(t) || /^hk(?:lm|cu|cr|u|cc):?\\?$/.test(t)) return true;
+  const base = t
+    .replace(/^[a-z]:/, "")
+    .replace(/\\(?:\*|\*\*)$/, "")
+    .replace(/^\\/, "");
+  if (isProtectedWinSystemPath(base)) return true;
+  // 通配 / brace 展开：固定前缀落在系统目录（`C:\Windows\{…}`），或盘符根下的
+  // 末段前缀能匹配到系统目录名（`C:\Windows*`、`C:\Win*`）——都会删到系统目录
+  // 本体。项目里的普通通配（`C:\proj\win*`）不在此列。
+  const expand = base.search(/[{*]/);
+  if (expand < 0) return false;
+  const head = base.slice(0, expand);
+  const cut = head.lastIndexOf("\\");
+  const dir = cut < 0 ? "" : head.slice(0, cut);
+  const partial = cut < 0 ? head : head.slice(cut + 1);
+  if (isProtectedWinSystemPath(dir)) return true;
+  const driveRooted = /^[a-z]:/.test(t);
+  return (
+    dir === "" &&
+    driveRooted &&
+    (partial === "" || [...WIN_SYSTEM_DIRS].some((d) => d.startsWith(partial)))
+  );
+}
+
+/**
+ * Windows 删除类命令删**受保护目标**（windows-delete-root，与后端
+ * `match_windows_delete_root` 同义）。按 token 判，口径与 [`matchRmProtectedTarget`]
+ * 一致：命中删除命令后一次性收集递归旗标与操作数。
+ *  * 递归 = `-r` … `-recurse`，或 cmd 风格命令的 `/s`；
+ *  * 没给目标（由管道喂入，如 `Get-ChildItem C:\ | Remove-Item -Recurse`）且递归
+ *    → 目标静态不可知，命中；
+ *  * `-Filter` / `-Include` / `-Exclude` 的值是筛选条件，不算目标。
+ */
+export function matchWindowsDeleteRoot(cmd: string): string | null {
+  for (const segment of cmd.split(SEGMENT_SPLIT)) {
+    const tokens = tokensOf(segment);
+    let cmdStyle: boolean | null = null;
+    let recursive = false;
+    let skipNext = false;
+    const operands: string[] = [];
+    for (const rawTok of tokens) {
+      const tok = rawTok.toLowerCase();
+      if (cmdStyle === null) {
+        const style = WIN_DELETE_NAMES.get(cmdName(tok));
+        if (style !== undefined) cmdStyle = style;
+        continue;
+      }
+      if (skipNext) {
+        skipNext = false;
+        continue;
+      }
+      if (isWinRecursiveFlag(tok, cmdStyle)) {
+        recursive = true;
+        continue;
+      }
+      if (tok.startsWith("-")) {
+        if (/^-(?:filter|include|exclude)$/.test(tok)) skipNext = true;
+        continue;
+      }
+      // cmd 风格命令的旗标（`/s` `/q` `/f`）；PowerShell 风格的 `rm` 之后 `/…` 是操作数
+      if (cmdStyle && /^\/[a-z]+\??$/.test(tok)) continue;
+      operands.push(rawTok);
+    }
+    if (
+      cmdStyle !== null &&
+      recursive &&
+      (operands.length === 0 || operands.some(isProtectedWinTarget))
+    ) {
+      return segment.trim().slice(0, 80);
+    }
+  }
+  return null;
+}
+
+/**
  * rm 递归+强制组合的 token 序列判定（fix 1/5 I-2；2026-12-06 起为 **yellow**）：
  * 合并旗标（-rf/-fr/-Rf）与**分离旗标**（`rm -r -f`、`rm --recursive --force`）
  * 同判——正则无法表达「旗标分散在多个 token」，按段切分后扫描 token：
@@ -647,6 +819,13 @@ export const DANGER_RULES: readonly DangerRule[] = [
     // 按 token 判「递归删除受保护目标」（系统目录 / 用户主目录 / 通配根）
     match: matchRmProtectedTarget,
   },
+  {
+    kind: "windows-delete-root",
+    level: "red",
+    // Windows 删除类命令按 token 判「递归删除受保护目标」（盘符根 / 系统目录 /
+    // 用户主目录 / 注册表根）——本地会话开放自动执行后，这是 Windows 机器上的闸门
+    match: matchWindowsDeleteRoot,
+  },
   { kind: "find-mass-delete", level: "red", match: matchFindMassDelete },
   { kind: "git-discard-all", level: "red", match: matchGitDiscardAll },
   { kind: "disk-write", level: "red", re: rx(String.raw`(?:^|[^A-Za-z0-9_])(dd\s+[^\n]*of=/dev/|mkfs(\.[A-Za-z0-9_]+)?\s|cp\s+/dev/(?:zero|urandom|random)\s+/dev/(?:sd|hd|nvme|vd|disk|mmcblk))`) },
@@ -679,6 +858,13 @@ export const DANGER_RULES: readonly DangerRule[] = [
   // 重定向直写块设备（> 覆盖写 /dev/sdX 等，与 dd of= 同级灾难）
   { kind: "device-redirect", level: "red", re: rx(String.raw`>>?\s*/dev/(?:sd|hd|nvme|vd|disk|mapper)`) },
   { kind: "disk-erase", level: "red", re: rx(String.raw`(?:^|[^A-Za-z0-9_])(shred|wipefs|blkdiscard)(?:[^A-Za-z0-9_]|$)`) },
+  // --- Windows / macOS：本地会话开放自动执行后的同族灾难面 ---------------------
+  // 清盘：Windows 的存储 cmdlet 与 diskpart（任何脚本都可能清盘，出现即拦）、
+  // `cipher /w`（擦除空闲空间）、cmd 的 `format X:`（`cargo fmt` / `dotnet format`
+  // / `git format-patch` 不带盘符，不命中）；macOS 的 diskutil 擦除 / 分支族与
+  // `tmutil delete`（删 Time Machine 备份）。
+  { kind: "windows-disk-wipe", level: "red", at: "command", re: rx(String.raw`^(?:format-volume|clear-disk|clear-volume|initialize-disk|remove-partition|diskpart)(?:[^A-Za-z0-9_-]|$)|^cipher\s+/w(?:[^A-Za-z0-9_]|$)|^format\s+[A-Za-z]:(?:[^A-Za-z0-9_]|$)`) },
+  { kind: "macos-disk-wipe", level: "red", at: "command", re: rx(String.raw`^diskutil\s+(?:erase|zero|random|secure|partition|split|merge|removepartition)[A-Za-z]*(?:[^A-Za-z0-9_]|$)|^tmutil\s+delete(?:[^A-Za-z0-9_]|$)`) },
   // --- 主机断线 / 趴下 -------------------------------------------------------
   // 以下各族只认命令位置（`at: "command"`）：去掉包装前缀之后、每条命令的开头。
   // 命令路径前缀（`/sbin/reboot`、`/usr/sbin/ip`）各带一份；词尾边界排除 `.`、`/`、`-`
@@ -723,7 +909,18 @@ export const DANGER_RULES: readonly DangerRule[] = [
     at: "command",
     re: rx(String.raw`^` + EXE + String.raw`killall5(?:[^A-Za-z0-9_]|$)`),
   },
+  // Windows：关机 / 重启的 cmdlet（`shutdown` 已在 service-stop）；破坏启动配置
+  {
+    kind: "windows-host-crash",
+    level: "red",
+    at: "command",
+    re: rx(String.raw`^(?:stop-computer|restart-computer)(?:[^A-Za-z0-9_-]|$)|^bcdedit\s(?:[^\n|;&]*?\s)?/(?:delete|cleanup|import)(?:[^A-Za-z0-9_]|$)`),
+  },
   // --- 不可逆销毁数据 --------------------------------------------------------
+  // Windows：删卷影 / 还原点（`vssadmin delete`）、注销 WSL 发行版（整个发行版的
+  // 文件随之删除）、删机器级注册表（`reg delete HKLM…`；HKCU 下的不拦）、把整个
+  // 盘的权限开放给所有人（`icacls C:\ /grant … /t`，对应 chmod -R 777 /）
+  { kind: "windows-data-destroy", level: "red", re: rx(String.raw`(?:^|[^A-Za-z0-9_])(?:vssadmin\s+delete|wsl\s+--unregister|reg\s+delete\s+HKLM)(?:[^A-Za-z0-9_]|$)|icacls\s+[A-Za-z]:\\(?:[^\n|;&]*?\s)?/grant[^\n|;&]*?/t(?:[^A-Za-z0-9_]|$)`) },
   // `crontab -r` 删光当前用户全部计划任务（-r 与 -e 键位相邻，经典误触）
   { kind: "crontab-remove", level: "red", re: rx(String.raw`(?:^|[^A-Za-z0-9_])crontab(?:\s+-[A-Za-z]+)*\s+-[A-Za-z]*r[A-Za-z]*(?:[^A-Za-z0-9_]|$)`) },
   // 删数据卷（卷里是数据库）：`prune --volumes` / `volume prune|rm` / `rm -v` / `compose down -v`

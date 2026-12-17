@@ -516,6 +516,11 @@
       "iac-destroy": "销毁已部署的云资源（terraform destroy 等）",
       "storage-destroy": "删除存储池 / 分区表",
       "system-file-clobber": "覆盖系统关键文件（账号表 / 挂载表等）",
+      "windows-delete-root": "递归删除盘符根目录 / 系统目录 / 用户主目录 / 注册表根键（Windows）",
+      "windows-disk-wipe": "格式化 / 清空磁盘（Windows）",
+      "windows-host-crash": "关机 / 重启 / 破坏启动配置（Windows）",
+      "windows-data-destroy": "删除还原点 / 机器级注册表 / WSL 发行版，或开放整个磁盘的权限（Windows）",
+      "macos-disk-wipe": "擦除 / 重新分区磁盘，或删除 Time Machine 备份（macOS）",
       "find-mass-delete": "在系统目录上批量删除文件（find -delete）"
     },
     "menuExplain": "解释",

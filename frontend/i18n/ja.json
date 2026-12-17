@@ -517,6 +517,11 @@
       "iac-destroy": "デプロイ済みクラウドリソースの破棄 (terraform destroy など)",
       "storage-destroy": "ストレージプール / パーティションテーブルの削除",
       "system-file-clobber": "重要なシステムファイルの上書き (passwd / fstab など)",
+      "windows-delete-root": "ドライブルート / システムディレクトリ / ホームディレクトリ / レジストリルートの再帰削除 (Windows)",
+      "windows-disk-wipe": "ディスクのフォーマット / 消去 (Windows)",
+      "windows-host-crash": "シャットダウン / 再起動 / ブート構成の破壊 (Windows)",
+      "windows-data-destroy": "復元ポイント / コンピューター単位のレジストリ / WSL ディストロの削除、ドライブ全体の権限開放 (Windows)",
+      "macos-disk-wipe": "ディスクの消去 / 再パーティション、Time Machine バックアップの削除 (macOS)",
       "find-mass-delete": "システムディレクトリ内のファイルの一括削除 (find -delete)"
     },
     "menuExplain": "説明",

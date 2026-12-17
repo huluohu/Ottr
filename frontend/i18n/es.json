@@ -517,6 +517,11 @@
       "iac-destroy": "Destruir los recursos cloud desplegados (terraform destroy, etc.)",
       "storage-destroy": "Destruir pools de almacenamiento / tablas de particiones",
       "system-file-clobber": "Sobrescribir archivos críticos del sistema (passwd, fstab, etc.)",
+      "windows-delete-root": "Borrado recursivo de raíz de unidad / directorios del sistema / carpeta personal / raíz del registro (Windows)",
+      "windows-disk-wipe": "Formatear / borrar el disco (Windows)",
+      "windows-host-crash": "Apagado / reinicio / daña la configuración de arranque (Windows)",
+      "windows-data-destroy": "Eliminar puntos de restauración / registro del equipo / una distro WSL, o abrir los permisos de toda la unidad (Windows)",
+      "macos-disk-wipe": "Borrar / reparticionar el disco, o eliminar copias de Time Machine (macOS)",
       "find-mass-delete": "Borrado masivo de archivos en directorios del sistema (find -delete)"
     },
     "menuExplain": "Explicar",

@@ -516,6 +516,11 @@
       "iac-destroy": "毀已佈之雲資（terraform destroy 等）",
       "storage-destroy": "削儲存池 / 分區表",
       "system-file-clobber": "覆系統要檔（帳表 / 掛載表等）",
+      "windows-delete-root": "遞歸削盤符之根 / 系統目錄 / 家目錄 / 註冊表根鍵（Windows）",
+      "windows-disk-wipe": "格式化 / 清空磁盤（Windows）",
+      "windows-host-crash": "關機 / 重啓 / 壞啓動之設（Windows）",
+      "windows-data-destroy": "削還原點 / 機器級註冊表 / WSL 發行版，或開放整盤之權限（Windows）",
+      "macos-disk-wipe": "抹除 / 重分磁盤，或削 Time Machine 之備（macOS）",
       "find-mass-delete": "於系統目錄批量削檔（find -delete）"
     },
     "menuExplain": "解釋",

@@ -180,6 +180,13 @@ describe("CSS 纪律守卫（评审整改防复发）", () => {
     it("终端行必须是定位上下文（隐藏 holder 的包含块正确 → 切视图不再给远端发假 SIGWINCH）", () => {
       expect(css).toMatch(/\.term-main-row \{[^}]*position: relative/s);
     });
+
+    it("主机区滚动条必须走常显细滚动条规格（2026-12-17 用户报障：系统悬浮滚动条压在主机行的编辑/关闭按钮上并抢走点击）", () => {
+      // 行尾按钮贴着滚动区右沿：滚动条只要悬浮在内容上就会盖住它。滚动条必须始终
+      // 占位——04-dialogs-palette.css 的 ::-webkit-scrollbar 6px 规格（设置页同款）。
+      expect(css).toMatch(/\.sidebar-hosts::-webkit-scrollbar\s*\{[^}]*width:\s*6px/s);
+      expect(css).toMatch(/\.sidebar-hosts::-webkit-scrollbar-thumb\s*\{[^}]*background:/s);
+    });
   });
 
   it("字段标签堆叠契约（2026-10-15 用户反馈：CronPanel 脚本域 textarea 与标签内联崩坏——.grow 是零定义死类名，form-row 内靠控件 width:100% 换行假象兜底，行外裸露即崩）：三处规则必须在位", () => {

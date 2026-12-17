@@ -767,7 +767,7 @@ fn wrapper_arg_starts(text: &str, pos: usize, bare_first: bool) -> Vec<usize> {
 }
 
 /// 一段命令：记下它本身，再去掉包装前缀往后找。
-fn walk_command<'a>(text: &'a str, depth: u32, out: &mut Vec<String>) {
+fn walk_command(text: &str, depth: u32, out: &mut Vec<String>) {
     let Some((word, start, end)) = token_at(text, 0) else {
         return;
     };

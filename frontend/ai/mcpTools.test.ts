@@ -5,6 +5,7 @@
 //   * 清单读不到 → 降级为空表（AI 照常聊天，不报错）。
 import { beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
+import i18n from "../i18n";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 
@@ -53,8 +54,10 @@ function mockServers(servers: ServerSpec[], listError?: string): void {
   });
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   mockedInvoke.mockReset();
+  // 工具说明的文案断言按中文词典比对（语言默认跟系统，不钉会在英文环境下红）。
+  await i18n.changeLanguage("zh-CN");
 });
 
 describe("工具名规范化与还原", () => {
@@ -212,6 +215,42 @@ describe("内建主机工具目录", () => {
     expect(snap.bindings.has("ottr_list_dir")).toBe(false);
     expect(snap.bindings.has("ottr_read_output")).toBe(true);
     expect(snap.bindings.has("ottr_exec_command")).toBe(true);
+  });
+
+  // 2026-12-17：本地会话读文件跟着模式走——未开自动执行时不直接读（在前端落实）。
+  // 工具说明里先说清，模型不必先撞一次才知道。
+  it("本地会话未开自动执行（逐条确认 / 规划）→ 读文件 / 列目录的说明追加「请改用执行命令读取」", () => {
+    const manual = hostToolSnapshot({
+      enabled: true,
+      mode: "manual",
+      readProbe: true,
+      local: true,
+    });
+    const desc = (name: string) => manual.tools.find((t) => t.name === name)?.description ?? "";
+    expect(desc("ottr_read_file")).toContain("执行命令");
+    expect(desc("ottr_read_file")).toContain("自动执行");
+    expect(desc("ottr_list_dir")).toContain("执行命令");
+    expect(desc("ottr_read_output")).not.toContain("执行命令");
+    // 规划模式同样不直接读。
+    const plan = hostToolSnapshot({ enabled: true, mode: "plan", readProbe: true, local: true });
+    expect(
+      plan.tools.find((t) => t.name === "ottr_read_file")?.description,
+    ).toContain("执行命令");
+    // 自动执行下与远程一致，不追加。
+    const auto = hostToolSnapshot({ enabled: true, mode: "auto", readProbe: true, local: true });
+    expect(
+      auto.tools.find((t) => t.name === "ottr_read_file")?.description,
+    ).not.toContain("执行命令");
+    // 远程会话任何模式都不追加。
+    const remote = hostToolSnapshot({
+      enabled: true,
+      mode: "manual",
+      readProbe: true,
+      local: false,
+    });
+    expect(
+      remote.tools.find((t) => t.name === "ottr_read_file")?.description,
+    ).not.toContain("执行命令");
   });
 
   it("内建工具名不与外部 MCP 工具重名（ottr_ 前缀天然隔离）", () => {

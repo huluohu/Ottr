@@ -48,6 +48,16 @@ export interface AiScope extends AiScopeTarget {
   scopeId: string;
   endpoint: string;
   username: string | null;
+  /** 本地终端会话的目标机器说明；远程会话为 null。 */
+  local: AiScopeLocalInfo | null;
+}
+
+/** 本地终端会话的目标机器说明（后端开立作用域时回报）。 */
+export interface AiScopeLocalInfo {
+  /** 操作系统（macos / linux / windows）。 */
+  os: string;
+  /** AI 执行命令用的 shell（zsh / bash / powershell / cmd …）。 */
+  shell: string;
 }
 
 /** 目录项（列目录回包；Rust 侧字段 is_dir → camelCase 序列化面 isDir）。 */

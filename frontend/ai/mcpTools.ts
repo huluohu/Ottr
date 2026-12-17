@@ -243,14 +243,25 @@ function execCommandDescription(mode: AiExecMode): string {
  *   记计划、manual 登记后等用户点「执行」、auto 由**后端**按主机授权 + 命令
  *   分级当场判定（放行则直接执行、非白名单降级为逐条确认、red 级直接拒），
  *   工具清单不随模式抖动，模型的行为因此稳定。
+ * * `local=true`（本地终端会话）且未开自动执行 → **读文件与列目录不直接读**
+ *   （2026-12-17 用户裁定：本地会话读文件跟着模式走；闸门在执行分派
+ *   `runHostTool`）——两个工具的说明里追加「改用执行命令读取」，模型不必
+ *   先撞一次才知道。
  */
 export function hostToolSnapshot(opts: {
   enabled: boolean;
   mode: AiExecMode;
   /** AI 只读探查总开关（默认开 = 读文件/列目录进目录）。 */
   readProbe: boolean;
+  /** 本地终端会话（默认 false = 远程）。 */
+  local?: boolean;
 }): HostToolSnapshot {
   if (!opts.enabled) return { tools: [], bindings: new Map() };
+  // 本地会话 + 未开自动执行：读文件 / 列目录的说明追加「改用执行命令读取」。
+  const readNote =
+    opts.local === true && opts.mode !== "auto"
+      ? i18n.t("ai.hostTool.localReadViaCommandNote")
+      : "";
   const all: HostToolBinding[] = [
     {
       name: "ottr_read_output",
@@ -266,7 +277,7 @@ export function hostToolSnapshot(opts: {
     {
       name: "ottr_read_file",
       tool: "ottr_read_file",
-      description: i18n.t("ai.hostTool.readFile"),
+      description: `${i18n.t("ai.hostTool.readFile")}${readNote}`,
       parameters: {
         type: "object",
         properties: { path: { type: "string", description: i18n.t("ai.hostTool.pathArg") } },
@@ -276,7 +287,7 @@ export function hostToolSnapshot(opts: {
     {
       name: "ottr_list_dir",
       tool: "ottr_list_dir",
-      description: i18n.t("ai.hostTool.listDir"),
+      description: `${i18n.t("ai.hostTool.listDir")}${readNote}`,
       parameters: {
         type: "object",
         properties: { path: { type: "string", description: i18n.t("ai.hostTool.pathArg") } },

@@ -546,17 +546,19 @@
     "errNoKey": "No se ha podido leer la clave de API (bóveda bloqueada o backend inaccesible). openai-compatible se conecta con la clave vacía si no hay ninguna guardada (Ollama no necesita autenticación); Anthropic requiere una clave.",
     "openSettings": "Abrir Ajustes",
     "prompt": {
-      "diagnose": "Eres un ingeniero de ops senior. El usuario ejecutó un comando fallido en una terminal SSH. Proporciona: **Causa** (1-3 frases basadas en la salida), **Comandos de solución** (cada uno en un bloque delimitado por ```bash, ejecutable de forma independiente), **Notas** (opcional, 1 frase). Responde en el idioma de la interfaz. [REDACTED_*] son marcadores de redacción: consérvalos tal cual y nunca adivines su contenido.",
+      "diagnose": "Eres un ingeniero de ops senior. El usuario ejecutó un comando fallido en una terminal. Proporciona: **Causa** (1-3 frases basadas en la salida), **Comandos de solución** (cada uno en un bloque delimitado por ```bash, ejecutable de forma independiente), **Notas** (opcional, 1 frase). Responde en el idioma de la interfaz. [REDACTED_*] son marcadores de redacción: consérvalos tal cual y nunca adivines su contenido.",
       "explain": "Eres un asistente de terminal. Explica el contenido seleccionado de la terminal (error/registro/texto): qué significa, causas probables y, si procede, los siguientes comandos sugeridos en bloques delimitados por ```bash. Sé conciso y responde en el idioma de la interfaz. [REDACTED_*] son marcadores de redacción: consérvalos tal cual.",
       "tools": "Puedes llamar a las herramientas de la lista anterior para obtener información o actuar sobre el sistema. **Las llamadas a herramientas solo se ejecutan cuando el usuario las aprueba**; si el usuario rechaza una, responde con la información que ya tienes.",
-      "hostTools": "También puedes llamar a las herramientas de host (prefijo ottr_): las de solo lectura (leer cola de salida / leer archivo / listar directorio) se ejecutan directamente y sus resultados se te devuelven; la de ejecución (ottr_exec_command) sigue el modo actual indicado en su descripción: en modo plan solo se registra en el plan y nunca se ejecuta, en modo manual espera como paso a tu confirmación y solo se ejecuta al pulsar Ejecutar, y en modo automático los comandos de solo lectura se ejecutan directamente mientras el resto pasa a tu confirmación y los comandos peligrosos se rechazan. Planifica tus llamadas en consecuencia."
+      "hostTools": "También puedes llamar a las herramientas de host (prefijo ottr_): las de solo lectura (leer cola de salida / leer archivo / listar directorio) se ejecutan directamente y sus resultados se te devuelven; la de ejecución (ottr_exec_command) sigue el modo actual indicado en su descripción: en modo plan solo se registra en el plan y nunca se ejecuta, en modo manual espera como paso a tu confirmación y solo se ejecuta al pulsar Ejecutar, y en modo automático los comandos de solo lectura se ejecutan directamente mientras el resto pasa a tu confirmación y los comandos peligrosos se rechazan. Planifica tus llamadas en consecuencia.",
+      "hostToolsLocalReadNote": "Excepción: en una sesión local con la ejecución automática desactivada, las herramientas de leer archivo / listar directorio no están disponibles directamente: lee con la herramienta de ejecución de comandos (cat o sed -n para archivos, ls para directorios); recibirás el contenido cuando el usuario confirme."
     },
     "msg": {
       "exitCode": "Código de salida",
       "command": "Comando",
       "outputTail": "Final de la salida",
       "explainTarget": "Explicar este contenido de la terminal",
-      "hostContext": "Notas del host"
+      "hostContext": "Notas del host",
+      "localTarget": "Destino: la máquina del usuario (SO: {{os}}, shell: {{shell}}). Los comandos se ejecutan en un proceso shell independiente desde el directorio home; nunca aparecen en la terminal del usuario."
     },
     "tool": {
       "awaiting": "Esperando aprobación de la herramienta",
@@ -623,7 +625,8 @@
       "needPath": "Falta el argumento de ruta; no se ejecutó nada.",
       "needCommand": "Falta el argumento de comando; no se ejecutó nada.",
       "noScope": "No hay un ámbito de destino disponible para acceder al host.",
-      "localReadRejected": "Las sesiones de terminal locales no exponen la lectura de archivos del host (lee en su lugar la cola de salida de la terminal actual)"
+      "localReadViaCommand": "Esta es una sesión local con la ejecución automática desactivada, así que los archivos no se leen directamente. Usa en su lugar la herramienta de ejecución de comandos (cat o sed -n para archivos, ls -la para directorios); recibirás el contenido cuando el usuario confirme.",
+      "localReadViaCommandNote": " (no disponible en sesiones locales con la ejecución automática desactivada; usa en su lugar la herramienta de ejecución de comandos)"
     },
     "nl2cmd": {
       "title": "Comando AI",
@@ -715,6 +718,7 @@
     "conversationReadonlyNotice": "La conexión se restableció: la conversación siguiente pertenece a la conexión anterior y es de solo lectura. Preguntar de nuevo inicia una conversación nueva.",
     "newConversation": "Conversación nueva",
     "headerDisconnected": "Desconectado",
+    "headerLocalTarget": "Esta máquina",
     "auto": {
       "stepLimitReached": "Se alcanzó el límite de comandos por ronda ({{count}}); en esta ronda no se ejecutaron más comandos.",
       "durationLimitReached": "Se alcanzó el límite de tiempo por ronda ({{seconds}} s); en esta ronda no se ejecutaron más comandos."

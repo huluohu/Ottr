@@ -68,7 +68,7 @@ const TARGET_B = {
   hostId: 9,
 };
 
-/** 本地终端目标（A1 用：本地会话不开放主机文件读取面）。 */
+/** 本地终端目标（读文件跟随模式、目标机器说明用）。 */
 const TARGET_LOCAL = {
   paneSessionId: "pane-local",
   rootTabId: "pane-local",
@@ -174,11 +174,14 @@ function mockBackend(): void {
         return Promise.resolve("sk-test");
       case "ai_scope_open": {
         const target = args?.target as Record<string, unknown>;
+        const isLocal = target.kind === "local";
         return Promise.resolve({
           ...target,
           scopeId: `scope-${target.paneSessionId}`,
-          endpoint: "10.0.0.1:22",
-          username: "deploy",
+          endpoint: isLocal ? "local" : "10.0.0.1:22",
+          username: isLocal ? null : "deploy",
+          // 本地会话的目标机器说明（后端开立作用域时回报）
+          local: isLocal ? { os: "macos", shell: "zsh" } : null,
         });
       }
       case "ai_scope_context":
@@ -653,8 +656,9 @@ describe("修补批次（2026-11-04）", () => {
     );
   });
 
-  // A1：本地终端会话**不开放主机文件读取面**——不打后端，回灌本地化拒绝。
-  it("A1：本地会话读文件 / 列目录 → 不打后端，回灌本地化拒绝文案", async () => {
+  // 本地会话读文件 / 列目录**跟着模式走**（2026-12-17 用户裁定）：逐条确认下不直接读
+  // ——不打后端，回灌「请改用执行命令读取」的提示（走现有的命令确认卡）。
+  it("本地会话读文件 / 列目录：逐条确认下不打后端，回灌改用命令的提示", async () => {
     mockBackend();
     useSessionStore.setState({
       sessions: [
@@ -680,18 +684,130 @@ describe("修补批次（2026-11-04）", () => {
           ]
         : [{ text: "好" }];
     useAiStore.getState().openAsk(ASK_LOCAL);
-    useAiStore.getState().setMode("pane-local", "plan");
+    useAiStore.getState().setMode("pane-local", "manual");
     await useAiStore.getState().run("pane-local", "读一下文件");
     await vi.waitFor(() => expect(slice("pane-local")?.status).toBe("done"));
 
-    // 一次都没打后端（本地会话没有主机文件读取面）
+    // 一次都没打后端：这个模式下读本机文件只能走命令（用户逐条确认）
     expect(calls("ai_scope_read_file")).toHaveLength(0);
     expect(calls("ai_scope_list_dir")).toHaveLength(0);
     const toolTurns = slice("pane-local")!.messages.filter((m) => m.role === "tool");
     expect(toolTurns).toHaveLength(2);
     for (const turn of toolTurns) {
-      expect(turn.content).toContain("本地终端会话不开放主机文件读取");
+      expect(turn.content).toContain("执行命令");
+      expect(turn.content).toContain("自动执行");
     }
+    // 系统提示词也点名这个例外（否则「只读类会直接执行」那句与工具说明打架）
+    expect(requests[0].system).toContain("改用执行命令读取");
+  });
+
+  // 规划模式比逐条确认更严：读文件同样不直接读（用户裁定只点了逐条确认 / 自动
+  // 执行两档——规划档按「不更松」对齐）。
+  it("本地会话读文件 / 列目录：规划模式下同样不打后端", async () => {
+    mockBackend();
+    useSessionStore.setState({
+      sessions: [
+        fakeSession({
+          id: "pane-local",
+          kind: "local",
+          rustId: "pty-local",
+        }),
+      ],
+      activeId: "pane-local",
+      activePane: {},
+    });
+    script = (turn) =>
+      turn === 0
+        ? [
+            {
+              text: "",
+              toolCalls: [toolCall("call_1", "ottr_read_file", '{"path":"/etc/passwd"}')],
+            },
+          ]
+        : [{ text: "好" }];
+    useAiStore.getState().openAsk(ASK_LOCAL);
+    useAiStore.getState().setMode("pane-local", "plan");
+    await useAiStore.getState().run("pane-local", "读一下文件");
+    await vi.waitFor(() => expect(slice("pane-local")?.status).toBe("done"));
+
+    expect(calls("ai_scope_read_file")).toHaveLength(0);
+    expect(requests[0].system).toContain("改用执行命令读取");
+  });
+
+  it("本地会话读文件 / 列目录：自动执行下直接读（与远程一致）", async () => {
+    mockBackend();
+    useSessionStore.setState({
+      sessions: [
+        fakeSession({
+          id: "pane-local",
+          kind: "local",
+          rustId: "pty-local",
+        }),
+      ],
+      activeId: "pane-local",
+      activePane: {},
+    });
+    script = (turn) =>
+      turn === 0
+        ? [
+            {
+              text: "",
+              toolCalls: [
+                toolCall("call_1", "ottr_read_file", '{"path":"/etc/passwd"}'),
+                toolCall("call_2", "ottr_list_dir", '{"path":"/etc"}'),
+              ],
+            },
+          ]
+        : [{ text: "好" }];
+    useAiStore.getState().openAsk(ASK_LOCAL);
+    useAiStore.getState().setMode("pane-local", "auto");
+    await useAiStore.getState().run("pane-local", "读一下文件");
+    await vi.waitFor(() => expect(slice("pane-local")?.status).toBe("done"));
+
+    expect(calls("ai_scope_read_file")).toHaveLength(1);
+    expect(calls("ai_scope_list_dir")).toHaveLength(1);
+    const toolTurns = slice("pane-local")!.messages.filter((m) => m.role === "tool");
+    expect(toolTurns[0].content).toContain("root:x:0:0");
+    expect(toolTurns[1].content).toContain("d etc");
+    // 自动执行下系统提示词不带这个例外（与远程一致）
+    expect(requests[0].system).not.toContain("改用执行命令读取");
+  });
+
+  // 告诉模型它在哪台机器上：本地会话的首轮消息带「目标机器」一行（系统 + shell）
+  // ——命令提得对不对全看这句（macOS 的 zsh 与 Windows 的 PowerShell 差得远）。
+  it("本地会话的首轮消息告诉模型目标机器（系统 + shell）", async () => {
+    mockBackend();
+    useSessionStore.setState({
+      sessions: [
+        fakeSession({
+          id: "pane-local",
+          kind: "local",
+          rustId: "pty-local",
+        }),
+      ],
+      activeId: "pane-local",
+      activePane: {},
+    });
+    useAiStore.getState().openAsk(ASK_LOCAL);
+    await useAiStore.getState().run("pane-local", "看看这台机器");
+    await vi.waitFor(() => expect(slice("pane-local")?.status).toBe("done"));
+
+    const user = requests[0].messages.find((m) => m.role === "user")?.content ?? "";
+    expect(user).toContain("用户本机");
+    expect(user).toContain("macos");
+    expect(user).toContain("zsh");
+  });
+
+  it("远程会话的首轮消息不带目标机器一行（给模型的内容不变）", async () => {
+    mockBackend();
+    seedLivePanes();
+    useAiStore.getState().openAsk(ASK_A);
+    await useAiStore.getState().run("pane-a", "看看这台机器");
+    await vi.waitFor(() => expect(slice("pane-a")?.status).toBe("done"));
+
+    const user = requests[0].messages.find((m) => m.role === "user")?.content ?? "";
+    expect(user).not.toContain("用户本机");
+    expect(requests[0].system).not.toContain("改用执行命令读取");
   });
 
   // B2：计划去重键含绑定目标 → 同一条命令在不同目标下各自成步。

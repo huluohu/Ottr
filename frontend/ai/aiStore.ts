@@ -562,13 +562,17 @@ export function openAiSettings(): void {
  * `hostContext` = 主机「备注」注入块（已脱敏；空串 = 该主机无备忘）。
  * 追加在最后一段——模型对末段（最靠近生成点）的指令依从度更高，
  * 备忘是「这台机器的额外事实」，排在命令与输出尾之后不抢主问题的注意力。
+ * `targetNote` = 目标机器说明（本地会话才有：系统 + shell——命令提得对不对
+ * 全看这句；远程会话传空串，给模型的内容不变）。
  */
 export function buildUserMessage(
   req: AiRequest,
   redactedSubject: string,
   output: string,
   hostContext = "",
+  targetNote = "",
 ): string {
+  const targetBlock = targetNote ? `\n\n${targetNote}` : "";
   const contextBlock = hostContext ? `\n\n${hostContext}` : "";
   if (req.kind === "diagnose") {
     return (
@@ -580,7 +584,7 @@ export function buildUserMessage(
         "```",
         output,
         "```",
-      ].join("\n") + contextBlock
+      ].join("\n") + targetBlock + contextBlock
     );
   }
   if (req.kind === "ask") {
@@ -592,10 +596,10 @@ export function buildUserMessage(
         output.trim() === "" ? "" : `${i18n.t("ai.msg.outputTail")}:\n\`\`\`\n${output}\n\`\`\``,
       ]
         .filter((s) => s !== "")
-        .join("\n\n") + contextBlock
+        .join("\n\n") + targetBlock + contextBlock
     );
   }
-  return `${i18n.t("ai.msg.explainTarget")}:\n${redactedSubject}${contextBlock}`;
+  return `${i18n.t("ai.msg.explainTarget")}:\n${redactedSubject}${targetBlock}${contextBlock}`;
 }
 
 /**
@@ -748,12 +752,23 @@ export function mergeToolCalls(prev: ToolCall[], next: ToolCall[]): ToolCall[] {
  * * 有内建主机工具 → 另补一句**主机工具的语义**（只读直接跑；执行类在当前
  *   模式下只登记计划、不真跑）——不说清楚，模型会以为所有工具都要等用户
  *   点确认（或以为 exec 真的跑了），两边都错。
+ * * `localReadsViaCommand`（本地会话 + 未开自动执行）→ 再补一句例外：读文件 /
+ *   列目录不能直接用，改用执行命令——不补的话「只读直接跑」那句与工具说明
+ *   互相打架（2026-12-17 用户裁定：本地会话读文件跟着模式走）。
  */
-export function systemPrompt(req: AiRequest, hasTools: boolean, hasHostTools = false): string {
+export function systemPrompt(
+  req: AiRequest,
+  hasTools: boolean,
+  hasHostTools = false,
+  localReadsViaCommand = false,
+): string {
   const base = i18n.t(req.kind === "diagnose" ? "ai.prompt.diagnose" : "ai.prompt.explain");
   const parts = [base];
   if (hasTools) parts.push(i18n.t("ai.prompt.tools"));
   if (hasHostTools) parts.push(i18n.t("ai.prompt.hostTools"));
+  if (hasHostTools && localReadsViaCommand) {
+    parts.push(i18n.t("ai.prompt.hostToolsLocalReadNote"));
+  }
   return parts.join("\n\n");
 }
 
@@ -803,7 +818,8 @@ export function truncateForDisplay(text: string, limit = PLAN_OUTPUT_DISPLAY_LIM
  *
  * 语义（对齐契约 §4）：
  * * **只读工具**（读输出尾 / 读文件 / 列目录）→ 直接执行，结果作 tool 轮回灌
- *   给模型——读上下文是安全的，不需要用户逐次点头；
+ *   给模型——读上下文是安全的，不需要用户逐次点头；**例外**：本地终端会话的
+ *   读文件 / 列目录在未开自动执行时不直接读（2026-12-17 用户裁定，见下）；
  * * **执行类工具**（ottr_exec_command）→ 按当前模式分派：
  *   plan **不执行**，只登记一条计划步骤，回灌「已记入计划，暂不执行」，让模型
  *   继续把计划列全；
@@ -898,11 +914,11 @@ export async function runHostTool(
       case "ottr_read_file": {
         const path = argString(args.path);
         if (path === "") return { content: i18n.t("ai.hostTool.needPath") };
-        // 本地终端会话**不开放主机文件读取面**（2026-11-04 修补 A1）：不打到
-        // 后端，直接回灌本地化拒绝文案（后端同样一律拒——这里是给出人话的
-        // 那道；本地会话仍可读终端输出尾，那本来就是用户自己屏幕上的东西）。
-        if (scope.kind === "local") {
-          return { content: i18n.t("ai.hostTool.localReadRejected") };
+        // 本地终端会话**读文件跟着模式走**（2026-12-17 用户裁定）：未开自动执行时
+        // **不直接读**——不打后端，回灌「改用执行命令读取」的提示，走现有的命令
+        // 确认卡（用户点一次「执行」即可）；自动执行下与远程一致，直接读。
+        if (scope.kind === "local" && ctx.mode !== "auto") {
+          return { content: i18n.t("ai.hostTool.localReadViaCommand") };
         }
         const file = await aiSessionApi.readFile(scope.scopeId, path);
         const body = file.content ?? "";
@@ -911,9 +927,9 @@ export async function runHostTool(
       case "ottr_list_dir": {
         const path = argString(args.path);
         if (path === "") return { content: i18n.t("ai.hostTool.needPath") };
-        // 同上：本地会话不开放主机文件读取面。
-        if (scope.kind === "local") {
-          return { content: i18n.t("ai.hostTool.localReadRejected") };
+        // 同上：本地会话未开自动执行时不直接读。
+        if (scope.kind === "local" && ctx.mode !== "auto") {
+          return { content: i18n.t("ai.hostTool.localReadViaCommand") };
         }
         const listing = await aiSessionApi.listDir(scope.scopeId, path);
         const entries = (listing.entries ?? []).map(
@@ -1668,6 +1684,7 @@ export const useAiStore = create<AiStore>((set, get) => {
       enabled: scope != null,
       mode,
       readProbe: readAiReadProbeEnabled(),
+      local: scope?.kind === "local",
     });
     // 工具链的历史**只按轮数封顶**：按字符封顶会把工具返回（模型续跑的唯一
     // 依据）从历史里裁掉——模型拿不到结果就答不了。
@@ -1696,6 +1713,7 @@ export const useAiStore = create<AiStore>((set, get) => {
         req,
         snapshot.tools.length > 0,
         host.tools.length > 0,
+        scope?.kind === "local" && mode !== "auto",
       ),
       // 按模型精配优先（2026-12-03）：provider 自带 maxTokens 用它，否则全局兜底。
       maxTokens: meta.maxTokens ?? settings.maxTokens,
@@ -2321,9 +2339,13 @@ export const useAiStore = create<AiStore>((set, get) => {
         messages = toProviderMessages(history, { enabled: false });
         turnsSoFar = history;
       } else {
+        // 本地会话：首轮消息带「目标机器」一行（系统 + shell），远程会话不带。
+        const targetNote = scope?.local
+          ? i18n.t("ai.msg.localTarget", { os: scope.local.os, shell: scope.local.shell })
+          : "";
         const userContent = isFollowup
           ? subject.text
-          : buildUserMessage(req, subject.text, outputTail, hostContext);
+          : buildUserMessage(req, subject.text, outputTail, hostContext, targetNote);
         // 重试 = **替换**末轮用户上下文（不追加重复问题）：首轮失败后历史以
         // 用户轮收尾，重发应重新装配那一轮（输出尾/备注可能已更新），而非
         // 再追加一份相同问题。
@@ -2362,6 +2384,7 @@ export const useAiStore = create<AiStore>((set, get) => {
         enabled: scope != null,
         mode,
         readProbe: readAiReadProbeEnabled(),
+        local: scope?.kind === "local",
       });
       await streamTurn(sessionId, {
         ac,
@@ -2379,6 +2402,7 @@ export const useAiStore = create<AiStore>((set, get) => {
           req,
           snapshot.tools.length > 0,
           host.tools.length > 0,
+          scope?.kind === "local" && mode !== "auto",
         ),
         // 按模型精配优先（2026-12-03）：provider 自带 maxTokens 用它，否则全局兜底。
         maxTokens: meta.maxTokens ?? settings.maxTokens,

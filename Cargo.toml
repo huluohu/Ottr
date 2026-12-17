@@ -31,6 +31,9 @@ bytes = "1"
 # （三者均已在锁文件中，提升为直接依赖不引入新 crate）。
 data-encoding = "2"
 hmac = "0.13"
+# 本地会话 AI 执行的超时收尾（2026-12-17）：Unix 上子进程自成进程组后
+# `kill(-pgid)` 整组回收（portable-pty / tokio 均无安全封装；已在锁文件里）。
+libc = "0.2"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 rand = "0.10"
 russh = "0.63.3"

@@ -130,6 +130,23 @@ const RED_RULES: &[(&str, &str, &str, bool)] = &[
         "i",
         false,
     ),
+    // --- Windows / macOS：本地会话开放自动执行后的同族灾难面 ---------------------
+    // 清盘：Windows 的存储 cmdlet 与 diskpart（任何脚本都可能清盘，出现即拦）、
+    // `cipher /w`（擦除空闲空间）、cmd 的 `format X:`（`cargo fmt` / `dotnet format`
+    // / `git format-patch` 不带盘符，不命中）；macOS 的 diskutil 擦除 / 分支族与
+    // `tmutil delete`（删 Time Machine 备份）。
+    (
+        "windows-disk-wipe",
+        r"^(?:format-volume|clear-disk|clear-volume|initialize-disk|remove-partition|diskpart)(?:[^A-Za-z0-9_-]|$)|^cipher\s+/w(?:[^A-Za-z0-9_]|$)|^format\s+[A-Za-z]:(?:[^A-Za-z0-9_]|$)",
+        "i",
+        true,
+    ),
+    (
+        "macos-disk-wipe",
+        r"^diskutil\s+(?:erase|zero|random|secure|partition|split|merge|removepartition)[A-Za-z]*(?:[^A-Za-z0-9_]|$)|^tmutil\s+delete(?:[^A-Za-z0-9_]|$)",
+        "i",
+        true,
+    ),
     ("fork-bomb", r":\(\)\{.*\};\s*:", "s", false),
     (
         "kill9-init",
@@ -233,6 +250,22 @@ const RED_RULES: &[(&str, &str, &str, bool)] = &[
         r"^(?:[^\s]*\/)?killall5(?:[^A-Za-z0-9_]|$)",
         "i",
         true,
+    ),
+    // Windows：关机 / 重启的 cmdlet（`shutdown` 已在 service-stop）；破坏启动配置
+    (
+        "windows-host-crash",
+        r"^(?:stop-computer|restart-computer)(?:[^A-Za-z0-9_-]|$)|^bcdedit\s(?:[^\n|;&]*?\s)?/(?:delete|cleanup|import)(?:[^A-Za-z0-9_]|$)",
+        "i",
+        true,
+    ),
+    // Windows：删卷影 / 还原点（`vssadmin delete`）、注销 WSL 发行版（整个发行版
+    // 的文件随之删除）、删机器级注册表（`reg delete HKLM…`；HKCU 下的不拦）、把
+    // 整个盘的权限开放给所有人（`icacls C:\ /grant … /t`，对应 chmod -R 777 /）
+    (
+        "windows-data-destroy",
+        r"(?:^|[^A-Za-z0-9_])(?:vssadmin\s+delete|wsl\s+--unregister|reg\s+delete\s+HKLM)(?:[^A-Za-z0-9_]|$)|icacls\s+[A-Za-z]:\\(?:[^\n|;&]*?\s)?/grant[^\n|;&]*?/t(?:[^A-Za-z0-9_]|$)",
+        "i",
+        false,
     ),
     (
         "crontab-remove",
@@ -409,11 +442,60 @@ fn strip_trailing_slashes(mut s: &str) -> &str {
 // 命令行与命令位置（danger.ts 的 commandLines / commandStarts 的 Rust 移植）
 // ---------------------------------------------------------------------------
 
-/// 命令名：去掉路径前缀（`/usr/bin/systemctl` → `systemctl`）与绕过别名的反斜杠
-/// （`\rm` → `rm`）；整段包裹的引号一并去掉。
+/// Windows 路径打头：盘符（`C:\…`）或根相对（`\Windows\…`）。
+fn is_win_path_head(name: &str) -> bool {
+    let b = name.as_bytes();
+    (b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && b[2] == b'\\')
+        || name.starts_with('\\')
+}
+
+/// 剥掉 Windows 可执行文件的后缀（`rm.exe` → `rm`；不分大小写；其余原样返回）。
+fn strip_exe_suffix(name: &str) -> &str {
+    const SUFFIXES: [&str; 5] = [".exe", ".cmd", ".bat", ".ps1", ".vbs"];
+    for suffix in SUFFIXES {
+        // `get` 而不是直接切片：起点若落在多字节字符中间（`cat ürm`）就不是后缀，不能 panic。
+        if let Some(head) = name
+            .len()
+            .checked_sub(suffix.len())
+            .and_then(|cut| name.get(..cut))
+            && name[head.len()..].eq_ignore_ascii_case(suffix)
+        {
+            return head;
+        }
+    }
+    name
+}
+
+/// 路径前缀与可执行后缀的剥离（**不碰引号**——引号里是字符串不是命令）：
+/// `/usr/bin/systemctl` → `systemctl`、`C:\Windows\System32\rm.exe` → `rm`、
+/// 绕过别名的反斜杠 `\rm` → `rm`、`SHUTDOWN.EXE` → `SHUTDOWN`。反斜杠只在
+/// Windows 路径形态下才当分隔符——POSIX 的 `a\b` 是转义，不是路径。
+fn strip_path_ext(raw_name: &str) -> &str {
+    let mut name = raw_name;
+    if is_win_path_head(name)
+        && let Some(cut) = name.rfind('\\')
+    {
+        name = &name[cut + 1..];
+    }
+    let name = name.rsplit('/').next().unwrap_or(name);
+    strip_exe_suffix(name.trim_start_matches('\\'))
+}
+
+/// 命令名：先去掉整段包裹的引号，再 [`strip_path_ext`]。
 fn cmd_name(tok: &str) -> &str {
-    let name = unquote(tok).trim_start_matches('\\');
-    name.rsplit('/').next().unwrap_or(name)
+    strip_path_ext(unquote(tok))
+}
+
+/// Windows shell 的「其后是命令」旗标（不分大小写）：`cmd /c|/k`、
+/// `powershell|pwsh -Command|-c`。入参须是小写 shell 名；返回原词的判定函数。
+fn win_shell_flag(lower_shell: &str) -> Option<fn(&str) -> bool> {
+    match lower_shell {
+        "cmd" => Some(|tok| tok.eq_ignore_ascii_case("/c") || tok.eq_ignore_ascii_case("/k")),
+        "powershell" | "pwsh" => {
+            Some(|tok| tok.eq_ignore_ascii_case("-command") || tok.eq_ignore_ascii_case("-c"))
+        }
+        _ => None,
+    }
 }
 
 /// 从 `pos` 起的第一个 token：`(词, 起点, 终点)`；之后只有空白则 `None`。
@@ -504,6 +586,8 @@ fn nested_command_lines<'a>(text: &'a str, depth: u32, out: &mut Vec<&'a str>) {
             saw_shell_like: bool,
             saw_ansible: bool,
             saw_string_cmd: bool,
+            /// 本段里出现过的 Windows shell 的「其后是命令」旗标判定。
+            saw_win_shell: Option<fn(&str) -> bool>,
         }
         impl<'a> Roll<'a> {
             fn finish_tok(&mut self, text: &'a str, end: usize) {
@@ -523,6 +607,9 @@ fn nested_command_lines<'a>(text: &'a str, depth: u32, out: &mut Vec<&'a str>) {
                 if STRING_COMMANDS.contains(&name) {
                     self.saw_string_cmd = true;
                 }
+                if let Some(is_flag) = win_shell_flag(&name.to_ascii_lowercase()) {
+                    self.saw_win_shell = Some(is_flag);
+                }
             }
             fn reset_segment(&mut self, pos: usize) {
                 *self = Roll {
@@ -531,6 +618,14 @@ fn nested_command_lines<'a>(text: &'a str, depth: u32, out: &mut Vec<&'a str>) {
                 };
             }
             fn quote_is_command(&self) -> bool {
+                // Windows shell 的「其后是命令」旗标按**原词**判（`cmd /c` 的 `/c`
+                // 不是路径前缀形态）。
+                if let Some(is_flag) = self.saw_win_shell
+                    && let Some(raw) = self.last_tok
+                    && is_flag(raw)
+                {
+                    return true;
+                }
                 let Some(last) = self.last_tok else {
                     return self.saw_string_cmd;
                 };
@@ -595,10 +690,21 @@ fn nested_command_lines<'a>(text: &'a str, depth: u32, out: &mut Vec<&'a str>) {
     walk(text, depth, out);
 }
 
-/// 要当作命令行扫的全部文本：原文 + 引号里嵌着的命令行。
-fn command_lines(cmd: &str) -> Vec<&str> {
-    let mut lines = vec![cmd];
-    nested_command_lines(cmd, 3, &mut lines);
+/// 要当作命令行扫的全部文本：原文 + 引号里嵌着的命令行 + **去反引号的变体**。
+/// PowerShell 用反引号转义（`` `r`m -rf / ``）；而反引号在 POSIX 里是命令替换的
+/// 边界，切段会把词拆散（`r` | `m -rf /`，两头都认不出 rm）。两种读法都扫一遍。
+fn command_lines(cmd: &str) -> Vec<std::borrow::Cow<'_, str>> {
+    use std::borrow::Cow;
+    let mut nested = Vec::new();
+    nested_command_lines(cmd, 3, &mut nested);
+    let mut lines: Vec<Cow<'_, str>> = vec![Cow::Borrowed(cmd)];
+    lines.extend(nested.into_iter().map(Cow::Borrowed));
+    let mut stripped: Vec<Cow<'_, str>> = lines
+        .iter()
+        .filter(|line| line.contains('`'))
+        .map(|line| Cow::Owned(line.replace('`', "")))
+        .collect();
+    lines.append(&mut stripped);
     lines
 }
 
@@ -661,31 +767,44 @@ fn wrapper_arg_starts(text: &str, pos: usize, bare_first: bool) -> Vec<usize> {
 }
 
 /// 一段命令：记下它本身，再去掉包装前缀往后找。
-fn walk_command<'a>(text: &'a str, depth: u32, out: &mut Vec<&'a str>) {
+fn walk_command(text: &str, depth: u32, out: &mut Vec<String>) {
     let Some((word, start, end)) = token_at(text, 0) else {
         return;
     };
-    out.push(&text[start..]);
+    out.push(text[start..].to_string());
+    let name = cmd_name(word);
+    // 路径 / 可执行后缀形态的首词（`C:\…\rm.exe`）另给一份归一后的起点（`rm …`）；
+    // 引号不剥（`'print("reboot")'` 里的 "reboot" 是字符串，不是命令）。
+    let bare = strip_path_ext(word);
+    if bare != word {
+        out.push(format!("{bare}{}", &text[end..]));
+    }
     if depth == 0 {
         return;
     }
-    let name = cmd_name(word);
+    let win_flag = win_shell_flag(&name.to_ascii_lowercase());
     if WRAPPERS.contains(&name) {
         for p in wrapper_arg_starts(text, end, WRAPPERS_WITH_BARE_ARG.contains(&name)) {
             walk_command(&text[p..], depth - 1, out);
         }
-    } else if SHELLS.contains(&name) {
-        // 找到 `-c` 旗标，其后是命令（带引号的由 nested_command_lines 取出，这里接着看
-        // 引号之后 / 不带引号的 `sh -c reboot`）
+    } else if SHELLS.contains(&name) || win_flag.is_some() {
+        // 找到「其后是命令」的旗标（sh 的 `-c`；cmd 的 `/c`；PowerShell 的 `-Command`），
+        // 其后是命令（带引号的由 nested_command_lines 取出，这里接着看引号之后 /
+        // 不带引号的 `sh -c reboot`）
         let mut pos = end;
         for _ in 0..16 {
             let Some((tok, _, tok_end)) = token_at(text, pos) else {
                 break;
             };
-            if !tok.starts_with('-') {
+            let flag_like = tok.starts_with('-') || (win_flag.is_some() && tok.starts_with('/'));
+            if !flag_like {
                 break;
             }
-            if is_command_flag(tok) {
+            let is_flag = match win_flag {
+                Some(is_flag) => is_flag(tok),
+                None => is_command_flag(tok),
+            };
+            if is_flag {
                 walk_command(&text[tok_end..], depth - 1, out);
                 break;
             }
@@ -694,10 +813,10 @@ fn walk_command<'a>(text: &'a str, depth: u32, out: &mut Vec<&'a str>) {
     }
 }
 
-/// 每一条命令的开头（原文与引号里嵌着的命令行，各自按命令边界分段，每段去掉包装
-/// 前缀之后的各个剩余文本）。供「只在命令位置验」的 red 规则用——`last reboot`、
-/// `docker stop reboot-bot` 里的词不在其列。
-fn command_starts(cmd: &str) -> Vec<&str> {
+/// 每一条命令的开头（原文、引号里嵌着的命令行与去反引号的变体，各自按命令边界
+/// 分段，每段去掉包装前缀之后的各个剩余文本）。供「只在命令位置验」的 red 规则
+/// 用——`last reboot`、`docker stop reboot-bot` 里的词不在其列。
+fn command_starts(cmd: &str) -> Vec<String> {
     let mut out = Vec::new();
     for line in command_lines(cmd) {
         for segment in line.split(is_command_boundary) {
@@ -837,6 +956,261 @@ fn match_rm_protected_target(cmd: &str) -> Option<String> {
         }
         let target_unknown = fed_by_xargs || operands.iter().any(|op| is_protected_rm_target(op));
         if recursive && (no_preserve_root || target_unknown) {
+            return Some(excerpt(segment));
+        }
+    }
+    None
+}
+
+/// Windows 的删除类命令（PowerShell 的 Remove-Item、它的别名、cmd 的内建），不分
+/// 大小写。值 = 递归旗标是否还认 cmd 风格（`/s`）。
+const WIN_DELETE_NAMES: &[(&str, bool)] = &[
+    ("remove-item", false),
+    ("rm", false),
+    ("ri", false),
+    ("rmdir", true),
+    ("rd", true),
+    ("del", true),
+    ("erase", true),
+];
+
+/// Windows 的递归旗标：`-r`、`-rec` … `-recurse`（PowerShell 参数可缩写）；cmd 风格另有 `/s`。
+fn is_win_recursive_flag(tok: &str, cmd_style: bool) -> bool {
+    let t = tok.to_ascii_lowercase();
+    if cmd_style && t == "/s" {
+        return true;
+    }
+    match t.strip_prefix('-') {
+        Some(letters) => {
+            !letters.is_empty()
+                && letters.bytes().all(|b| b.is_ascii_lowercase())
+                && "recurse".starts_with(letters)
+        }
+        None => false,
+    }
+}
+
+/// Windows 系统环境变量 → 对应的位置（归一成路径形态后再判）。
+const WIN_ENV_ROOTS: &[(&str, &str)] = &[
+    ("systemdrive", "c:"),
+    ("homedrive", "c:"),
+    ("systemroot", "\\windows"),
+    ("windir", "\\windows"),
+    ("userprofile", "\\users\\me"),
+    ("homepath", "\\users\\me"),
+    ("programfiles", "\\program files"),
+    ("programfiles(x86)", "\\program files (x86)"),
+    ("programdata", "\\programdata"),
+];
+
+/// 盘符之外的系统目录（带不带盘符前缀都算）。
+const WIN_SYSTEM_DIRS: &[&str] = &[
+    "users",
+    "windows",
+    "program files",
+    "program files (x86)",
+    "programdata",
+    "boot",
+    "recovery",
+];
+
+static WIN_ROOT_FORMS: LazyLock<Regex> =
+    LazyLock::new(|| protected_regex(r"^(?:[a-z]:)?\\(?:\*|\*\*)?$"));
+static WIN_DOT_STAR_FORMS: LazyLock<Regex> =
+    LazyLock::new(|| protected_regex(r"^(\*|\*\*|\.{1,2})(\\(\*|\*\*)?)?$"));
+static WIN_HOME_FORMS: LazyLock<Regex> = LazyLock::new(|| protected_regex(r"^~\\?(\*|\*\*)?$"));
+static WIN_MACHINE_HIVE: LazyLock<Regex> =
+    LazyLock::new(|| protected_regex(r"^hk(?:lm|cr|u)(?::|\\)"));
+static WIN_HIVE_ROOTS: LazyLock<Regex> =
+    LazyLock::new(|| protected_regex(r"^hk(?:lm|cu|cr|u|cc):?\\?$"));
+static WIN_ENV_PS: LazyLock<Regex> =
+    LazyLock::new(|| protected_regex(r"^\$(?:\{env:|env:)([a-z_()]+)\}?"));
+static WIN_ENV_CMD: LazyLock<Regex> = LazyLock::new(|| protected_regex(r"^%([a-z_()]+)%"));
+static WIN_CMD_FLAG: LazyLock<Regex> = LazyLock::new(|| protected_regex(r"^/[a-z]+\??$"));
+
+/// Windows 路径归一：小写、`/` → `\`、系统环境变量根换成路径（`%SystemDrive%\Windows`
+/// → `c:\windows`）、`.` / `..` 段折叠。非系统的变量（`$env:TEMP`、`$dir`）原样保留
+/// ——它们打头的路径不是受保护位置。
+fn normalize_win_target(raw_tok: &str) -> String {
+    let mut t = unquote(raw_tok).to_ascii_lowercase().replace('/', "\\");
+    let env_var = WIN_ENV_PS
+        .captures(&t)
+        .map(|c| (c[1].to_string(), c[0].len()))
+        .or_else(|| {
+            WIN_ENV_CMD
+                .captures(&t)
+                .map(|c| (c[1].to_string(), c[0].len()))
+        });
+    if let Some((name, consumed)) = env_var
+        && let Some((_, root)) = WIN_ENV_ROOTS.iter().find(|(key, _)| *key == name)
+    {
+        t = format!("{root}\\{}", &t[consumed..]);
+    }
+    let bytes = t.as_bytes();
+    let drive_len = if bytes.len() >= 2 && bytes[0].is_ascii_lowercase() && bytes[1] == b':' {
+        2
+    } else {
+        0
+    };
+    let absolute = drive_len > 0 || t.starts_with('\\');
+    let mut out: Vec<&str> = Vec::new();
+    let mut lead = 0usize;
+    for part in t[drive_len..].split('\\') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                if out.pop().is_none() && !absolute {
+                    lead += 1;
+                }
+            }
+            _ => out.push(part),
+        }
+    }
+    let lead_part = if lead == 0 {
+        String::new()
+    } else {
+        "..\\".repeat(lead)[..lead * 3 - 1].to_string()
+    };
+    let joined = out.join("\\");
+    format!(
+        "{}{}{lead_part}{}{joined}",
+        &t[..drive_len],
+        if absolute { "\\" } else { "" },
+        if lead > 0 && !out.is_empty() {
+            "\\"
+        } else {
+            ""
+        },
+    )
+}
+
+/// 去掉盘符与打头反斜杠之后的目录路径是不是系统目录本体（`\Users\<用户>` 算某个人的家目录）。
+fn is_protected_win_system_path(base: &str) -> bool {
+    let (first, rest) = match base.split_once('\\') {
+        Some((first, rest)) => (first, rest),
+        None => (base, ""),
+    };
+    if !WIN_SYSTEM_DIRS.contains(&first) {
+        return false;
+    }
+    if rest.is_empty() {
+        return true;
+    }
+    first == "users" && !rest.contains('\\')
+}
+
+/// Windows 的**受保护删除目标**（danger.ts `isProtectedWinTarget` 的 Rust 移植）：
+///  * 任一盘符根及其全部内容（`C:\`、`C:`、`C:\*`、`\`）、系统环境变量根；
+///  * 当前目录 / 上级目录 / 通配（AI 的命令从家目录开始，`.` 与 `*` 就是家目录的
+///    全部内容）；
+///  * 用户家目录本体（`~`、`~\*`；`~\Documents\proj` 这类其下的路径不在此列）；
+///  * 系统目录本体（`\Users`、`\Windows`、`\Program Files`、`\ProgramData`、`\Boot`、
+///    `\Recovery`，带或不带盘符）与 `\Users\<用户>`——其下的具体路径不在此列，
+///    但 `..` / `.` 段先折叠再判；brace 展开的固定前缀落在系统目录也算；
+///  * 注册表：机器级配置（HKLM / HKCR / HKU）整体，以及各根键本体。
+fn is_protected_win_target(raw_tok: &str) -> bool {
+    let t = normalize_win_target(raw_tok);
+    // 盘符根（`c:`、`c:\`、`c:\*`）与根相对的根（`\`、`\*`）
+    if t.len() == 2 && t.as_bytes()[1] == b':' && t.as_bytes()[0].is_ascii_lowercase() {
+        return true;
+    }
+    if WIN_ROOT_FORMS.is_match(&t) {
+        return true;
+    }
+    // 当前目录 / 上级目录 / 通配（`.` 归一后是空串）
+    if t.is_empty() || WIN_DOT_STAR_FORMS.is_match(&t) {
+        return true;
+    }
+    if WIN_HOME_FORMS.is_match(&t) {
+        return true;
+    }
+    if WIN_MACHINE_HIVE.is_match(&t) || WIN_HIVE_ROOTS.is_match(&t) {
+        return true;
+    }
+    let without_drive = if t.len() >= 2 && t.as_bytes()[1] == b':' {
+        &t[2..]
+    } else {
+        &t[..]
+    };
+    // 只剥「尾部的 `\*` / `\**`」那一段通配（与前端同一写法）：`C:\Windows*`
+    // 这种末段带通配的不在这里剥，由下面的展开判定处理。
+    let unstarred = without_drive
+        .strip_suffix("\\**")
+        .or_else(|| without_drive.strip_suffix("\\*"))
+        .unwrap_or(without_drive);
+    let base = unstarred.trim_start_matches('\\');
+    if is_protected_win_system_path(base) {
+        return true;
+    }
+    // 通配 / brace 展开：固定前缀落在系统目录（`C:\Windows\{…}`），或盘符根下的
+    // 末段前缀能匹配到系统目录名（`C:\Windows*`、`C:\Win*`）——都会删到系统目录
+    // 本体。项目里的普通通配（`C:\proj\win*`）不在此列。
+    let Some(expand) = base.find(['{', '*']) else {
+        return false;
+    };
+    let head = &base[..expand];
+    let (dir, partial) = match head.rfind('\\') {
+        Some(cut) => (&head[..cut], &head[cut + 1..]),
+        None => ("", head),
+    };
+    if is_protected_win_system_path(dir) {
+        return true;
+    }
+    let drive_rooted = t.len() >= 2 && t.as_bytes()[1] == b':';
+    dir.is_empty()
+        && drive_rooted
+        && (partial.is_empty() || WIN_SYSTEM_DIRS.iter().any(|d| d.starts_with(partial)))
+}
+
+/// Windows 删除类命令删**受保护目标**（`windows-delete-root`；danger.ts
+/// `matchWindowsDeleteRoot` 的 Rust 移植）。按 token 判，口径与
+/// [`match_rm_protected_target`] 一致：命中删除命令后一次性收集递归旗标与操作数。
+///  * 递归 = `-r` … `-recurse`，或 cmd 风格命令的 `/s`；
+///  * 没给目标（由管道喂入，如 `Get-ChildItem C:\ | Remove-Item -Recurse`）且递归
+///    → 目标静态不可知，命中；
+///  * `-Filter` / `-Include` / `-Exclude` 的值是筛选条件，不算目标。
+fn match_windows_delete_root(cmd: &str) -> Option<String> {
+    for segment in cmd.split(SEGMENT_BOUNDARY) {
+        let mut cmd_style: Option<bool> = None;
+        let mut recursive = false;
+        let mut skip_next = false;
+        let mut operands: Vec<&str> = Vec::new();
+        for raw_tok in segment.split_whitespace() {
+            let tok = raw_tok.to_ascii_lowercase();
+            if cmd_style.is_none() {
+                if let Some((_, style)) = WIN_DELETE_NAMES
+                    .iter()
+                    .find(|(name, _)| *name == cmd_name(&tok))
+                {
+                    cmd_style = Some(*style);
+                }
+                continue;
+            }
+            let style = cmd_style.unwrap_or(false);
+            if skip_next {
+                skip_next = false;
+                continue;
+            }
+            if is_win_recursive_flag(&tok, style) {
+                recursive = true;
+                continue;
+            }
+            if tok.starts_with('-') {
+                if matches!(tok.as_str(), "-filter" | "-include" | "-exclude") {
+                    skip_next = true;
+                }
+                continue;
+            }
+            // cmd 风格命令的旗标（`/s` `/q` `/f`）；PowerShell 风格的 `rm` 之后 `/…` 是操作数
+            if style && WIN_CMD_FLAG.is_match(&tok) {
+                continue;
+            }
+            operands.push(raw_tok);
+        }
+        if cmd_style.is_some()
+            && recursive
+            && (operands.is_empty() || operands.iter().any(|op| is_protected_win_target(op)))
+        {
             return Some(excerpt(segment));
         }
     }
@@ -1033,12 +1407,18 @@ static RED_COMPILED: LazyLock<Vec<(&'static str, Regex, bool)>> = LazyLock::new(
         .collect()
 });
 
-/// 走 token 判定（非正则）的三条 red 规则名——[`scan_red`] 先判它们。
-const TOKEN_RED_RULES: &[&str] = &["delete-root", "find-mass-delete", "git-discard-all"];
+/// 走 token 判定（非正则）的 red 规则名——[`scan_red`] 先判它们。
+const TOKEN_RED_RULES: &[&str] = &[
+    "delete-root",
+    "windows-delete-root",
+    "find-mass-delete",
+    "git-discard-all",
+];
 
-/// 三条 token 规则各自的判定函数，顺序与 [`TOKEN_RED_RULES`] 一致。
-const TOKEN_RULE_FNS: [fn(&str) -> Option<String>; 3] = [
+/// 各 token 规则的判定函数，顺序与 [`TOKEN_RED_RULES`] 一致。
+const TOKEN_RULE_FNS: [fn(&str) -> Option<String>; 4] = [
     match_rm_protected_target,
+    match_windows_delete_root,
     match_find_mass_delete,
     match_git_discard_all,
 ];
@@ -1677,6 +2057,7 @@ mod tests {
         // （token 判定的三条不是正则，单列）。
         for kind in [
             "delete-root",
+            "windows-delete-root",
             "find-mass-delete",
             "git-discard-all",
             "disk-write",
@@ -1704,6 +2085,10 @@ mod tests {
             "iac-destroy",
             "storage-destroy",
             "system-file-clobber",
+            "windows-disk-wipe",
+            "macos-disk-wipe",
+            "windows-host-crash",
+            "windows-data-destroy",
         ] {
             let in_rust =
                 RED_RULES.iter().any(|(k, _, _, _)| *k == kind) || TOKEN_RED_RULES.contains(&kind);

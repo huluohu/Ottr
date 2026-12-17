@@ -37,6 +37,7 @@ import {
   type PlanStepStatus,
 } from "./aiModes";
 import { HOST_TOOL_PREFIX } from "./mcpTools";
+import { aiScopeHeading } from "./scopeLabel";
 
 /** 工具返回文本在面板里的显示上限（**发给模型的完整文本不截断**——
  *  截断只发生在渲染面；MCP 侧本身有 1 MiB 上限）。 */
@@ -662,7 +663,7 @@ export function DiagnosePanel({
         </span>
         <span className="ai-panel-meta">
           {request.hostName ? `${request.hostName} · ` : ""}
-          {scope ? `${scope.username ? `${scope.username}@` : ""}${scope.endpoint} · ` : ""}
+          {scope ? `${aiScopeHeading(scope)} · ` : ""}
           {session?.isProduction ? `${t("tabs.prodBadge")} · ` : ""}
           {targetDead ? `${t("ai.headerDisconnected")} · ` : ""}
           {active?.name ?? ""}

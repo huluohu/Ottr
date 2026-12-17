@@ -866,6 +866,7 @@ async function renderShot(): Promise<void> {
             kind: "ssh",
             endpoint: "192.168.9.58:22",
             username: "muniu",
+            local: null,
             hostId: 1,
           },
           runId: "run-1",

@@ -517,6 +517,11 @@
       "iac-destroy": "Destroy deployed cloud resources (terraform destroy, etc.)",
       "storage-destroy": "Destroy storage pools / partition tables",
       "system-file-clobber": "Overwrite critical system files (passwd, fstab, etc.)",
+      "windows-delete-root": "Recursively delete a drive root / system folder / user profile / registry root (Windows)",
+      "windows-disk-wipe": "Format / wipe a disk (Windows)",
+      "windows-host-crash": "Shutdown / restart / break the boot configuration (Windows)",
+      "windows-data-destroy": "Delete restore points / machine registry / a WSL distro, or open a whole drive's permissions (Windows)",
+      "macos-disk-wipe": "Erase / repartition a disk, or delete Time Machine backups (macOS)",
       "find-mass-delete": "Mass-delete files in system directories (find -delete)"
     },
     "menuExplain": "Explain",
@@ -541,17 +546,19 @@
     "errNoKey": "Could not read the API key (vault locked or backend unreachable). openai-compatible connects with an empty key when none is saved (Ollama needs no auth); Anthropic requires a key.",
     "openSettings": "Open settings",
     "prompt": {
-      "diagnose": "You are a senior ops engineer. The user ran a failing command in an SSH terminal. Provide: **Cause** (1-3 sentences based on the output), **Fix commands** (each in a ```bash fenced block, independently runnable), **Notes** (optional, 1 sentence). Answer in the UI language. [REDACTED_*] are redaction placeholders — keep them verbatim, never guess their content.",
+      "diagnose": "You are a senior ops engineer. The user ran a failing command in a terminal. Provide: **Cause** (1-3 sentences based on the output), **Fix commands** (each in a ```bash fenced block, independently runnable), **Notes** (optional, 1 sentence). Answer in the UI language. [REDACTED_*] are redaction placeholders — keep them verbatim, never guess their content.",
       "explain": "You are a terminal assistant. Explain the selected terminal content (error/log/text): what it means, likely causes, and (if applicable) suggested next commands in ```bash fenced blocks. Be concise, answer in the UI language. [REDACTED_*] are redaction placeholders — keep them verbatim.",
       "tools": "You may call the tools listed above to gather information or act on the system. **Tool calls only run after the user approves them**; if the user rejects a tool, answer with the information you already have.",
-      "hostTools": "You can also call the host tools (prefix ottr_): read-only ones (read output tail / read file / list directory) run directly and their results are handed back to you; the executing one (ottr_exec_command) follows the current mode stated in its tool description — in plan mode it is only recorded in the plan and never executed, in manual mode it waits as a step for your confirmation and runs only after you click Run, in auto mode read-only commands run directly while the rest are downgraded to your confirmation and dangerous commands are rejected outright. Plan your calls accordingly."
+      "hostTools": "You can also call the host tools (prefix ottr_): read-only ones (read output tail / read file / list directory) run directly and their results are handed back to you; the executing one (ottr_exec_command) follows the current mode stated in its tool description — in plan mode it is only recorded in the plan and never executed, in manual mode it waits as a step for your confirmation and runs only after you click Run, in auto mode read-only commands run directly while the rest are downgraded to your confirmation and dangerous commands are rejected outright. Plan your calls accordingly.",
+      "hostToolsLocalReadNote": "Exception: in a local session with auto-run off, read file / list directory are not available directly — read with the exec command tool instead (cat or sed -n for files, ls for directories); you get the content after the user confirms."
     },
     "msg": {
       "exitCode": "Exit code",
       "command": "Command",
       "outputTail": "Output tail",
       "explainTarget": "Explain this terminal content",
-      "hostContext": "Host notes"
+      "hostContext": "Host notes",
+      "localTarget": "Target: the user's own machine (OS: {{os}}, shell: {{shell}}). Commands run in a separate shell process starting from the home directory; nothing is typed into the user's terminal and nothing enters the shell history."
     },
     "tool": {
       "awaiting": "Waiting for tool approval",
@@ -618,7 +625,8 @@
       "needPath": "Missing the path argument; nothing was run.",
       "needCommand": "Missing the command argument; nothing was run.",
       "noScope": "No target scope is available, so the host cannot be reached.",
-      "localReadRejected": "Local terminal sessions do not expose host file reads (read the tail of the current terminal output instead)"
+      "localReadViaCommand": "This is a local session with auto-run off, so files are not read directly. Use the exec command tool instead (cat or sed -n for files, ls -la for directories); you get the content after the user confirms.",
+      "localReadViaCommandNote": " (not available in local sessions while auto-run is off; use the exec command tool instead)"
     },
     "nl2cmd": {
       "title": "AI Command",
@@ -710,6 +718,7 @@
     "conversationReadonlyNotice": "The connection was re-established: the conversation below belongs to the old connection and is read-only. Asking again starts a new conversation.",
     "newConversation": "New conversation",
     "headerDisconnected": "Disconnected",
+    "headerLocalTarget": "This machine",
     "auto": {
       "stepLimitReached": "Reached the per-round command limit ({{count}}); no further commands were run this round.",
       "durationLimitReached": "Reached the per-round time limit ({{seconds}}s); no further commands were run this round."

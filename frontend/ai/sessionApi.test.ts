@@ -18,6 +18,7 @@ const scope: AiScope = {
   scopeId: "scope-a",
   endpoint: "actual.example:2222",
   username: "connected-user",
+  local: null,
 };
 
 beforeEach(() => {
@@ -37,7 +38,13 @@ describe("aiSessionApi", () => {
 
   it("keeps local targets explicit with no host", async () => {
     const local: AiScopeTarget = { ...target, rustId: "local-1", kind: "local", hostId: null };
-    const opened: AiScope = { ...local, scopeId: "scope-local", endpoint: "local", username: null };
+    const opened: AiScope = {
+      ...local,
+      scopeId: "scope-local",
+      endpoint: "local",
+      username: null,
+      local: { os: "linux", shell: "bash" },
+    };
     invoke.mockResolvedValue(opened);
     await expect(aiSessionApi.open(local, "conversation-local", "request-local")).resolves.toEqual(opened);
     expect(invoke).toHaveBeenCalledExactlyOnceWith("ai_scope_open", {

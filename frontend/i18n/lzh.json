@@ -557,7 +557,7 @@
       "outputTail": "輸出尾部",
       "explainTarget": "解釋下終端文",
       "hostContext": "主機備註",
-      "localTarget": "目標：用戶之本機（系統：{{os}}，shell：{{shell}}）。令行於別起之 shell 行程，自家錄始，不現於用戶之終端。"
+      "localTarget": "目標：用戶之本機（系統：{{os}}，shell：{{shell}}）。令行於別起之 shell 行程，自家錄始，不代用戶敲令於終端，亦不入命令之史。"
     },
     "tool": {
       "awaiting": "俟工具確認",

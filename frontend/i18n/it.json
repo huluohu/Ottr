@@ -558,7 +558,7 @@
       "outputTail": "Coda dell'output",
       "explainTarget": "Spiega questo contenuto del terminale",
       "hostContext": "Note dell'host",
-      "localTarget": "Destinazione: la macchina dell'utente (OS: {{os}}, shell: {{shell}}). I comandi vengono eseguiti in un processo shell separato a partire dalla home; non compaiono mai nel terminale dell'utente."
+      "localTarget": "Destinazione: la macchina dell'utente (OS: {{os}}, shell: {{shell}}). I comandi vengono eseguiti in un processo shell separato a partire dalla home: nulla viene digitato nel terminale dell'utente e nulla entra nella cronologia della shell."
     },
     "tool": {
       "awaiting": "In attesa di approvazione dello strumento",

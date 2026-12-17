@@ -796,6 +796,10 @@ describe("修补批次（2026-11-04）", () => {
     expect(user).toContain("用户本机");
     expect(user).toContain("macos");
     expect(user).toContain("zsh");
+    // 说法要与真机一致：执行后终端里会显示 `[AI]` 标注行，所以不能写「不会出现在
+    // 终端里」；准确的是「不替用户敲命令、不进命令历史」（2026-12-17 真机走查揪出）。
+    expect(user).toContain("不进命令历史");
+    expect(user).not.toContain("不会出现在");
   });
 
   it("远程会话的首轮消息不带目标机器一行（给模型的内容不变）", async () => {

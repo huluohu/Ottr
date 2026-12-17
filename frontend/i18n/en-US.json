@@ -558,7 +558,7 @@
       "outputTail": "Output tail",
       "explainTarget": "Explain this terminal content",
       "hostContext": "Host notes",
-      "localTarget": "Target: the user's own machine (OS: {{os}}, shell: {{shell}}). Commands run in a separate shell process starting from the home directory; they never appear in the user's terminal."
+      "localTarget": "Target: the user's own machine (OS: {{os}}, shell: {{shell}}). Commands run in a separate shell process starting from the home directory; nothing is typed into the user's terminal and nothing enters the shell history."
     },
     "tool": {
       "awaiting": "Waiting for tool approval",

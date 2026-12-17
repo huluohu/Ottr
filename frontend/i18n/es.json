@@ -558,7 +558,7 @@
       "outputTail": "Final de la salida",
       "explainTarget": "Explicar este contenido de la terminal",
       "hostContext": "Notas del host",
-      "localTarget": "Destino: la máquina del usuario (SO: {{os}}, shell: {{shell}}). Los comandos se ejecutan en un proceso shell independiente desde el directorio home; nunca aparecen en la terminal del usuario."
+      "localTarget": "Destino: la máquina del usuario (SO: {{os}}, shell: {{shell}}). Los comandos se ejecutan en un proceso shell independiente desde el directorio home: no se escriben en la terminal del usuario ni entran en el historial del shell."
     },
     "tool": {
       "awaiting": "Esperando aprobación de la herramienta",

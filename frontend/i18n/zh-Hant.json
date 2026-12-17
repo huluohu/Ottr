@@ -557,7 +557,7 @@
       "outputTail": "輸出尾部",
       "explainTarget": "解釋以下終端內容",
       "hostContext": "主機備註",
-      "localTarget": "目標：使用者本機（系統：{{os}}，shell：{{shell}}）。命令在獨立的 shell 行程裏執行、從家目錄開始，不會出現在使用者的終端裏。"
+      "localTarget": "目標：使用者本機（系統：{{os}}，shell：{{shell}}）。命令在獨立的 shell 行程裏執行、從家目錄開始，不會替使用者在終端裏敲命令，也不進命令歷史。"
     },
     "tool": {
       "awaiting": "等待確認工具呼叫",

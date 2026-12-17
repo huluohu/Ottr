@@ -557,7 +557,7 @@
       "outputTail": "输出尾部",
       "explainTarget": "解释以下终端内容",
       "hostContext": "主机备注",
-      "localTarget": "目标：用户本机（系统：{{os}}，shell：{{shell}}）。命令在独立的 shell 进程里执行、从家目录开始，不会出现在用户的终端里。"
+      "localTarget": "目标：用户本机（系统：{{os}}，shell：{{shell}}）。命令在独立的 shell 进程里执行、从家目录开始，不会替用户在终端里敲命令，也不进命令历史。"
     },
     "tool": {
       "awaiting": "等待确认工具调用",

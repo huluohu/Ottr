@@ -67,6 +67,11 @@ pub use commands::forward::ForwardManager;
 pub use commands::batch::{
     BatchResultEvent, BatchStatus, BatchTargetInput, ExecResolver, run_batch,
 };
+// 本地终端会话 AI 执行 / 读取的纯函数面公开给独立测试二进制
+// （tests/ai_local_exec.rs：真起 shell、超时杀整组进程、家目录读取——macOS /
+// Windows 没有测试机，由 CI runner 实跑；引用界面层的测试二进制在 Windows
+// 起不来，见上游 tauri#14580）。
+pub use commands::ai_local;
 // Phase 2 Task 3（B10 上半）：远端编辑生命周期核公开给夹具集成测试
 // （tests/remote_edit_fixture.rs：下载→编辑→回传→冲突→覆盖→清理全链）。
 pub use commands::remote_edit::{

@@ -3702,6 +3702,7 @@ dependencies = [
  "base64 0.22.1",
  "keyring",
  "lettre",
+ "libc",
  "objc2",
  "objc2-app-kit",
  "objc2-foundation",

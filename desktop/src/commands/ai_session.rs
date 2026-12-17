@@ -119,7 +119,7 @@ const AI_SCOPE_MAX_PLAN_STEPS: usize = 128;
 const AI_SCOPE_EXEC_TIMEOUT: Duration = Duration::from_secs(30);
 /// 执行面单条输出的**上限**（字节，stdout / stderr 各自）：超限截断 +
 /// `truncated` 标记（与设计 §3.5 护栏表同值 64 KiB）。
-const AI_SCOPE_EXEC_MAX_BYTES: usize = 64 * 1024;
+pub(crate) const AI_SCOPE_EXEC_MAX_BYTES: usize = 64 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "lowercase")]

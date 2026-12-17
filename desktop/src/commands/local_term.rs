@@ -80,7 +80,8 @@ pub(crate) struct LocalSessionEntry {
 
 /// 登录参数（`-l`）白名单：bash/zsh/sh 系读 profile；其余（含测试假身
 /// `cat`、fish 等不支持或语义不同的）不加——`cat -l` 是非法选项。
-fn takes_login_flag(path: &str) -> bool {
+/// AI 本地执行（`ai_local.rs`）复用同一张白名单，保证与本地终端同口径。
+pub(crate) fn takes_login_flag(path: &str) -> bool {
     let base = path.rsplit(['/', '\\']).next().unwrap_or(path);
     matches!(base, "bash" | "zsh" | "sh" | "ash" | "dash" | "ksh")
 }
@@ -185,8 +186,10 @@ fn shell_kind(path: &str) -> Option<&'static str> {
 /// Windows：`$SHELL`（git-bash 等用户自设）→ `powershell.exe`（系统盘固定
 /// 位置，Windows 必有）→ `ComSpec`（cmd.exe）——此前的实现会落到不存在的
 /// `/bin/sh`，Windows 本地终端根本起不来（2026-10-21 评估发现）。
+/// AI 本地执行（`ai_local.rs`）复用同一选择，保证 AI 的命令跑在与用户本地
+/// 终端**同一个 shell** 里。
 #[cfg(target_os = "windows")]
-fn pick_shell() -> String {
+pub(crate) fn pick_shell() -> String {
     if let Ok(shell) = std::env::var("SHELL")
         && !shell.trim().is_empty()
         && std::path::Path::new(shell.trim()).exists()
@@ -202,7 +205,7 @@ fn pick_shell() -> String {
 }
 
 #[cfg(not(target_os = "windows"))]
-fn pick_shell() -> String {
+pub(crate) fn pick_shell() -> String {
     if let Ok(shell) = std::env::var("SHELL")
         && !shell.trim().is_empty()
     {

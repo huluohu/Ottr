@@ -152,6 +152,12 @@ keyring = { version = "3", features = ["windows-native"] }
 [target.'cfg(target_os = "linux")'.dependencies]
 keyring = { version = "3", features = ["sync-secret-service"] }
 
+# 本地会话 AI 执行的超时收尾（2026-12-17，commands/ai_local.rs）：子进程自成
+# 进程组后 `kill(-pgid, SIGKILL)` 整组回收，不留孙进程。仅 Unix；Windows 走
+# `taskkill /T /F`（系统命令，无需依赖）。
+[target.'cfg(unix)'.dependencies]
+libc = { workspace = true }
+
 [dev-dependencies]
 # HTTP 插件 scope 匹配语义回归守卫（desktop/tests/http_scope_probe.rs）：
 # 与 tauri-plugin-http 同版本 urlpattern（能力门 scope 的匹配语义）。仅测试用。

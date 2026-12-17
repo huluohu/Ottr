@@ -17,8 +17,14 @@
 use std::time::{Duration, Instant};
 
 use ottr_lib::ai_local::{
-    ShellInvocation, ShellKind, exec_with_timeout, run_shell, shell_invocation, shell_label,
+    ShellInvocation, ShellKind, exec_with_timeout, list_dir_within, read_file_within, run_shell,
+    shell_invocation, shell_label,
 };
+
+/// 临时目录里的某个路径 → 字符串形态（喂给读取面）。
+fn path_text(dir: &tempfile::TempDir, name: &str) -> String {
+    dir.path().join(name).to_string_lossy().into_owned()
+}
 
 #[cfg(unix)]
 fn sh(command: &str) -> ShellInvocation {
@@ -273,4 +279,151 @@ async fn exec_with_timeout_uses_the_users_shell() {
         "{:?}",
         out.stdout
     );
+}
+
+// ---------------------------------------------------------------------------
+// 读取面：read_file_within / list_dir_within（根由调用方给——测试用临时目录，
+// 不碰真实家目录）
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn read_returns_content() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("a.txt"), "hello").unwrap();
+
+    let file = read_file_within(root.path(), &path_text(&root, "a.txt"))
+        .await
+        .unwrap();
+    assert_eq!(file.content, "hello");
+    assert_eq!(file.size, 5);
+    assert!(!file.truncated);
+    // 回报的是解析后的真实路径（与远程 SFTP 面同口径）。
+    let canonical = std::fs::canonicalize(root.path().join("a.txt")).unwrap();
+    assert_eq!(file.path, canonical.to_string_lossy());
+}
+
+#[tokio::test]
+async fn read_truncates_at_64k() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("big.txt"), "x".repeat(70_000)).unwrap();
+
+    let file = read_file_within(root.path(), &path_text(&root, "big.txt"))
+        .await
+        .unwrap();
+    assert_eq!(file.content.len(), 65_536);
+    assert!(file.truncated);
+    assert_eq!(file.size, 70_000);
+}
+
+#[tokio::test]
+async fn read_rejects_files_over_hard_limit() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("huge.txt"), vec![b'y'; 300_000]).unwrap();
+
+    let err = read_file_within(root.path(), &path_text(&root, "huge.txt"))
+        .await
+        .unwrap_err();
+    assert!(err.contains("exceeds the 256 KiB read limit"), "{err}");
+}
+
+#[tokio::test]
+async fn read_rejects_directories() {
+    let root = tempfile::tempdir().unwrap();
+
+    let err = read_file_within(root.path(), &root.path().to_string_lossy())
+        .await
+        .unwrap_err();
+    assert!(err.contains("path is a directory"), "{err}");
+}
+
+#[tokio::test]
+async fn read_rejects_relative_dots_and_nul() {
+    let root = tempfile::tempdir().unwrap();
+
+    let err = read_file_within(root.path(), "a.txt").await.unwrap_err();
+    assert!(err.contains("absolute"), "{err}");
+
+    let with_dots = root.path().join("..").join("x");
+    let err = read_file_within(root.path(), &with_dots.to_string_lossy())
+        .await
+        .unwrap_err();
+    assert!(err.contains("must not contain '..'"), "{err}");
+
+    let err = read_file_within(root.path(), "a\0b").await.unwrap_err();
+    assert!(err.contains("NUL"), "{err}");
+}
+
+#[tokio::test]
+async fn read_rejects_paths_outside_root() {
+    let root = tempfile::tempdir().unwrap();
+    let other = tempfile::tempdir().unwrap();
+    std::fs::write(other.path().join("secret.txt"), "s3cret").unwrap();
+
+    let err = read_file_within(root.path(), &path_text(&other, "secret.txt"))
+        .await
+        .unwrap_err();
+    assert!(err.contains("outside the scope read root"), "{err}");
+    assert!(
+        !err.contains("s3cret"),
+        "rejection must not leak content: {err}"
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn read_follows_symlinks_then_checks_root() {
+    let root = tempfile::tempdir().unwrap();
+    let other = tempfile::tempdir().unwrap();
+    std::fs::write(other.path().join("secret.txt"), "s3cret").unwrap();
+    std::os::unix::fs::symlink(
+        other.path().join("secret.txt"),
+        root.path().join("link.txt"),
+    )
+    .unwrap();
+
+    let err = read_file_within(root.path(), &path_text(&root, "link.txt"))
+        .await
+        .unwrap_err();
+    assert!(err.contains("outside the scope read root"), "{err}");
+}
+
+#[tokio::test]
+async fn list_reports_names_and_types() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::create_dir(root.path().join("d")).unwrap();
+    std::fs::write(root.path().join("b.txt"), "hi").unwrap();
+
+    let listing = list_dir_within(root.path(), &root.path().to_string_lossy())
+        .await
+        .unwrap();
+    assert_eq!(listing.entries.len(), 2);
+    let dir = listing.entries.iter().find(|e| e.name == "d").unwrap();
+    assert!(dir.is_dir);
+    let file = listing.entries.iter().find(|e| e.name == "b.txt").unwrap();
+    assert!(!file.is_dir);
+    assert_eq!(file.size, 2);
+}
+
+#[tokio::test]
+async fn list_is_capped_at_512_entries() {
+    let root = tempfile::tempdir().unwrap();
+    for i in 0..600 {
+        std::fs::write(root.path().join(format!("f{i:03}.txt")), b"").unwrap();
+    }
+
+    let listing = list_dir_within(root.path(), &root.path().to_string_lossy())
+        .await
+        .unwrap();
+    assert_eq!(listing.entries.len(), 512);
+}
+
+#[tokio::test]
+async fn list_rejects_paths_outside_root() {
+    let root = tempfile::tempdir().unwrap();
+    let other = tempfile::tempdir().unwrap();
+
+    let err = list_dir_within(root.path(), &other.path().to_string_lossy())
+        .await
+        .unwrap_err();
+    assert!(err.contains("outside the scope read root"), "{err}");
 }

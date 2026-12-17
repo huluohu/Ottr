@@ -1,6 +1,6 @@
 //! 本地终端会话的 AI 动作**本机实现**（2026-12-17）：纯函数，不依赖 AppState
 //! ——作用域 / 档位 / 护栏 / 复核等所有闸门在 `ai_session.rs`，本模块只管
-//! 「在用户本机上把一条命令跑起来」。
+//! 「在用户本机上把一条命令跑起来、把家目录内的一个文件读出来」。
 //!
 //! **为什么是独立进程、不打进用户的终端**：远程会话的 AI 命令走独立的 exec
 //! 通道（不落用户终端、不进 shell 历史、不抢行缓冲）。本地按同一口径——与
@@ -18,6 +18,7 @@
 //! （macOS / Windows 没有测试机，由 CI runner 实跑）。
 
 use std::ffi::OsString;
+use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
@@ -25,7 +26,10 @@ use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::{ChildStderr, ChildStdout};
 
-use super::ai_session::AI_SCOPE_EXEC_MAX_BYTES;
+use super::ai_session::{
+    AI_SCOPE_EXEC_MAX_BYTES, AI_SCOPE_FILE_HARD_MAX_BYTES, AI_SCOPE_FILE_MAX_BYTES,
+    AI_SCOPE_IO_TIMEOUT, AI_SCOPE_LIST_MAX_ENTRIES, AiScopeEntry, AiScopeFile, AiScopeListing,
+};
 use super::local_term::{pick_shell, takes_login_flag};
 
 /// 每路输出（stdout / stderr）最多保留的字节数 + 1：多留的 1 字节是「确实截断
@@ -295,4 +299,141 @@ async fn kill_tree(pid: u32) {
         .stderr(Stdio::null())
         .status()
         .await;
+}
+
+// ---------------------------------------------------------------------------
+// 读取面：家目录为根，上限与远程 SFTP 面同值
+// ---------------------------------------------------------------------------
+
+/// 本机只读根 = 家目录（解析软链接后的真实路径）。与远程的「远端家目录」同
+/// 口径。取不到家目录一律拒——边界说不清就不读。
+pub async fn local_read_root() -> Result<PathBuf, String> {
+    let home = home_dir()
+        .ok_or_else(|| "AI read rejected: cannot determine the local home directory".to_string())?;
+    tokio::fs::canonicalize(&home)
+        .await
+        .map_err(|e| format!("AI read rejected: cannot determine the local home directory: {e}"))
+}
+
+/// 路径静态校验：绝对路径、不含 NUL、不含 `..` 段（`/` 与 `\` 都算分隔符）。
+/// 真正的边界判定在解析软链接之后（见 [`resolve_within`]）。
+pub fn validate_local_path(path: &str) -> Result<(), String> {
+    if path.is_empty() {
+        return Err("AI read rejected: empty path".into());
+    }
+    if path.as_bytes().contains(&0) {
+        return Err("AI read rejected: path contains NUL".into());
+    }
+    if !Path::new(path).is_absolute() {
+        return Err("AI read rejected: path must be an absolute local path".into());
+    }
+    if path.split(['/', '\\']).any(|seg| seg == "..") {
+        return Err("AI read rejected: path must not contain '..' segments".into());
+    }
+    Ok(())
+}
+
+/// 解析软链接后的真实路径必须落在只读根内（按路径段精确比较）。
+async fn resolve_within(path: &str, root: &Path) -> Result<PathBuf, String> {
+    let canonical = tokio::fs::canonicalize(path)
+        .await
+        .map_err(|e| format!("AI read rejected: resolve path failed: {e}"))?;
+    let root = tokio::fs::canonicalize(root)
+        .await
+        .map_err(|e| format!("AI read rejected: resolve scope root failed: {e}"))?;
+    if canonical.strip_prefix(&root).is_err() {
+        return Err(format!(
+            "AI read rejected: path {path} is outside the scope read root ({})",
+            root.display()
+        ));
+    }
+    Ok(canonical)
+}
+
+/// 读取面的整段 IO 都有上限（与远程面同款）：家目录挂在慢盘 / 网络卷上时不会
+/// 把整条命令挂死。
+async fn timed<T>(io: impl Future<Output = Result<T, String>>) -> Result<T, String> {
+    tokio::time::timeout(AI_SCOPE_IO_TIMEOUT, io)
+        .await
+        .map_err(|_| {
+            format!(
+                "AI read rejected: timed out after {}s",
+                AI_SCOPE_IO_TIMEOUT.as_secs()
+            )
+        })?
+}
+
+/// 本地读文件（解析真实路径 → 落在根内 → 目录即拒 → 硬上限 → 读 → 软上限截断）。
+pub async fn read_file_within(root: &Path, path: &str) -> Result<AiScopeFile, String> {
+    validate_local_path(path)?;
+    let io = async {
+        let canonical = resolve_within(path, root).await?;
+        let meta = tokio::fs::metadata(&canonical)
+            .await
+            .map_err(|e| format!("AI read rejected: stat failed: {e}"))?;
+        if meta.is_dir() {
+            return Err("AI read rejected: path is a directory".to_string());
+        }
+        if meta.len() > AI_SCOPE_FILE_HARD_MAX_BYTES {
+            return Err(format!(
+                "AI read rejected: file exceeds the {} KiB read limit ({} bytes)",
+                AI_SCOPE_FILE_HARD_MAX_BYTES / 1024,
+                meta.len()
+            ));
+        }
+        let file = tokio::fs::File::open(&canonical)
+            .await
+            .map_err(|e| format!("AI read rejected: read failed: {e}"))?;
+        let mut bytes = Vec::with_capacity(meta.len() as usize + 1);
+        // 最多读到硬上限 + 1 字节：stat 之后文件又长大了也不会整份读进内存。
+        file.take(AI_SCOPE_FILE_HARD_MAX_BYTES + 1)
+            .read_to_end(&mut bytes)
+            .await
+            .map_err(|e| format!("AI read rejected: read failed: {e}"))?;
+        Ok::<_, String>((canonical, meta.len(), bytes))
+    };
+    let (canonical, size, bytes) = timed(io).await?;
+    let cut = bytes.len().min(AI_SCOPE_FILE_MAX_BYTES);
+    Ok(AiScopeFile {
+        path: canonical.to_string_lossy().into_owned(),
+        size: size.max(bytes.len() as u64),
+        content: String::from_utf8_lossy(&bytes[..cut]).into_owned(),
+        truncated: bytes.len() > AI_SCOPE_FILE_MAX_BYTES,
+    })
+}
+
+/// 本地列目录（解析真实路径 → 落在根内 → 最多 512 条）。
+pub async fn list_dir_within(root: &Path, path: &str) -> Result<AiScopeListing, String> {
+    validate_local_path(path)?;
+    let io = async {
+        let canonical = resolve_within(path, root).await?;
+        let mut dir = tokio::fs::read_dir(&canonical)
+            .await
+            .map_err(|e| format!("AI read rejected: list dir failed: {e}"))?;
+        let mut entries = Vec::new();
+        while entries.len() < AI_SCOPE_LIST_MAX_ENTRIES {
+            let Some(entry) = dir
+                .next_entry()
+                .await
+                .map_err(|e| format!("AI read rejected: list dir failed: {e}"))?
+            else {
+                break;
+            };
+            // 不跟随软链接（与 SFTP readdirplus 同口径）：类型 / 大小取目录项
+            // 自身。取不到元数据的项跳过——列目录不因个别坏项整体失败。
+            let Ok(meta) = tokio::fs::symlink_metadata(entry.path()).await else {
+                continue;
+            };
+            entries.push(AiScopeEntry {
+                name: entry.file_name().to_string_lossy().into_owned(),
+                is_dir: meta.is_dir(),
+                size: meta.len(),
+            });
+        }
+        Ok::<_, String>(AiScopeListing {
+            path: canonical.to_string_lossy().into_owned(),
+            entries,
+        })
+    };
+    timed(io).await
 }

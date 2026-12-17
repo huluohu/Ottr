@@ -100,14 +100,14 @@ const INSERT_MAX_BYTES: usize = 4096;
 const CONTEXT_MAX_BYTES: u32 = 1 << 20;
 /// 只读面单次 I/O 超时（秒）：读文件/列目录共用（与设计 §3.5 单条命令超时
 /// 同值 30s——超时即失败，绝不无限等）。
-const AI_SCOPE_IO_TIMEOUT: Duration = Duration::from_secs(30);
+pub(crate) const AI_SCOPE_IO_TIMEOUT: Duration = Duration::from_secs(30);
 /// 读文件**返回内容**上限（字节）：超出截断 + `truncated` 标记。
-const AI_SCOPE_FILE_MAX_BYTES: usize = 64 * 1024;
+pub(crate) const AI_SCOPE_FILE_MAX_BYTES: usize = 64 * 1024;
 /// 读文件**硬上限**（字节）：超过直接拒（不把大文件读进内存——AI 侧拿到
 /// 半截大文件是事故源，同 MCP read_file 口径）；软上限与硬上限之间才截断。
-const AI_SCOPE_FILE_HARD_MAX_BYTES: u64 = 256 * 1024;
+pub(crate) const AI_SCOPE_FILE_HARD_MAX_BYTES: u64 = 256 * 1024;
 /// 列目录条目上限：超出截断（防超大目录撑爆面板与模型上下文）。
-const AI_SCOPE_LIST_MAX_ENTRIES: usize = 512;
+pub(crate) const AI_SCOPE_LIST_MAX_ENTRIES: usize = 512;
 /// 每作用域计划步骤上限：满员拒绝新登记（登记即有界）。
 const AI_SCOPE_MAX_PLAN_STEPS: usize = 128;
 /// 执行面单条命令的**消费侧硬超时**（秒）：超时 → 显式关闭 exec 通道

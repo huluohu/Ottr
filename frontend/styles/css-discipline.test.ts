@@ -180,6 +180,15 @@ describe("CSS 纪律守卫（评审整改防复发）", () => {
     it("终端行必须是定位上下文（隐藏 holder 的包含块正确 → 切视图不再给远端发假 SIGWINCH）", () => {
       expect(css).toMatch(/\.term-main-row \{[^}]*position: relative/s);
     });
+
+    it("主机区滚动条必须始终占位，且比设置页更窄（2026-12-17 用户两次反馈：系统悬浮滚动条压在主机行的编辑/关闭按钮上并抢走点击；滚动条不要这么宽）", () => {
+      // 行尾按钮贴着滚动区右沿：滚动条只要悬浮在内容上就会盖住它 → 滚动条必须始终
+      // 占位。主机区规格（27-sidebar.css）= 占位 4px、可见 2px（两侧各 1px 透明边）。
+      expect(css).toMatch(/\.sidebar-hosts::-webkit-scrollbar\s*\{[^}]*width:\s*4px/s);
+      expect(css).toMatch(/\.sidebar-hosts::-webkit-scrollbar-thumb\s*\{[^}]*border:\s*1px solid transparent/s);
+      // 不得混进设置页的 6px 共用规则：那边的滑块透明边是 2px，套到 4px 轨道上滑块会被压没。
+      expect(css).not.toMatch(/\.sidebar-hosts::-webkit-scrollbar\s*\{[^}]*width:\s*6px/s);
+    });
   });
 
   it("字段标签堆叠契约（2026-10-15 用户反馈：CronPanel 脚本域 textarea 与标签内联崩坏——.grow 是零定义死类名，form-row 内靠控件 width:100% 换行假象兜底，行外裸露即崩）：三处规则必须在位", () => {

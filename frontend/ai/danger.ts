@@ -77,11 +77,32 @@ function unquote(tok: string): string {
   return m ? m[1] : tok;
 }
 
-/** 命令名：去掉路径前缀（`/usr/bin/systemctl` → `systemctl`）与绕过别名的反斜杠（`\rm` → `rm`）。 */
-function cmdName(tok: string): string {
-  const name = unquote(tok).replace(/^\\+/, "");
+/** Windows 可执行文件的后缀（比较命令名时剥掉：`rm.exe` → `rm`）。 */
+const WIN_EXE_SUFFIX = /\.(?:exe|cmd|bat|ps1|vbs)$/i;
+
+/** Windows 路径打头：盘符（`C:\…`）或根相对（`\Windows\…`）。 */
+const WIN_PATH_HEAD = /^[A-Za-z]:\\|\\/;
+
+/**
+ * 路径前缀与可执行后缀的剥离（**不碰引号**——引号里是字符串不是命令）：
+ * `/usr/bin/systemctl` → `systemctl`、`C:\Windows\System32\rm.exe` → `rm`、
+ * 绕过别名的反斜杠 `\rm` → `rm`、`SHUTDOWN.EXE` → `SHUTDOWN`。反斜杠只在
+ * Windows 路径形态下才当分隔符——POSIX 的 `a\b` 是转义，不是路径。
+ */
+function stripPathExt(rawName: string): string {
+  let name = rawName;
+  if (WIN_PATH_HEAD.test(name)) {
+    const cut = name.lastIndexOf("\\");
+    if (cut >= 0) name = name.slice(cut + 1);
+  }
   const i = name.lastIndexOf("/");
-  return i < 0 ? name : name.slice(i + 1);
+  name = i < 0 ? name : name.slice(i + 1);
+  return name.replace(/^\\+/, "").replace(WIN_EXE_SUFFIX, "");
+}
+
+/** 命令名：先去掉整段包裹的引号，再 [`stripPathExt`]。 */
+function cmdName(tok: string): string {
+  return stripPathExt(unquote(tok));
 }
 
 /** 从 `pos` 起的第一个 token：`[词, 起点, 终点]`；之后只有空白则 null。 */
@@ -137,6 +158,7 @@ export function nestedCommandLines(cmd: string, depth = 3): string[] {
     let sawShellLike = false;
     let sawAnsible = false;
     let sawStringCmd = false;
+    let sawWinShell = "";
     const finishTok = (end: number): void => {
       const tok = text.slice(tokStart, end);
       tokStart = end;
@@ -146,8 +168,12 @@ export function nestedCommandLines(cmd: string, depth = 3): string[] {
       if (SHELL_LIKE.has(name)) sawShellLike = true;
       if (name === "ansible") sawAnsible = true;
       if (STRING_COMMANDS.has(name)) sawStringCmd = true;
+      const lower = name.toLowerCase();
+      if (WIN_SHELLS.has(lower)) sawWinShell = lower;
     };
     const quoteIsCommand = (): boolean => {
+      // Windows shell 的「其后是命令」旗标按原词判（`cmd /c` 的 `/c` 不是路径前缀形态）
+      if (sawWinShell && lastTok && WIN_SHELLS.get(sawWinShell)!.test(lastTok)) return true;
       const last = lastTok ? cmdName(lastTok) : "";
       if (last.startsWith("-")) {
         if (isCommandFlag(last) && sawShellLike) return true;
@@ -187,6 +213,7 @@ export function nestedCommandLines(cmd: string, depth = 3): string[] {
         sawShellLike = false;
         sawAnsible = false;
         sawStringCmd = false;
+        sawWinShell = "";
         continue;
       }
       if (/\s/.test(ch)) {
@@ -199,9 +226,17 @@ export function nestedCommandLines(cmd: string, depth = 3): string[] {
   return out;
 }
 
-/** 要当作命令行扫的全部文本：原文 + 引号里嵌着的命令行。 */
+/**
+ * 要当作命令行扫的全部文本：原文 + 引号里嵌着的命令行 + **去反引号的变体**。
+ * PowerShell 用反引号转义（`` `r`m -rf / ``）；而反引号在 POSIX 里是命令替换的
+ * 边界，切段会把词拆散（`r` | `m -rf /`，两头都认不出 rm）。两种读法都扫一遍。
+ */
 function commandLines(text: string): string[] {
-  return [text, ...nestedCommandLines(text)];
+  const lines = [text, ...nestedCommandLines(text)];
+  const stripped = lines
+    .filter((l) => l.includes("\x60"))
+    .map((l) => l.replace(/\x60/g, ""));
+  return [...lines, ...stripped];
 }
 
 /** 包装命令：它后面跟的才是真正要执行的命令（`sudo systemctl reboot`）。 */
@@ -215,6 +250,17 @@ const WRAPPERS_WITH_BARE_ARG: ReadonlySet<string> = new Set(["timeout", "ssh"]);
 
 /** `sh -c 命令串`：带 c 的旗标之后是命令。 */
 const SHELLS: ReadonlySet<string> = new Set(["sh", "bash", "zsh", "dash", "ksh"]);
+
+/**
+ * Windows shell：`cmd /c|/k 命令串`、`powershell|pwsh -Command|-c 命令串`（旗标不分
+ * 大小写）——其后（带引号或不带引号）是另一条命令，与 `sh -c` 同款提取。
+ * 值 = 「其后是命令」的旗标。
+ */
+const WIN_SHELLS: ReadonlyMap<string, RegExp> = new Map([
+  ["cmd", /^\/[ck]$/i],
+  ["powershell", /^-(?:command|c)$/i],
+  ["pwsh", /^-(?:command|c)$/i],
+]);
 
 /**
  * 包装命令之后「真正的命令」可能从哪些位置开始。包装命令的选项带不带值不猜
@@ -260,19 +306,27 @@ export function commandStarts(text: string): string[] {
     if (!first) return;
     const [word, start, end] = first;
     out.push(cmd.slice(start));
-    if (depth <= 0) return;
     const name = cmdName(word);
+    // 路径 / 可执行后缀形态的首词（`C:\…\rm.exe`）另给一份归一后的起点（`rm …`）；
+    // 引号不剥（`'print("reboot")'` 里的 "reboot" 是字符串，不是命令）。
+    const bare = stripPathExt(word);
+    if (bare !== word) out.push(bare + cmd.slice(end));
+    if (depth <= 0) return;
+    const winFlag = WIN_SHELLS.get(name.toLowerCase());
     if (WRAPPERS.has(name)) {
       for (const p of wrapperArgStarts(cmd, end, WRAPPERS_WITH_BARE_ARG.has(name))) {
         walk(cmd.slice(p), depth - 1);
       }
-    } else if (SHELLS.has(name)) {
-      // 找到 `-c` 旗标，其后是命令（带引号的由 nestedCommandLines 取出，这里接着看引号之后 / 不带引号的 `sh -c reboot`）
+    } else if (SHELLS.has(name) || winFlag) {
+      // 找到「其后是命令」的旗标（sh 的 `-c`；cmd 的 `/c`；PowerShell 的 `-Command`），
+      // 其后是命令（带引号的由 nestedCommandLines 取出，这里接着看引号之后 / 不带引号的 `sh -c reboot`）
       let pos = end;
       for (let n = 0; n < 16; n++) {
         const tok = tokenAt(cmd, pos);
-        if (!tok || !tok[0].startsWith("-")) break;
-        if (isCommandFlag(tok[0])) {
+        if (!tok) break;
+        const flagLike = tok[0].startsWith("-") || (winFlag !== undefined && tok[0].startsWith("/"));
+        if (!flagLike) break;
+        if (winFlag ? winFlag.test(tok[0]) : isCommandFlag(tok[0])) {
           walk(cmd.slice(tok[2]), depth - 1);
           break;
         }

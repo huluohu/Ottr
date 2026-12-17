@@ -409,11 +409,60 @@ fn strip_trailing_slashes(mut s: &str) -> &str {
 // 命令行与命令位置（danger.ts 的 commandLines / commandStarts 的 Rust 移植）
 // ---------------------------------------------------------------------------
 
-/// 命令名：去掉路径前缀（`/usr/bin/systemctl` → `systemctl`）与绕过别名的反斜杠
-/// （`\rm` → `rm`）；整段包裹的引号一并去掉。
+/// Windows 路径打头：盘符（`C:\…`）或根相对（`\Windows\…`）。
+fn is_win_path_head(name: &str) -> bool {
+    let b = name.as_bytes();
+    (b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && b[2] == b'\\')
+        || name.starts_with('\\')
+}
+
+/// 剥掉 Windows 可执行文件的后缀（`rm.exe` → `rm`；不分大小写；其余原样返回）。
+fn strip_exe_suffix(name: &str) -> &str {
+    const SUFFIXES: [&str; 5] = [".exe", ".cmd", ".bat", ".ps1", ".vbs"];
+    for suffix in SUFFIXES {
+        // `get` 而不是直接切片：起点若落在多字节字符中间（`cat ürm`）就不是后缀，不能 panic。
+        if let Some(head) = name
+            .len()
+            .checked_sub(suffix.len())
+            .and_then(|cut| name.get(..cut))
+            && name[head.len()..].eq_ignore_ascii_case(suffix)
+        {
+            return head;
+        }
+    }
+    name
+}
+
+/// 路径前缀与可执行后缀的剥离（**不碰引号**——引号里是字符串不是命令）：
+/// `/usr/bin/systemctl` → `systemctl`、`C:\Windows\System32\rm.exe` → `rm`、
+/// 绕过别名的反斜杠 `\rm` → `rm`、`SHUTDOWN.EXE` → `SHUTDOWN`。反斜杠只在
+/// Windows 路径形态下才当分隔符——POSIX 的 `a\b` 是转义，不是路径。
+fn strip_path_ext(raw_name: &str) -> &str {
+    let mut name = raw_name;
+    if is_win_path_head(name)
+        && let Some(cut) = name.rfind('\\')
+    {
+        name = &name[cut + 1..];
+    }
+    let name = name.rsplit('/').next().unwrap_or(name);
+    strip_exe_suffix(name.trim_start_matches('\\'))
+}
+
+/// 命令名：先去掉整段包裹的引号，再 [`strip_path_ext`]。
 fn cmd_name(tok: &str) -> &str {
-    let name = unquote(tok).trim_start_matches('\\');
-    name.rsplit('/').next().unwrap_or(name)
+    strip_path_ext(unquote(tok))
+}
+
+/// Windows shell 的「其后是命令」旗标（不分大小写）：`cmd /c|/k`、
+/// `powershell|pwsh -Command|-c`。入参须是小写 shell 名；返回原词的判定函数。
+fn win_shell_flag(lower_shell: &str) -> Option<fn(&str) -> bool> {
+    match lower_shell {
+        "cmd" => Some(|tok| tok.eq_ignore_ascii_case("/c") || tok.eq_ignore_ascii_case("/k")),
+        "powershell" | "pwsh" => {
+            Some(|tok| tok.eq_ignore_ascii_case("-command") || tok.eq_ignore_ascii_case("-c"))
+        }
+        _ => None,
+    }
 }
 
 /// 从 `pos` 起的第一个 token：`(词, 起点, 终点)`；之后只有空白则 `None`。
@@ -504,6 +553,8 @@ fn nested_command_lines<'a>(text: &'a str, depth: u32, out: &mut Vec<&'a str>) {
             saw_shell_like: bool,
             saw_ansible: bool,
             saw_string_cmd: bool,
+            /// 本段里出现过的 Windows shell 的「其后是命令」旗标判定。
+            saw_win_shell: Option<fn(&str) -> bool>,
         }
         impl<'a> Roll<'a> {
             fn finish_tok(&mut self, text: &'a str, end: usize) {
@@ -523,6 +574,9 @@ fn nested_command_lines<'a>(text: &'a str, depth: u32, out: &mut Vec<&'a str>) {
                 if STRING_COMMANDS.contains(&name) {
                     self.saw_string_cmd = true;
                 }
+                if let Some(is_flag) = win_shell_flag(&name.to_ascii_lowercase()) {
+                    self.saw_win_shell = Some(is_flag);
+                }
             }
             fn reset_segment(&mut self, pos: usize) {
                 *self = Roll {
@@ -531,6 +585,14 @@ fn nested_command_lines<'a>(text: &'a str, depth: u32, out: &mut Vec<&'a str>) {
                 };
             }
             fn quote_is_command(&self) -> bool {
+                // Windows shell 的「其后是命令」旗标按**原词**判（`cmd /c` 的 `/c`
+                // 不是路径前缀形态）。
+                if let Some(is_flag) = self.saw_win_shell
+                    && let Some(raw) = self.last_tok
+                    && is_flag(raw)
+                {
+                    return true;
+                }
                 let Some(last) = self.last_tok else {
                     return self.saw_string_cmd;
                 };
@@ -595,10 +657,21 @@ fn nested_command_lines<'a>(text: &'a str, depth: u32, out: &mut Vec<&'a str>) {
     walk(text, depth, out);
 }
 
-/// 要当作命令行扫的全部文本：原文 + 引号里嵌着的命令行。
-fn command_lines(cmd: &str) -> Vec<&str> {
-    let mut lines = vec![cmd];
-    nested_command_lines(cmd, 3, &mut lines);
+/// 要当作命令行扫的全部文本：原文 + 引号里嵌着的命令行 + **去反引号的变体**。
+/// PowerShell 用反引号转义（`` `r`m -rf / ``）；而反引号在 POSIX 里是命令替换的
+/// 边界，切段会把词拆散（`r` | `m -rf /`，两头都认不出 rm）。两种读法都扫一遍。
+fn command_lines(cmd: &str) -> Vec<std::borrow::Cow<'_, str>> {
+    use std::borrow::Cow;
+    let mut nested = Vec::new();
+    nested_command_lines(cmd, 3, &mut nested);
+    let mut lines: Vec<Cow<'_, str>> = vec![Cow::Borrowed(cmd)];
+    lines.extend(nested.into_iter().map(Cow::Borrowed));
+    let mut stripped: Vec<Cow<'_, str>> = lines
+        .iter()
+        .filter(|line| line.contains('`'))
+        .map(|line| Cow::Owned(line.replace('`', "")))
+        .collect();
+    lines.append(&mut stripped);
     lines
 }
 
@@ -661,31 +734,44 @@ fn wrapper_arg_starts(text: &str, pos: usize, bare_first: bool) -> Vec<usize> {
 }
 
 /// 一段命令：记下它本身，再去掉包装前缀往后找。
-fn walk_command<'a>(text: &'a str, depth: u32, out: &mut Vec<&'a str>) {
+fn walk_command<'a>(text: &'a str, depth: u32, out: &mut Vec<String>) {
     let Some((word, start, end)) = token_at(text, 0) else {
         return;
     };
-    out.push(&text[start..]);
+    out.push(text[start..].to_string());
+    let name = cmd_name(word);
+    // 路径 / 可执行后缀形态的首词（`C:\…\rm.exe`）另给一份归一后的起点（`rm …`）；
+    // 引号不剥（`'print("reboot")'` 里的 "reboot" 是字符串，不是命令）。
+    let bare = strip_path_ext(word);
+    if bare != word {
+        out.push(format!("{bare}{}", &text[end..]));
+    }
     if depth == 0 {
         return;
     }
-    let name = cmd_name(word);
+    let win_flag = win_shell_flag(&name.to_ascii_lowercase());
     if WRAPPERS.contains(&name) {
         for p in wrapper_arg_starts(text, end, WRAPPERS_WITH_BARE_ARG.contains(&name)) {
             walk_command(&text[p..], depth - 1, out);
         }
-    } else if SHELLS.contains(&name) {
-        // 找到 `-c` 旗标，其后是命令（带引号的由 nested_command_lines 取出，这里接着看
-        // 引号之后 / 不带引号的 `sh -c reboot`）
+    } else if SHELLS.contains(&name) || win_flag.is_some() {
+        // 找到「其后是命令」的旗标（sh 的 `-c`；cmd 的 `/c`；PowerShell 的 `-Command`），
+        // 其后是命令（带引号的由 nested_command_lines 取出，这里接着看引号之后 /
+        // 不带引号的 `sh -c reboot`）
         let mut pos = end;
         for _ in 0..16 {
             let Some((tok, _, tok_end)) = token_at(text, pos) else {
                 break;
             };
-            if !tok.starts_with('-') {
+            let flag_like = tok.starts_with('-') || (win_flag.is_some() && tok.starts_with('/'));
+            if !flag_like {
                 break;
             }
-            if is_command_flag(tok) {
+            let is_flag = match win_flag {
+                Some(is_flag) => is_flag(tok),
+                None => is_command_flag(tok),
+            };
+            if is_flag {
                 walk_command(&text[tok_end..], depth - 1, out);
                 break;
             }
@@ -694,10 +780,10 @@ fn walk_command<'a>(text: &'a str, depth: u32, out: &mut Vec<&'a str>) {
     }
 }
 
-/// 每一条命令的开头（原文与引号里嵌着的命令行，各自按命令边界分段，每段去掉包装
-/// 前缀之后的各个剩余文本）。供「只在命令位置验」的 red 规则用——`last reboot`、
-/// `docker stop reboot-bot` 里的词不在其列。
-fn command_starts(cmd: &str) -> Vec<&str> {
+/// 每一条命令的开头（原文、引号里嵌着的命令行与去反引号的变体，各自按命令边界
+/// 分段，每段去掉包装前缀之后的各个剩余文本）。供「只在命令位置验」的 red 规则
+/// 用——`last reboot`、`docker stop reboot-bot` 里的词不在其列。
+fn command_starts(cmd: &str) -> Vec<String> {
     let mut out = Vec::new();
     for line in command_lines(cmd) {
         for segment in line.split(is_command_boundary) {

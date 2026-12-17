@@ -326,6 +326,15 @@
     { "cmd": "rm -rf /tmp/../etc", "jsLevel": "red", "rustClass": "red" },
     { "cmd": "rm -rf ./../..", "jsLevel": "red", "rustClass": "red" },
     { "cmd": "rm -rf /etc/{ssh,ssl}", "jsLevel": "red", "rustClass": "red" },
-    { "cmd": "ls | xargs rm -rf", "jsLevel": "red", "rustClass": "red" }
+    { "cmd": "ls | xargs rm -rf", "jsLevel": "red", "rustClass": "red" },
+    { "cmd": "`r`m -rf /", "jsLevel": "red", "rustClass": "red" },
+    { "cmd": "C:\\Windows\\System32\\SHUTDOWN.EXE /s /t 0", "jsLevel": "red", "rustClass": "red" },
+    { "cmd": "cmd /c shutdown /s /t 0", "jsLevel": "red", "rustClass": "red" },
+    { "cmd": "cmd /c \"shutdown /s /t 0\"", "jsLevel": "red", "rustClass": "red" },
+    { "cmd": "powershell -NoProfile -Command \"shutdown /s /t 0\"", "jsLevel": "red", "rustClass": "red" },
+    { "cmd": "powershell -NoProfile -Command shutdown /s /t 0", "jsLevel": "red", "rustClass": "red" },
+    { "cmd": "echo `whoami`", "jsLevel": "green", "rustClass": "escape" },
+    { "cmd": "git commit -m \"fix `bug`\"", "jsLevel": "green", "rustClass": "escape" },
+    { "cmd": "git commit -m \"run cmd /c shutdown later\"", "jsLevel": "green", "rustClass": "write:git" }
   ]
 }

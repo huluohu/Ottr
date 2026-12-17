@@ -1794,7 +1794,7 @@ fn check_auto_guardrails(entry: &AiScopeRegistryEntry, vault: &Vault) -> Result<
 /// **现在已不被允许**的命令。
 fn reverify_auto_verdict(
     _vault: &Vault,
-    entry: &AiScopeRegistryEntry,
+    _entry: &AiScopeRegistryEntry,
     command: &str,
     verdict: &AutoVerdict,
 ) -> Result<(), String> {
@@ -3938,8 +3938,8 @@ mod tests {
         let f = Fixture::new();
         let ssh = f.ssh(Some(42), "user").await;
         let scope = f.open(f.target(&ssh.id, AiSessionKind::Ssh, Some(42)));
-        let registered = f
-            .exec(&scope, "action-1", "whoami", AiExecMode::Plan)
+        // 登记一条 plan 步骤（本用例只验拒绝面，不用它的返回值）。
+        f.exec(&scope, "action-1", "whoami", AiExecMode::Plan)
             .await
             .unwrap();
         // 未登记的 stepId → 拒。

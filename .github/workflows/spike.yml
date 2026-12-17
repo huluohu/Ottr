@@ -249,6 +249,20 @@ jobs:
             Add-Content $env:GITHUB_ENV "PATH=$env:PATH;C:\Program Files\NASM"
           }
 
+      # 本地终端会话 AI 执行 / 读取的验收面（2026-12-17）：独立测试二进制
+      # （desktop/tests/ai_local_exec.rs）真跑——起 shell、接管输出、超时杀整组
+      # 进程、家目录内读取。Linux 由「全量 Rust 测试」任务覆盖；这里补 macOS /
+      # Windows（没有这两平台的测试机，CI runner 即真机）。放构建前：debug
+      # 测试编译远快于 release 打包，失败快。
+      - name: Run local AI exec tests (macOS / Windows)
+        if: runner.os == 'Windows' || runner.os == 'macOS'
+        shell: bash
+        # sidecar 备料前置：desktop build.rs 校验 externalBin 文件存在
+        # （脚本增量：已就位即跳过编译）。
+        run: |
+          node scripts/prepare-mcp-sidecar.mjs
+          cargo test -p ottr --test ai_local_exec
+
       # MCP 命名管道 e2e（2026-10-13 形态验收面）：真 Windows 上 relay
       # --pipe ↔ 引擎 named pipe listener 全链（协议面 + 授权矩阵 + 工具
       # 错误路径）。unix 侧等价夹具 = tests/mcp_fixture.rs（UDS + 真 SSH

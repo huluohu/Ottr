@@ -181,11 +181,13 @@ describe("CSS 纪律守卫（评审整改防复发）", () => {
       expect(css).toMatch(/\.term-main-row \{[^}]*position: relative/s);
     });
 
-    it("主机区滚动条必须走常显细滚动条规格（2026-12-17 用户报障：系统悬浮滚动条压在主机行的编辑/关闭按钮上并抢走点击）", () => {
-      // 行尾按钮贴着滚动区右沿：滚动条只要悬浮在内容上就会盖住它。滚动条必须始终
-      // 占位——04-dialogs-palette.css 的 ::-webkit-scrollbar 6px 规格（设置页同款）。
-      expect(css).toMatch(/\.sidebar-hosts::-webkit-scrollbar\s*\{[^}]*width:\s*6px/s);
-      expect(css).toMatch(/\.sidebar-hosts::-webkit-scrollbar-thumb\s*\{[^}]*background:/s);
+    it("主机区滚动条必须始终占位，且比设置页更窄（2026-12-17 用户两次反馈：系统悬浮滚动条压在主机行的编辑/关闭按钮上并抢走点击；滚动条不要这么宽）", () => {
+      // 行尾按钮贴着滚动区右沿：滚动条只要悬浮在内容上就会盖住它 → 滚动条必须始终
+      // 占位。主机区规格（27-sidebar.css）= 占位 4px、可见 2px（两侧各 1px 透明边）。
+      expect(css).toMatch(/\.sidebar-hosts::-webkit-scrollbar\s*\{[^}]*width:\s*4px/s);
+      expect(css).toMatch(/\.sidebar-hosts::-webkit-scrollbar-thumb\s*\{[^}]*border:\s*1px solid transparent/s);
+      // 不得混进设置页的 6px 共用规则：那边的滑块透明边是 2px，套到 4px 轨道上滑块会被压没。
+      expect(css).not.toMatch(/\.sidebar-hosts::-webkit-scrollbar\s*\{[^}]*width:\s*6px/s);
     });
   });
 

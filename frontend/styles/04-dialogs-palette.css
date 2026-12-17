@@ -82,24 +82,19 @@
    裁切），滚动条更轻量不抢视觉。
    2026-10-14 扩面：嵌套滚动容器（设置分区面板 .settings-panes）同享本规格；
    2026-10-17：工具弹框体退役，改挂工作区宽幅视图 .workspace-view——原生宽滚动条在系统「滚动条常显」下
-   盖住内容右缘（用户反馈：设置页滚动条压住开关与按钮）。
-   2026-12-17：侧栏主机区 .sidebar-hosts 同享本规格——系统悬浮滚动条（macOS 触控板 / GNOME）
-   画在内容之上，而主机行的编辑/关闭按钮贴着滚动区右沿，滚动条一出现就压住按钮并抢走点击
-   （用户报障截图）。自定义滚动条始终占位，不与内容重叠。 */
+   盖住内容右缘（用户反馈：设置页滚动条压住开关与按钮）。 */
 .dialog::-webkit-scrollbar,
 .form-dialog-body::-webkit-scrollbar,
 .host-form::-webkit-scrollbar,
 .settings-panes::-webkit-scrollbar,
-.workspace-view::-webkit-scrollbar,
-.sidebar-hosts::-webkit-scrollbar {
+.workspace-view::-webkit-scrollbar {
   width: 6px;
 }
 .dialog::-webkit-scrollbar-thumb,
 .form-dialog-body::-webkit-scrollbar-thumb,
 .host-form::-webkit-scrollbar-thumb,
 .settings-panes::-webkit-scrollbar-thumb,
-.workspace-view::-webkit-scrollbar-thumb,
-.sidebar-hosts::-webkit-scrollbar-thumb {
+.workspace-view::-webkit-scrollbar-thumb {
   background: var(--border-subtle);
   border-radius: var(--radius-sm);
   border: 2px solid transparent;

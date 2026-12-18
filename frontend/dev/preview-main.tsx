@@ -98,7 +98,7 @@ if (recMode) {
 (window as any).__TAURI_INTERNALS__ = {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   invoke: (cmd: string, args?: any) => {
-    if (filesMode || recMode) {
+    if (filesMode || recMode || shotMode === "ai-panel-attach") {
       calls.push([cmd, args]);
     }
     if (filesMode) {
@@ -118,6 +118,17 @@ if (recMode) {
       // 种子键名对齐真实配置形状（SyncSettings localdir: { dir }）——此前写成
     // { path }，预览里 localdir 目录恒显示为空。
     if (args?.key === "sync.config.localdir") return Promise.resolve({ dir: "/tmp/ottr-sync-preview" });
+    }
+    // 附件形态（?shot=ai-panel-attach）：粘贴事件既没文字也没文件时，前端会让后端读
+    // 剪贴板图片（Linux 的内核不把图片数据交给网页）——回一张 1×1 PNG，调用记进
+    // __calls，供无头脚本断言这条分流真的走到了。
+    if (cmd === "ai_attach_clipboard_image") {
+      return Promise.resolve({
+        name: "image.png",
+        mimeType: "image/png",
+        size: 70,
+        data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==",
+      });
     }
     // 交互式认证弹窗的「换码」通道：每次调用返回**不同的**码 + 剩余秒数，
     // 这样无头浏览器脚本能证明「码过期后确实自动换了一个新码」。

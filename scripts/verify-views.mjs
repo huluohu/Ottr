@@ -701,6 +701,43 @@ const CHECKS = {
         if (document.querySelector('[data-testid="ai-attach-menu"]')) failures.push("点到菜单外后菜单没有收起");
       }
     }
+    // 7) 粘贴分流（真实引擎里才有 DataTransfer / File，jsdom 测不到这一层）：
+    //    带图片文件条目 → 进待发区；纯文字 → 不动；空事件 → 让后端读剪贴板图片
+    //    （Linux 的内核对图片粘贴触发事件却交出空数据，真机上粘贴图片全靠这条路）。
+    const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    const inputEl = document.querySelector('[data-testid="ai-followup-input"]');
+    const pendingCount = () =>
+      document.querySelectorAll('[data-testid="ai-attach-pending"] > *').length;
+    if (!inputEl) {
+      failures.push("输入框缺失，粘贴分流没法验");
+    } else {
+      const fire = (dt) =>
+        inputEl.dispatchEvent(
+          new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }),
+        );
+      const clipboardReads = () =>
+        (window.__calls ?? []).filter(([cmd]) => cmd === "ai_attach_clipboard_image").length;
+      const before = pendingCount();
+      const withImage = new DataTransfer();
+      withImage.items.add(
+        new File([new Uint8Array([137, 80, 78, 71])], "shot.png", { type: "image/png" }),
+      );
+      const reads0 = clipboardReads();
+      fire(withImage);
+      await sleep(300);
+      if (pendingCount() !== before + 1) failures.push("粘贴带图片文件条目的事件后，待发区没有多出一条");
+      if (clipboardReads() !== reads0) failures.push("带文件条目的粘贴不该去读剪贴板图片");
+      const withText = new DataTransfer();
+      withText.setData("text/plain", "hello");
+      fire(withText);
+      await sleep(200);
+      if (pendingCount() !== before + 1) failures.push("纯文字粘贴不该加附件");
+      if (clipboardReads() !== reads0) failures.push("纯文字粘贴不该去读剪贴板图片");
+      fire(new DataTransfer());
+      await sleep(400);
+      if (clipboardReads() !== reads0 + 1) failures.push("空粘贴事件没有去读剪贴板图片（Linux 上粘贴图片靠这条路）");
+      if (pendingCount() !== before + 2) failures.push("读到剪贴板图片后，待发区没有多出一条");
+    }
     // 6) 面板不横向溢出（长文件名 / 多个标签不许撑破面板）
     if (panel.scrollWidth > panel.clientWidth + 1) {
       failures.push(`面板横向溢出（scrollWidth ${panel.scrollWidth} > clientWidth ${panel.clientWidth}）`);

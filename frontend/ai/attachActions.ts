@@ -13,7 +13,7 @@ import {
   readTextFile,
   summarizeDroppedPaths,
 } from "./attachments";
-import { readClipboardImage, readDroppedImage } from "./attachApi";
+import { readClipboardImage, readDroppedImage, type DroppedImage } from "./attachApi";
 import i18n from "../i18n";
 import { newAiId, useAiStore } from "./aiStore";
 
@@ -59,12 +59,14 @@ export async function addFiles(sessionId: string, files: readonly IncomingFile[]
  */
 export async function addClipboardImage(sessionId: string): Promise<void> {
   if (useAiStore.getState().sessions[sessionId]?.request == null) return;
-  let image: Awaited<ReturnType<typeof readClipboardImage>>;
+  let image: DroppedImage | null = null;
   try {
     image = await readClipboardImage();
   } catch {
     return;
   }
+  // 回包形状不对（比如开发预览的假后端回了 null）同样静默——这里不该因为环境差异抛异常。
+  if (image == null || typeof image.data !== "string") return;
   useAiStore.getState().addAttachment(sessionId, {
     id: newAiId("att"),
     kind: "image",

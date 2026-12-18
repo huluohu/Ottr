@@ -141,6 +141,13 @@ describe("addClipboardImage（剪贴板里是图片、粘贴事件却是空的�
     expect(pending()).toEqual(["image:剪贴板图片.png"]);
   });
 
+  it("后端回的不是图片对象（开发预览的假后端等）：什么都不加、不抛异常", async () => {
+    mockedInvoke.mockResolvedValue(null);
+    await expect(addClipboardImage("tab-1")).resolves.toBeUndefined();
+    expect(pending()).toEqual([]);
+    expect(notice()).toBeNull();
+  });
+
   it("剪贴板里没有图片：什么都不加、也不留提示（静默）", async () => {
     mockedInvoke.mockRejectedValue("no image on clipboard");
     await addClipboardImage("tab-1");

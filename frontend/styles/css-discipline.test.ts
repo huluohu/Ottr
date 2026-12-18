@@ -181,13 +181,14 @@ describe("CSS 纪律守卫（评审整改防复发）", () => {
       expect(css).toMatch(/\.term-main-row \{[^}]*position: relative/s);
     });
 
-    it("主机区滚动条必须始终占位，且比设置页更窄（2026-12-17 用户两次反馈：系统悬浮滚动条压在主机行的编辑/关闭按钮上并抢走点击；滚动条不要这么宽）", () => {
-      // 行尾按钮贴着滚动区右沿：滚动条只要悬浮在内容上就会盖住它 → 滚动条必须始终
-      // 占位。主机区规格（27-sidebar.css）= 占位 4px、可见 2px（两侧各 1px 透明边）。
-      expect(css).toMatch(/\.sidebar-hosts::-webkit-scrollbar\s*\{[^}]*width:\s*4px/s);
-      expect(css).toMatch(/\.sidebar-hosts::-webkit-scrollbar-thumb\s*\{[^}]*border:\s*1px solid transparent/s);
-      // 不得混进设置页的 6px 共用规则：那边的滑块透明边是 2px，套到 4px 轨道上滑块会被压没。
-      expect(css).not.toMatch(/\.sidebar-hosts::-webkit-scrollbar\s*\{[^}]*width:\s*6px/s);
+    it("主机区不显示滚动条（2026-12-17 用户报「滚动条遮挡按钮」→ 先换 4px 细条 → 2026-12-18 用户裁定「滚动条直接去掉」）：列表照常可滚，滚动条既不占位也不画出来", () => {
+      // 不能回到浏览器默认：系统悬浮滚动条会压在主机行的编辑/关闭按钮上并抢走点击。
+      // 自定义滚动条哪怕收到 4px 也要占位，用户也不要 → 两条一起隐藏（写法同 .overlay）。
+      expect(css).toMatch(/\.sidebar-hosts \{[^}]*scrollbar-width:\s*none/s);
+      expect(css).toMatch(/\.sidebar-hosts::-webkit-scrollbar\s*\{[^}]*display:\s*none/s);
+      // 不得再给主机区声明会占位的滚动条轨道或滑块：width / thumb 一出，滚动条就回来了。
+      expect(css).not.toMatch(/\.sidebar-hosts::-webkit-scrollbar\s*\{[^}]*width:/s);
+      expect(css).not.toMatch(/\.sidebar-hosts::-webkit-scrollbar-thumb/);
     });
   });
 

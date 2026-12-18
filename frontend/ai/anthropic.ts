@@ -7,7 +7,7 @@
 // tool 结果 → `{role:"user", content:[{type:"tool_result",…}]}`；
 // 流式：`content_block_start` 的 tool_use + 后续 `input_json_delta` 拼装。
 // **端点不认 tools**（400/422）→ 自动重发不带 tools 的请求（降级为普通对话）。
-import type { ChatDelta, ChatMessage, ChatRequest, ChatTool, ToolCall } from "./provider";
+import { IMAGE_ONLY_TEXT, type ChatDelta, type ChatMessage, type ChatRequest, type ChatTool, type ToolCall } from "./provider";
 import { httpError, isToolUnsupported, sseData } from "./openai";
 import { outboundFetch } from "../notify/channels/outboundFetch";
 
@@ -73,6 +73,20 @@ export function encodeAnthropicMessages(messages: ChatMessage[]): unknown[] {
         });
       }
       out.push({ role: "assistant", content: blocks });
+      continue;
+    }
+    // user 轮带图片（2026-12-18 附件功能）：content 变分段数组（text + image/base64）。
+    if (m.role === "user" && m.images?.length) {
+      out.push({
+        role: "user",
+        content: [
+          { type: "text", text: m.content.trim() === "" ? IMAGE_ONLY_TEXT : m.content },
+          ...m.images.map((img) => ({
+            type: "image",
+            source: { type: "base64", media_type: img.mimeType, data: img.data },
+          })),
+        ],
+      });
       continue;
     }
     out.push({ role: m.role, content: m.content });

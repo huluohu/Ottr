@@ -6,6 +6,7 @@
 // 返回 null），让 App/MainArea 能在纯浏览器里挂载；store 种子直接 setState
 // （一条已连接会话），UI 交互（点页签/切换器）真实生效。
 // 用法：`npm run dev` 后访问 http://localhost:1420/dev-preview.html
+import type { AttachmentDraft } from "../ai/attachments";
 import React from "react";
 import ReactDOM from "react-dom/client";
 
@@ -527,6 +528,7 @@ async function renderShot(): Promise<void> {
     shotMode === "ai-panel-running" ||
     shotMode === "ai-panel-tall" ||
     shotMode === "ai-panel-timeline" ||
+    shotMode === "ai-panel-attach" ||
     shotMode === "ai-ask" ||
     shotMode === "prompt-dialog" ||
     shotMode === "ask-orb" ||
@@ -821,6 +823,113 @@ async function renderShot(): Promise<void> {
 
   // AI 单一时间线形态（2026-12-01 用户反馈：不再把对话和指令执行分成上下两层）：
   // 第一轮重启容器（已完成、默认折叠成紧凑一行）→ AI 总结回复 → 第二轮查日志（待确认卡原地嵌在下方）。
+  // 附件形态（2026-12-18「问 Ottr」支持粘贴、拖入和选择图片与文本类文件）：待发区
+  // 有图有文件、上方有提示条、对话里有一轮带附件的提问、输入框里有草稿——输入条
+  // 必须仍贴底可点、回形针可点、对话流不被挤没（scripts/verify-views.mjs 的
+  // ai-attach 断言）。
+  if (shotMode === "ai-panel-attach") {
+    const { useAiStore } = await import("./../ai/aiStore");
+    const shotSvg = (title: string) =>
+      btoa(
+        `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="200">` +
+          `<rect width="320" height="200" fill="#f3efe6"/>` +
+          `<rect x="14" y="14" width="292" height="172" rx="8" fill="#fffdf8" stroke="#0f172a" stroke-opacity=".14"/>` +
+          `<text x="30" y="52" font-family="Menlo,monospace" font-size="12" fill="#0f172a">$ ${title}</text>` +
+          `<text x="30" y="76" font-family="Menlo,monospace" font-size="12" fill="#d92d20">Error from server (Forbidden)</text>` +
+          `<text x="30" y="98" font-family="Menlo,monospace" font-size="12" fill="#d92d20">pods is forbidden</text>` +
+          `</svg>`,
+      );
+    const image = (id: string, title: string): AttachmentDraft => ({
+      id,
+      kind: "image",
+      name: `${id}.svg`,
+      size: 1830,
+      mimeType: "image/svg+xml",
+      data: shotSvg(title),
+      content: "",
+    });
+    const file = (id: string, name: string, content: string): AttachmentDraft => ({
+      id,
+      kind: "file",
+      name,
+      size: content.length,
+      mimeType: "",
+      data: "",
+      content,
+    });
+    useAiStore.setState({
+      sessions: {
+        "shot-tab": {
+          request: {
+            kind: "ask",
+            sessionId: "shot-tab",
+            rustId: "pty-shot",
+            hostId: 1,
+            hostName: "9.58",
+          },
+          status: "done",
+          answer: "",
+          errorKind: null,
+          error: null,
+          redactions: [],
+          settingsUsed: {
+            enabled: true,
+            summaryEnabled: true,
+            maxTokens: 1024,
+            redaction: { hostname: true, custom: [] },
+            execTimeoutSecs: 30,
+            autoMaxSteps: 10,
+            autoMaxDurationSecs: 300,
+            providers: [
+              { id: "p1", name: "智谱", kind: "openai-compatible", baseURL: "https://z/v1", model: "glm-4.6v" },
+            ],
+          },
+          seen: true,
+          usage: { inputTokens: 1204, outputTokens: 96 },
+          modelUsed: "ottr-verify-model",
+          elapsedMs: 640,
+          conversationId: "conv-attach",
+          target: null,
+          scope: {
+            scopeId: "scope-shot",
+            paneSessionId: "shot-tab",
+            rootTabId: "shot-tab",
+            rustId: "pty-shot",
+            connectionEpoch: 1,
+            kind: "ssh",
+            endpoint: "192.168.9.58:22",
+            username: "muniu",
+            local: null,
+            hostId: 1,
+          },
+          runId: "run-1",
+          draft: "这个配置哪里写错了？",
+          conversationReadonly: false,
+          mode: "manual",
+          pendingAttachments: [
+            image("a1", "kubectl get pods -n api"),
+            file("f1", "deploy.yaml", "apiVersion: v1\nkind: Deployment\n"),
+            file("f2", "server.log", "[api] 403 Forbidden\n"),
+          ],
+          attachNotice: { key: "dragText", name: "notes.pdf" },
+          messages: [
+            {
+              role: "user",
+              content: "这个报错是什么原因？",
+              retryContent: "这个报错是什么原因？",
+              attachments: [{ kind: "image", mimeType: "image/svg+xml", data: shotSvg("kubectl get pods -n api"), name: "error.svg" }],
+            },
+            {
+              role: "assistant",
+              content:
+                "服务账号没有 `pods` 资源的 `list` 权限。给该账号所在的 `ClusterRole` 补一条规则即可：\n\n```bash\nkubectl create rolebinding api-reader --clusterrole=view --serviceaccount=api:default\n```",
+            },
+          ],
+          plan: [],
+        },
+      },
+    });
+  }
   if (shotMode === "ai-panel-timeline") {
     const { useAiStore } = await import("./../ai/aiStore");
     useAiStore.setState({

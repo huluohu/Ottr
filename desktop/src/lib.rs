@@ -124,6 +124,9 @@ pub fn run() {
         // Phase 2 Task 4 Fix round 1（I-1）：trzsz 本地文件桥的会话级授权白名单
         // （授权只来自对话框/拖拽登记 trzsz_grant；七命令入口校验；scope=前端会话 id）。
         .manage(commands::trzsz_fs::TrzszGrants::default())
+        // AI 附件（2026-12-18）：刚拖进主窗的文件路径记账（ai_attach_read_image 只认
+        // 这里记下的路径；记账来自 setup 里挂的拖放事件旁观钩子）。
+        .manage(Arc::new(commands::ai_attach::DroppedImages::default()))
         // MCP server 生命周期 owner（Phase 4 Task 3，C1）：UDS listener 句柄 +
         // 审批登记表（Builder 即 manage——mcp_status 在 vault 初始化窗口可查）。
         .manage(commands::mcp::McpManager::default())
@@ -180,6 +183,21 @@ pub fn run() {
             // 线程在本 setup 尾部（menu::setup 之后）才 spawn：vault-ready 会触发
             // 菜单/托盘文案重建（on_vault_ready），晚 spawn 消除「重建与初始构建
             // 并发」的窗口——init 的钥匙链访问本就不占 setup 主线程，先后无碍。
+
+            // AI 附件（2026-12-18）：记录系统拖放进主窗的文件路径——**只旁观**，不改变
+            // 拖放行为（框架默认的拖放处理照旧把事件发给网页）。ai_attach_read_image
+            // 只认这里记下的路径，网页无从伪造授权。
+            if let Some(win) = app.get_webview_window("main") {
+                let drop_win = win.clone();
+                win.on_webview_event(move |event| {
+                    if let tauri::WebviewEvent::DragDrop(tauri::DragDropEvent::Drop {
+                        paths, ..
+                    }) = event
+                    {
+                        commands::ai_attach::record(drop_win.app_handle(), paths.clone());
+                    }
+                });
+            }
 
             // A10（Task 1）：系统主题监听。前端主通道是 matchMedia(prefers-color-scheme)
             // （frontend/theme/ThemeContext.tsx）；这里补 Rust 侧兜底推送 `ottr://system-theme`
@@ -329,6 +347,8 @@ pub fn run() {
             // manual 档**新登记**一条——命令原文只从该作用域的登记簿里取
             // （前端不传命令），新 actionId 一次性；升级只升级、不执行。
             commands::ai_session::ai_scope_upgrade_step,
+            commands::ai_attach::ai_attach_read_image,
+            commands::ai_attach::ai_attach_clipboard_image,
             // Ask Ottr 执行模式 第三步（自动档；commands/ai_policy.rs）：
             // 逐主机自动执行授权 CRUD（默认全拒——无授权行 = 该主机不允许
             // AI 自动执行任何命令）+ 命令分级器（red 直接拒 / 只读白名单 /

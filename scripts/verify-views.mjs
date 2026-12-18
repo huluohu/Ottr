@@ -48,6 +48,9 @@ const VIEWS = [
   // AI 面板单一时间线形态（2026-12-01 用户反馈：不再把对话和指令执行分成上下两层）：
   // 历史执行卡必须留在发起轮次位置（位于后续 AI 总结上方），而非堆在底部大盒子里。
   { name: "ai-panel-timeline", kind: "ai-timeline", url: "?shot=ai-panel-timeline" },
+  // AI 面板「带附件」形态（2026-12-18 附件功能）：待发区 + 提示条在场时输入条仍
+  // 贴底可点、回形针菜单可点且不出面板、对话流不被挤没、面板不横向溢出。
+  { name: "ai-panel-attach", kind: "ai-attach", url: "?shot=ai-panel-attach" },
   // 主机侧栏折叠/展开两态（2026-11-13 用户要求：侧栏要能折叠/展开，整体
   // 布局要适配）：胶囊态 64px + 无分隔条 + 展开入口可点；展开态有分隔条、
   // 有可见的折叠按钮，且主区紧贴侧栏（无空隙、无重叠）。
@@ -622,6 +625,89 @@ const CHECKS = {
   },
 
   // AI 单一时间线守卫（2026-12-01）：验证对话与命令执行卡同流穿插，无独立底部命令盒子。
+  "ai-attach": async () => {
+    const failures = [];
+    const r = (el) => el.getBoundingClientRect();
+    const fmt = (b) => `(${Math.round(b.left)},${Math.round(b.top)}) ${Math.round(b.width)}×${Math.round(b.height)}`;
+    const panel = document.querySelector('[data-testid="ai-panel"]');
+    const thread = document.querySelector(".ai-thread");
+    if (!panel || !thread) {
+      failures.push("AI 面板 / 对话流缺失");
+      return failures;
+    }
+    const pr = r(panel);
+    // 1) 附件区的四块都在场
+    const notice = document.querySelector('[data-testid="ai-attach-notice"]');
+    const pending = document.querySelector('[data-testid="ai-attach-pending"]');
+    const input = document.querySelector('[data-testid="ai-followup-input"]');
+    const send = document.querySelector('[data-testid="ai-followup-send"]');
+    const add = document.querySelector('[data-testid="ai-attach-add"]');
+    const modeRow = document.querySelector(".ai-input-mode-row");
+    if (!notice) failures.push("附件提示条缺失");
+    if (!pending) failures.push("待发区缺失");
+    if (!document.querySelector('[data-testid="ai-msg-attachment-image"]')) {
+      failures.push("发出的气泡里没有附件（图片缩略图缺失）");
+    }
+    // 2) 对话流不被附件区挤没：待发区有高度上限，对话流仍占面板高度的三成以上
+    const tr = r(thread);
+    if (tr.height < pr.height * 0.3) {
+      failures.push(`对话流被附件区挤没（对话 ${Math.round(tr.height)} / 面板 ${Math.round(pr.height)}）`);
+    }
+    // 3) 纵向顺序：对话流 → 提示条 → 待发区 → 执行方式行 → 输入条，互不重叠
+    const stack = [thread, notice, pending, modeRow, document.querySelector(".ai-followup-row")].filter(Boolean);
+    for (let i = 1; i < stack.length; i++) {
+      const above = r(stack[i - 1]);
+      const below = r(stack[i]);
+      if (below.top < above.bottom - 2) {
+        failures.push(`${stack[i].className} 压在 ${stack[i - 1].className} 上（上底 ${Math.round(above.bottom)} / 下顶 ${Math.round(below.top)}）`);
+      }
+    }
+    // 4) 输入框 / 发送钮 / 回形针：在面板内、尺寸非 0、中心点真命中自身
+    for (const el of [input, send, add]) {
+      if (!el) {
+        failures.push("输入条元素缺失（输入框 / 发送钮 / 回形针）");
+        continue;
+      }
+      const b = r(el);
+      const name = el.dataset.testid;
+      if (b.width === 0 || b.height === 0) failures.push(`${name} 尺寸为 0`);
+      if (b.bottom > pr.bottom + 1 || b.top < pr.top - 1 || b.right > pr.right + 1) {
+        failures.push(`${name} 落在面板外 ${fmt(b)}（面板 ${fmt(pr)}）`);
+      }
+      const hit = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
+      if (!hit || !(hit === el || el.contains(hit))) failures.push(`${name} 点不到（被别的元素挡住）`);
+    }
+    // 5) 回形针菜单：点开后在面板内、盖在对话之上、菜单项可点；再收起
+    if (add) {
+      add.click();
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      const menu = document.querySelector('[data-testid="ai-attach-menu"]');
+      if (!menu) {
+        failures.push("点回形针后菜单没有出现");
+      } else {
+        const mr = r(menu);
+        if (mr.bottom > pr.bottom + 1 || mr.top < pr.top - 1 || mr.left < pr.left - 1 || mr.right > pr.right + 1) {
+          failures.push(`回形针菜单超出面板 ${fmt(mr)}（面板 ${fmt(pr)}）`);
+        }
+        const item = document.querySelector('[data-testid="ai-attach-pick-image"]');
+        if (!item) failures.push("菜单里没有「选择图片」");
+        else {
+          const ir = r(item);
+          const hit = document.elementFromPoint(ir.left + ir.width / 2, ir.top + ir.height / 2);
+          if (!hit || !(hit === item || item.contains(hit))) failures.push("菜单项点不到（被别的元素挡住）");
+        }
+        document.body.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        if (document.querySelector('[data-testid="ai-attach-menu"]')) failures.push("点到菜单外后菜单没有收起");
+      }
+    }
+    // 6) 面板不横向溢出（长文件名 / 多个标签不许撑破面板）
+    if (panel.scrollWidth > panel.clientWidth + 1) {
+      failures.push(`面板横向溢出（scrollWidth ${panel.scrollWidth} > clientWidth ${panel.clientWidth}）`);
+    }
+    return failures;
+  },
+
   "ai-timeline": async () => {
     const failures = [];
     const thread = document.querySelector(".ai-thread");
@@ -858,7 +944,12 @@ async function main() {
         // AI 面板在场的窄窗复测（2026-11-10 审计：38vw 口径在默认窗宽 1280 下
         // 不触发，窗口收窄后视图切换钮被推出可视区）：900px 宽重跑一遍会话断言。
         // 库级视图同样窄窗复测（长文本/多列在窄窗下的挤压）。
-        if (view.kind === "session" || view.kind === "library" || view.kind === "ai-live") {
+        if (
+          view.kind === "session" ||
+          view.kind === "library" ||
+          view.kind === "ai-live" ||
+          view.kind === "ai-attach"
+        ) {
           await page.setViewportSize({ width: 900, height: 720 });
           await page.waitForTimeout(400);
           const narrow = await page.evaluate(CHECKS[view.kind]);

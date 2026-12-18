@@ -257,6 +257,9 @@ fn ai_scope_commands_are_registered() {
         "ai_scope_context",
         "ai_scope_insert",
         "ai_scope_revoke",
+        // AI 附件（2026-12-18）：前端 attachApi.ts 按名调用，必须已在宿主注册。
+        "ai_attach_read_image",
+        "ai_attach_clipboard_image",
     ] {
         assert!(
             registered.contains(command),

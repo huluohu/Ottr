@@ -13,7 +13,7 @@
 //   request → 端点错误原文 + 重试；abort → 停止按钮（AbortController）；
 // * 头部身份（Task 3）：主机 + provider/model + 后端捕获的账号@端点（scope）+
 //   PROD 徽标 + 连接失效标记；重连换代 → 旧对话只读横幅（历史可见）。
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState, type ClipboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 import i18n from "../i18n";
 import { useAiStore, useSessionAi } from "./aiStore";
@@ -38,6 +38,12 @@ import {
 } from "./aiModes";
 import { HOST_TOOL_PREFIX } from "./mcpTools";
 import { aiScopeHeading } from "./scopeLabel";
+// 附件（2026-12-18 用户需求「支持粘贴、拖入和选择图片与文本类文件」）：
+// 界面块在 attachmentsUi，加入动作在 attachActions，拖放订阅在 fileDrop。
+import { fileExt, pathBaseName, summarizeDroppedPaths } from "./attachments";
+import { addClipboardImage, addDroppedPaths, addFiles } from "./attachActions";
+import { subscribeFileDrop } from "./fileDrop";
+import { AttachmentPicker, AttachmentStrip, BubbleAttachments, DropOverlay, type DropHoverInfo } from "./attachmentsUi";
 
 /** 工具返回文本在面板里的显示上限（**发给模型的完整文本不截断**——
  *  截断只发生在渲染面；MCP 侧本身有 1 MiB 上限）。 */
@@ -167,6 +173,57 @@ export function DiagnosePanel({
   const [expandedSteps, setExpandedSteps] = useState<Record<string, boolean>>({});
   /** 只读主机工具 / 外部 MCP 工具输出展开覆盖表：默认收起，点开看完整内容。 */
   const [expandedTools, setExpandedTools] = useState<Record<string, boolean>>({});
+  /** 面板元素（拖入的位置判定：落点是否在面板内）。 */
+  const panelRef = useRef<HTMLElement>(null);
+  /** 拖到面板上时的悬停层内容；null = 没有拖入在进行。 */
+  const [dropHover, setDropHover] = useState<DropHoverInfo | null>(null);
+  // 拖入（2026-12-18 附件功能）：框架的拖放事件给的是文件路径与页面坐标。
+  // 只有落点在面板内才接——同一个窗口里别处的拖放（主机树拖拽换组等）与它无关。
+  // ★ 本 effect 必须留在 `if (!sessionId || !request) return null` **之前**（hook 顺序）。
+  useEffect(() => {
+    if (!sessionId) return;
+    let disposed = false;
+    let stop: (() => void) | null = null;
+    const inside = (x: number, y: number): boolean => {
+      const panel = panelRef.current;
+      if (!panel) return false;
+      const hit = document.elementFromPoint(x, y);
+      return hit != null && panel.contains(hit);
+    };
+    void subscribeFileDrop((event) => {
+      if (event.type === "leave") {
+        setDropHover(null);
+        return;
+      }
+      if (event.type === "drop") {
+        setDropHover(null);
+        if (inside(event.x, event.y)) void addDroppedPaths(sessionId, event.paths);
+        return;
+      }
+      if (!inside(event.x, event.y)) {
+        setDropHover(null);
+        return;
+      }
+      if (event.type !== "enter") return; // over：悬停层内容不变
+      const summary = summarizeDroppedPaths(event.paths);
+      const names = (paths: string[]) => paths.map(pathBaseName).join("、");
+      const skipped = [...summary.textFiles, ...summary.others];
+      setDropHover({
+        title:
+          summary.images.length > 0
+            ? t("ai.attach.dropTitle", { n: summary.images.length })
+            : t("ai.attach.dropNone"),
+        skip: skipped.length > 0 ? t("ai.attach.dropSkip", { names: names(skipped) }) : null,
+      });
+    }).then((unlisten) => {
+      if (disposed) unlisten();
+      else stop = unlisten;
+    });
+    return () => {
+      disposed = true;
+      stop?.();
+    };
+  }, [sessionId, t]);
   useEffect(() => {
     setExpandedSteps({});
     setExpandedTools({});
@@ -651,8 +708,61 @@ export function DiagnosePanel({
     );
   };
 
+  // 发送（2026-12-18 附件功能）：文字与待发区的附件一起发；只有附件、没有文字
+  // 也能发（空文本交给 store 当一次提交，不会被当成「重试」）。
+  const hasPendingAttachments = (slice.pendingAttachments ?? []).length > 0;
+  const submit = (): void => {
+    const text = draft.trim();
+    if (text === "" && !hasPendingAttachments) return;
+    // 运行中发送 = 打断插话（与按钮同语义）；空闲 = 普通发送。
+    if (running) {
+      if (!canInterrupt) return;
+      void interrupt(sessionId, text, slice.runId);
+    } else {
+      void run(sessionId, text);
+    }
+  };
+  /** 剪贴板里的图片默认叫 image.png 这种——换成「剪贴板图片.png」；有像样名字的照用。 */
+  const pastedName = (f: File): string => {
+    if (!/^image\.(png|jpe?g|webp|gif)$/i.test(f.name)) return f.name;
+    const ext = fileExt(f.name) || (f.type.split(";")[0].split("/")[1] || "png").replace("jpeg", "jpg");
+    return `${t("ai.attach.clipboardImage")}.${ext}`;
+  };
+  /** 粘贴：剪贴板里有图片 / 文件就加进待发区（纯文字照常粘贴，不拦）。
+   *  既没文字也没文件的空事件 = 剪贴板里多半是一张图片、而内核没把数据交给网页
+   *  （Linux 的 WebKitGTK 如此，真机探针实测）→ 改让后端读剪贴板；没有图片就静默。 */
+  const onPaste = (e: ClipboardEvent<HTMLTextAreaElement>): void => {
+    if (inputDisabled) return;
+    const items = Array.from(e.clipboardData?.items ?? []);
+    const files = items
+      .filter((item) => item.kind === "file")
+      .map((item) => item.getAsFile())
+      .filter((f): f is File => f != null);
+    const hasText =
+      items.some((item) => item.kind === "string") ||
+      Array.from(e.clipboardData?.types ?? []).some((type) => type.startsWith("text/"));
+    if (files.length === 0 && !hasText) {
+      e.preventDefault();
+      void addClipboardImage(sessionId);
+      return;
+    }
+    if (files.length === 0) return;
+    e.preventDefault();
+    void addFiles(
+      sessionId,
+      files.map((f) => ({ file: f, name: pastedName(f) })),
+    );
+  };
+
   return (
-    <aside className="ai-panel" data-testid="ai-panel" aria-label={t("ai.title")}>
+    <aside
+      className="ai-panel"
+      data-testid="ai-panel"
+      aria-label={t("ai.title")}
+      ref={panelRef}
+      data-drop-hover={dropHover ? "true" : undefined}
+    >
+      {dropHover && <DropOverlay info={dropHover} />}
       <div className="ai-panel-head">
         <span className="ai-panel-title">
           {request.kind === "diagnose"
@@ -811,8 +921,14 @@ export function DiagnosePanel({
                 {/* Ask 轮只显示用户的问题（2026-11-08 审计 A2）：首轮 content =
                     问题 + 输出尾 + 主机备注（给模型的装配面，输出尾可达 8KB），
                     整段渲染会把第一屏淹没。retryContent 挂着已脱敏的原问题
-                    （追问轮与 content 同值；旧数据缺省回落 content）。 */}
-                {request.kind === "ask" ? (m.retryContent ?? m.content) : m.content}
+                    （追问轮与 content 同值；旧数据缺省回落 content）。
+                    附件（2026-12-18）排在问题上方：图片缩略图 / 文件标签，
+                    文件全文只发给模型、不在这里铺开。 */}
+                <BubbleAttachments attachments={m.attachments} />
+                {(() => {
+                  const shown = request.kind === "ask" ? (m.retryContent ?? m.content) : m.content;
+                  return shown.trim() === "" ? null : shown;
+                })()}
               </div>
             );
           }
@@ -934,6 +1050,17 @@ export function DiagnosePanel({
                   </button>
                 </>
               )}
+              {errorKind === "imageUnsupported" && (
+                <>
+                  {/* 那一轮已撤回：文字与附件都在输入区，提示里带模型名（2026-12-18 附件功能）。 */}
+                  <p data-testid="ai-error-message">
+                    {t("ai.attach.imageUnsupported", { model: active?.model ?? modelUsed ?? "" })}
+                  </p>
+                  <button className="btn-accent" data-testid="ai-open-settings" onClick={onOpenSettings}>
+                    {t("ai.openSettings")}
+                  </button>
+                </>
+              )}
               {errorKind === "request" && (
                 <>
                   <p data-testid="ai-error-message">{error ?? t("ai.failed")}</p>
@@ -999,6 +1126,8 @@ export function DiagnosePanel({
           原「规划」档从面板移除——确认卡本身就是看得见的计划（裁定可改）。
           贴输入框正上方不变（2026-11-05 反馈）；运行中保持可用：切换只影响
           下一轮（每轮链起时取一次档，工具描述与实际档位同源，M-5 纪律不变）。 */}
+      {/* 附件提示条 + 待发区（2026-12-18 附件功能）：都没有时不占位。 */}
+      <AttachmentStrip sessionId={sessionId} />
       <div className="ai-input-mode-row" data-testid="ai-input-mode-row">
         <select
           className="ai-mode-select"
@@ -1063,6 +1192,7 @@ export function DiagnosePanel({
           value={draft}
           disabled={inputDisabled}
           onChange={(e) => setDraft(sessionId, e.target.value)}
+          onPaste={onPaste}
           onKeyDown={(e) => {
             // Enter 发送 / Shift+Enter 换行。textarea 的 Enter 默认是换行，
             // 这里在「无 Shift」时拦下并提交；Shift+Enter 保留原生换行。
@@ -1070,18 +1200,11 @@ export function DiagnosePanel({
             if (e.key !== "Enter" || e.shiftKey) return;
             if (e.nativeEvent.isComposing) return;
             e.preventDefault();
-            const text = draft.trim();
-            if (text === "") return;
-            // 运行中 Enter = 打断插话（与按钮同语义）；空闲 = 普通发送。
-            if (canInterrupt) {
-              void interrupt(sessionId, text, slice.runId);
-            } else if (!running) {
-              void run(sessionId, text);
-            } else {
-              return;
-            }
+            submit();
           }}
         />
+        {/* 添加图片 / 文本文件（2026-12-18 附件功能）：回形针 → 菜单两项。 */}
+        <AttachmentPicker sessionId={sessionId} disabled={inputDisabled} />
         {/* 按钮恒为「发送」（2026-11-07 用户反馈第二条：文案不再随状态变）。
             回答中草稿非空点击 = 打断并插入（同 Enter 语义）；纯停止仍由状态
             行的「停止」钮完成。准备阶段（流未开始）不可打断——首轮提问不能
@@ -1091,19 +1214,10 @@ export function DiagnosePanel({
           data-testid="ai-followup-send"
           disabled={
             inputDisabled ||
-            draft.trim() === "" ||
+            (draft.trim() === "" && !hasPendingAttachments) ||
             (running && !canInterrupt)
           }
-          onClick={() => {
-            const text = draft.trim();
-            if (text === "") return;
-            if (running) {
-              if (!canInterrupt) return;
-              void interrupt(sessionId, text, slice.runId);
-            } else {
-              void run(sessionId, text);
-            }
-          }}
+          onClick={submit}
         >
           {t("ai.send")}
         </button>

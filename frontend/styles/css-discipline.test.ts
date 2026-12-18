@@ -190,6 +190,20 @@ describe("CSS 纪律守卫（评审整改防复发）", () => {
       expect(css).not.toMatch(/\.sidebar-hosts::-webkit-scrollbar\s*\{[^}]*width:/s);
       expect(css).not.toMatch(/\.sidebar-hosts::-webkit-scrollbar-thumb/);
     });
+
+    it("「问 Ottr」附件区的布局契约（2026-12-18 附件功能）：提示条 / 待发区不参与收缩，附件多时自己滚；悬停层与隐形的移除钮不接鼠标事件；面板是悬停层的定位上下文", () => {
+      // 固定行若参与收缩，附件一多输入条就被挤走（与 .ai-input-mode-row 同一条老问题）。
+      expect(css).toMatch(/\.ai-attach-notice\s*\{[^}]*flex:\s*none/s);
+      expect(css).toMatch(/\.ai-attach-pending\s*\{[^}]*flex:\s*none/s);
+      // 待发区有高度上限并自己滚动：不把对话流挤没。
+      expect(css).toMatch(/\.ai-attach-pending\s*\{[^}]*max-height:[^;]+;[^}]*overflow-y:\s*auto/s);
+      // 悬停层不接鼠标事件：拖放位置判定靠 elementFromPoint，它不能挡在自己要量的东西前面。
+      expect(css).toMatch(/\.ai-drop-overlay\s*\{[^}]*pointer-events:\s*none/s);
+      // 移除钮平时隐形 → 必须同时不接鼠标事件（隐形却可命中 = 误触，同 .recording-actions）。
+      expect(css).toMatch(/\.ai-attach-remove\s*\{[^}]*opacity:\s*0[^}]*pointer-events:\s*none/s);
+      // 悬停层铺满面板：面板必须是定位上下文，否则层会铺到更外层去。
+      expect(css).toMatch(/\.ai-panel \{[^}]*position:\s*relative/s);
+    });
   });
 
   it("字段标签堆叠契约（2026-10-15 用户反馈：CronPanel 脚本域 textarea 与标签内联崩坏——.grow 是零定义死类名，form-row 内靠控件 width:100% 换行假象兜底，行外裸露即崩）：三处规则必须在位", () => {

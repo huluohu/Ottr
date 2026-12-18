@@ -55,6 +55,9 @@ pub mod local_term;
 // 纯函数、不依赖 AppState——作用域 / 档位 / 护栏 / 复核等闸门全在 ai_session.rs。
 // 独立测试二进制 tests/ai_local_exec.rs 在三平台 CI runner 上真跑本模块。
 pub mod ai_local;
+// AI 附件（2026-12-18）：读取**刚拖进主窗**的图片——授权只来自系统拖放事件的记账
+//（lib.rs 启动时挂的旁观钩子），读取一次性、带有效期、只认四种图片扩展名。
+pub mod ai_attach;
 // 测量构建的测试驱动命令域（包 A：终端输入埋点与应用内测试驱动，2026-12-14）：
 // driver_read_scenario / driver_write_result / driver_startup_check / driver_finish。
 // 仅 input-trace-driver feature 编译——默认（发布）构建整个模块不存在，命令未

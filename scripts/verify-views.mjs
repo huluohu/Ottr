@@ -938,6 +938,62 @@ const CHECKS = {
   },
 };
 
+/**
+ * 附件视图的 node 侧断言（2026-12-18 附件功能）：往两个隐藏的文件选择框里塞**真实文件**
+ * （playwright setInputFiles），验证对话框之后的那一段——读取、判定、进待发区 / 出类型
+ * 提示。原生对话框是系统提供的，无头环境验不了。
+ */
+async function attachPickerChecks(page) {
+  const failures = [];
+  const PNG_1X1 = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==",
+    "base64",
+  );
+  const count = () =>
+    page.evaluate(() => document.querySelectorAll('[data-testid="ai-attach-pending"] > *').length);
+  const names = () =>
+    page.evaluate(() =>
+      [...document.querySelectorAll('[data-testid="ai-attach-pending"] .ai-attach-name')].map(
+        (n) => n.textContent ?? "",
+      ),
+    );
+  const noticeText = () =>
+    page.evaluate(() => document.querySelector('[data-testid="ai-attach-notice"]')?.textContent ?? "");
+  const before = await count();
+  // 一次选两个：一个真文本文件 + 一个扩展名是 .log、内容却是二进制的——前者进待发区，后者出类型提示。
+  await page.setInputFiles('[data-testid="ai-attach-input-file"]', [
+    { name: "chosen.yaml", mimeType: "text/plain", buffer: Buffer.from("host: 10.1.2.3\nport: 8080\n") },
+    {
+      name: "fake.log",
+      mimeType: "application/octet-stream",
+      buffer: Buffer.from([0x50, 0x4b, 0x00, 0x01, 0x41]),
+    },
+  ]);
+  await page.waitForTimeout(400);
+  const afterText = await count();
+  if (afterText !== before + 1) {
+    failures.push(`选择文本文件后待发区没有正好多出一条（前 ${before} / 后 ${afterText}）`);
+  }
+  if (!(await names()).includes("chosen.yaml")) failures.push("待发区里没有所选的文本文件名");
+  if (await names().then((ns) => ns.includes("fake.log"))) failures.push("内容是二进制的伪文本文件进了待发区");
+  const notice = await noticeText();
+  if (!notice.includes("fake.log")) failures.push("内容是二进制的伪文本文件没有出类型提示");
+  await page.setInputFiles('[data-testid="ai-attach-input-image"]', {
+    name: "chosen.png",
+    mimeType: "image/png",
+    buffer: PNG_1X1,
+  });
+  await page.waitForTimeout(400);
+  if ((await count()) !== afterText + 1) failures.push("选择图片后待发区没有多出一条");
+  const thumb = await page.evaluate(() =>
+    [...document.querySelectorAll('[data-testid="ai-attach-thumb"]')].some(
+      (img) => img.getAttribute("alt") === "chosen.png",
+    ),
+  );
+  if (!thumb) failures.push("待发区里没有所选图片的缩略图");
+  return failures;
+}
+
 async function main() {
   const { chromium } = resolvePlaywright();
   const server = await ensureServer();
@@ -978,6 +1034,10 @@ async function main() {
         const failures = await page.evaluate(CHECKS[view.kind]);
         const tag0 = mode === "empty" ? "空态" : "有数据";
         failures.push(...failures.map((f) => `${tag0}: ${f}`));
+        if (view.kind === "ai-attach") {
+          const picker = await attachPickerChecks(page);
+          failures.push(...picker, ...picker.map((f) => `${tag0}: ${f}`));
+        }
         // AI 面板在场的窄窗复测（2026-11-10 审计：38vw 口径在默认窗宽 1280 下
         // 不触发，窗口收窄后视图切换钮被推出可视区）：900px 宽重跑一遍会话断言。
         // 库级视图同样窄窗复测（长文本/多列在窄窗下的挤压）。

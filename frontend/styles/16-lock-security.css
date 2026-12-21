@@ -653,6 +653,14 @@
   flex-direction: row;
   align-items: center;
 }
+/* 横排的设置行（.settings-row = 标签 + ⓘ + 控件）落在向导表单里时同样不吃纵排规则
+ * ——AI 模型配置表单的「支持图片」一行曾被压成居中的一摞（2026-12-21 真机走查）。
+ * 特异性 (0,2,1) 压过上面 (0,1,1)；间距也显式给，否则被纵排规则更紧的 gap 覆盖。 */
+.wizard-step label.settings-row {
+  flex-direction: row;
+  align-items: center;
+  gap: var(--space-3);
+}
 /* sudo 自动填充确认子层：危险色警示边——它插在长滚动页尾部，除了滚动
    到位（组件内 scrollIntoView）还需颜色语义标明「这是待决策的警告」。 */
 .wizard-step.sudo-confirm {

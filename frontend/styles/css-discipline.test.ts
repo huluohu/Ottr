@@ -204,6 +204,17 @@ describe("CSS 纪律守卫（评审整改防复发）", () => {
       // 悬停层铺满面板：面板必须是定位上下文，否则层会铺到更外层去。
       expect(css).toMatch(/\.ai-panel \{[^}]*position:\s*relative/s);
     });
+
+    it("模型配置表单里的横排设置行（2026-12-21 真机走查：「支持图片」一行被压成居中的一摞）：表单的「标签纵排」规则不得落到 .settings-row 上", () => {
+      // 表单沿用向导的 .wizard-step label（纵排、gap 更紧）；.settings-row 是「标签 + ⓘ + 控件」
+      // 横排的一行——特异性 (0,2,1) 的这条必须压过它，否则标签、提示钮、开关各占一行居中。
+      const hit = css.match(/\.wizard-step label\.settings-row\s*\{([^}]*)\}/s);
+      expect(hit, "缺 .wizard-step label.settings-row 规则").not.toBeNull();
+      expect(hit?.[1]).toMatch(/flex-direction:\s*row/);
+      expect(hit?.[1]).toMatch(/align-items:\s*center/);
+      // 间距也要显式给：不写就被纵排规则的更紧 gap 覆盖，ⓘ 会贴着开关。
+      expect(hit?.[1]).toMatch(/gap:\s*var\(--space-3\)/);
+    });
   });
 
   it("字段标签堆叠契约（2026-10-15 用户反馈：CronPanel 脚本域 textarea 与标签内联崩坏——.grow 是零定义死类名，form-row 内靠控件 width:100% 换行假象兜底，行外裸露即崩）：三处规则必须在位", () => {

@@ -117,7 +117,15 @@ if (recMode) {
       if (args?.key === "sync.channel") return Promise.resolve("localdir");
       // 种子键名对齐真实配置形状（SyncSettings localdir: { dir }）——此前写成
     // { path }，预览里 localdir 目录恒显示为空。
-    if (args?.key === "sync.config.localdir") return Promise.resolve({ dir: "/tmp/ottr-sync-preview" });
+      if (args?.key === "sync.config.localdir") return Promise.resolve({ dir: "/tmp/ottr-sync-preview" });
+      // 智能分区（?settings=ai）：给一条 provider，模型配置表单才有「编辑」可点
+      // （2026-12-21 真机走查：「支持图片」一行在表单里被纵排规则压成一摞；此前
+      // 预览页没有这个表单，布局守卫看不见）。
+      if (settingsMode === "ai" && args?.key === "ai_providers") {
+        return Promise.resolve([
+          { id: "p1", name: "智谱", kind: "openai-compatible", baseURL: "https://z/v1", model: "glm-4.6v" },
+        ]);
+      }
     }
     // 附件形态（?shot=ai-panel-attach）：粘贴事件既没文字也没文件时，前端会让后端读
     // 剪贴板图片（Linux 的内核不把图片数据交给网页）——回一张 1×1 PNG，调用记进

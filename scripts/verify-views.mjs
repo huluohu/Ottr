@@ -51,6 +51,9 @@ const VIEWS = [
   // AI 面板「带附件」形态（2026-12-18 附件功能）：待发区 + 提示条在场时输入条仍
   // 贴底可点、回形针菜单可点且不出面板、对话流不被挤没、面板不横向溢出。
   { name: "ai-panel-attach", kind: "ai-attach", url: "?shot=ai-panel-attach" },
+  // AI 设置的模型配置表单（2026-12-21 真机走查）：表单沿用的「标签纵排」规则不得把
+  // 横排的「支持图片」一行压成居中的一摞。
+  { name: "settings-ai-form", kind: "settings-ai-form", url: "?settings=ai" },
   // 主机侧栏折叠/展开两态（2026-11-13 用户要求：侧栏要能折叠/展开，整体
   // 布局要适配）：胶囊态 64px + 无分隔条 + 展开入口可点；展开态有分隔条、
   // 有可见的折叠按钮，且主区紧贴侧栏（无空隙、无重叠）。
@@ -745,6 +748,41 @@ const CHECKS = {
     return failures;
   },
 
+  "settings-ai-form": async () => {
+    const failures = [];
+    const r = (el) => el.getBoundingClientRect();
+    // 打开模型配置表单（幂等：窄窗复跑时表单已开着就不再点）
+    if (!document.querySelector('[data-testid="ai-provider-form"]')) {
+      const edit = [...document.querySelectorAll('[data-testid="ai-providers-section"] button')].find(
+        (b) => b.textContent.trim() === "编辑",
+      );
+      if (!edit) return ["模型配置表单打不开（provider 行没有「编辑」钮）"];
+      edit.click();
+      await new Promise((resolve) => setTimeout(resolve, 300));
+    }
+    const sw = document.querySelector('[data-testid="ai-field-supports-images"]');
+    const row = sw?.closest(".settings-row");
+    if (!row) return ["「支持图片」一行缺失"];
+    // 标签、ⓘ、开关必须横排在同一行：表单沿用的「标签纵排」规则会把这一行压成
+    // 居中的一摞（2026-12-21 真机走查）——纵排时三者的垂直中心各不相同。
+    const cy = (el) => {
+      const b = r(el);
+      return b.top + b.height / 2;
+    };
+    const rowCy = cy(row);
+    const label = row.querySelector(".settings-label");
+    const hint = row.querySelector(".info-hint");
+    for (const [name, el] of [["标签", label], ["提示钮", hint], ["开关", sw]]) {
+      if (!el) failures.push(`「支持图片」一行的${name}缺失`);
+      else if (Math.abs(cy(el) - rowCy) > 4) {
+        failures.push(`「支持图片」一行的${name}不在行内（被纵排：中心 ${Math.round(cy(el))} / 行 ${Math.round(rowCy)}）`);
+      }
+    }
+    if (label && r(sw).left < r(label).right) failures.push("「支持图片」的开关没有排在标签右侧");
+    if (hint && r(hint).left < r(label).right) failures.push("「支持图片」的提示钮没有排在标签右侧");
+    return failures;
+  },
+
   "ai-timeline": async () => {
     const failures = [];
     const thread = document.querySelector(".ai-thread");
@@ -1045,7 +1083,8 @@ async function main() {
           view.kind === "session" ||
           view.kind === "library" ||
           view.kind === "ai-live" ||
-          view.kind === "ai-attach"
+          view.kind === "ai-attach" ||
+          view.kind === "settings-ai-form"
         ) {
           await page.setViewportSize({ width: 900, height: 720 });
           await page.waitForTimeout(400);

@@ -682,7 +682,7 @@
       "defaultBadge": "기본",
       "mockBadge": "테스트용",
       "disabledBadge": "비활성화",
-      "providerToggleLabel": "{name} 활성화",
+      "providerToggleLabel": "{{name}} 활성화",
       "supportsImages": "이미지 지원",
       "supportsImagesHint": "모델이 이미지를 볼 수 있을 때 켜세요. 이미지는 이 엔드포인트로 바로 전송되며 마스킹되지 않습니다.",
       "setDefault": "기본으로 설정",

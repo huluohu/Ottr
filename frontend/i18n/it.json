@@ -682,7 +682,7 @@
       "defaultBadge": "Predefinito",
       "mockBadge": "Per i test",
       "disabledBadge": "Disabilitato",
-      "providerToggleLabel": "Abilita {name}",
+      "providerToggleLabel": "Abilita {{name}}",
       "supportsImages": "Supporta immagini",
       "supportsImagesHint": "Attivalo quando il modello può vedere le immagini. Le immagini vengono inviate direttamente a questo endpoint e non vengono offuscate.",
       "setDefault": "Imposta come predefinito",

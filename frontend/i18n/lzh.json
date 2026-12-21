@@ -681,7 +681,7 @@
       "defaultBadge": "預設",
       "mockBadge": "測試用",
       "disabledBadge": "已禁",
-      "providerToggleLabel": "啓用 {name}",
+      "providerToggleLabel": "啓用 {{name}}",
       "supportsImages": "支持圖片",
       "supportsImagesHint": "模型能視圖則啟之。圖直呈於此端，不經脫敏。",
       "setDefault": "設爲預設",

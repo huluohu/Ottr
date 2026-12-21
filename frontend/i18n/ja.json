@@ -682,7 +682,7 @@
       "defaultBadge": "デフォルト",
       "mockBadge": "テスト用",
       "disabledBadge": "無効",
-      "providerToggleLabel": "{name} を有効化",
+      "providerToggleLabel": "{{name}} を有効化",
       "supportsImages": "画像に対応",
       "supportsImagesHint": "モデルが画像を見られるときにオンにします。画像はこのエンドポイントにそのまま送信され、秘匿されません。",
       "setDefault": "デフォルトに設定",

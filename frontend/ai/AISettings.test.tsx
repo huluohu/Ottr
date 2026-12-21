@@ -210,6 +210,12 @@ describe("provider 列表与 CRUD", () => {
     expect(saves).toHaveLength(1);
   });
 
+  it("模型行「启用」开关的无障碍名称带模型名（2026-12-21 真机走查抓到：占位符写成单花括号，读屏照着念「启用 {name}」）", async () => {
+    render(<AISettings open onClose={() => {}} />);
+    const toggle = await screen.findByTestId("ai-provider-enabled-p1");
+    expect(toggle.getAttribute("aria-label")).toBe("启用 DeepSeek");
+  });
+
   // 2026-12-18 附件功能：每个模型一个「支持图片」开关（只影响报错的解释，不影响能否加入图片）。
   it("「支持图片」默认关：不打开时保存不落该字段", async () => {
     render(<AISettings open onClose={() => {}} />);

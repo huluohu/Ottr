@@ -681,7 +681,7 @@
       "defaultBadge": "默认",
       "mockBadge": "测试用",
       "disabledBadge": "已禁用",
-      "providerToggleLabel": "启用 {name}",
+      "providerToggleLabel": "启用 {{name}}",
       "supportsImages": "支持图片",
       "supportsImagesHint": "模型能看图时打开。图片会直接发给这个端点，不经过脱敏。",
       "setDefault": "设为默认",

@@ -43,7 +43,14 @@ import { aiScopeHeading } from "./scopeLabel";
 import { fileExt, pathBaseName, summarizeDroppedPaths } from "./attachments";
 import { addClipboardImage, addDroppedPaths, addFiles } from "./attachActions";
 import { subscribeFileDrop } from "./fileDrop";
-import { AttachmentPicker, AttachmentStrip, BubbleAttachments, DropOverlay, type DropHoverInfo } from "./attachmentsUi";
+import {
+  AttachmentPicker,
+  AttachmentStrip,
+  BubbleAttachments,
+  DropOverlay,
+  dropHoverTitle,
+  type DropHoverInfo,
+} from "./attachmentsUi";
 import { CompactionDivider } from "./CompactionDivider";
 
 /** 工具返回文本在面板里的显示上限（**发给模型的完整文本不截断**——
@@ -208,13 +215,10 @@ export function DiagnosePanel({
       if (event.type !== "enter") return; // over：悬停层内容不变
       const summary = summarizeDroppedPaths(event.paths);
       const names = (paths: string[]) => paths.map(pathBaseName).join("、");
-      const skipped = [...summary.textFiles, ...summary.others];
       setDropHover({
-        title:
-          summary.images.length > 0
-            ? t("ai.attach.dropTitle", { n: summary.images.length })
-            : t("ai.attach.dropNone"),
-        skip: skipped.length > 0 ? t("ai.attach.dropSkip", { names: names(skipped) }) : null,
+        title: dropHoverTitle(t, summary),
+        skip:
+          summary.others.length > 0 ? t("ai.attach.dropSkip", { names: names(summary.others) }) : null,
         images: summary.images.length > 0,
       });
     }).then((unlisten) => {

@@ -6,7 +6,7 @@
 // 3. 回形针：菜单两项，分别打开「选择图片」「选择文本文件」；选完进待发区；
 // 4. 粘贴：剪贴板里的图片 / 文件进待发区（图片起名「剪贴板图片」），纯文字照常粘贴；
 // 5. 只有附件、没有文字时发送钮可用，点击即发送；
-// 6. 拖入：落在面板内才接，图片进待发区，拖入期间显示悬停层；
+// 6. 拖入：落在面板内才接，图片与文本文件进待发区，拖入期间显示悬停层；
 // 7. 发出的气泡里显示附件（不铺开文件全文）；
 // 8. 「模型不支持看图」：专门提示 + 「去设置」；
 // 9. 输入被待处置项挡住时，回形针同样不可用。
@@ -164,14 +164,6 @@ describe("提示条", () => {
     render(<DiagnosePanel sessionId="tab-1" onOpenSettings={() => {}} />);
     expect(screen.getByTestId("ai-attach-notice").textContent).toContain("5.0 MB");
   });
-
-  it("拖入文本文件：提示改用「选择文本文件」", () => {
-    reset(ASK, { attachNotice: { key: "dragText", name: "server.log" } });
-    render(<DiagnosePanel sessionId="tab-1" onOpenSettings={() => {}} />);
-    const text = screen.getByTestId("ai-attach-notice").textContent ?? "";
-    expect(text).toContain("server.log");
-    expect(text).toContain("选择文本文件");
-  });
 });
 
 describe("回形针（选择图片 / 选择文本文件）", () => {
@@ -298,32 +290,72 @@ describe("拖入", () => {
     });
   }
 
-  it("拖到面板上时显示悬停层，说明会加入什么、不会加入什么", async () => {
+  it("图片 + 文本文件：标题分开计数，不把它们列进「不会加入」", async () => {
     reset(ASK);
     render(<DiagnosePanel sessionId="tab-1" onOpenSettings={() => {}} />);
     await waitFor(() => expect(dropHandlers).toHaveLength(1));
     elementAt(screen.getByTestId("ai-panel"));
     dropAt(300, 200, ["/tmp/a.png", "/tmp/b.log"]);
     const overlay = screen.getByTestId("ai-drop-overlay");
-    expect(overlay.textContent).toContain("1 张图片");
-    expect(overlay.textContent).toContain("b.log");
+    expect(overlay.textContent).toContain("松手加入 1 张图片、1 个文本文件");
+    expect(overlay.textContent).not.toContain("不会加入");
     // 有图片要加入时才提醒「图片不经过脱敏」
     expect(overlay.textContent).toContain("不经过脱敏");
   });
 
-  it("只拖了文本文件：提示没有可加入的图片、说明去哪加，不再多说图片脱敏", async () => {
+  it("只拖了文本文件：标题说会加入几个文本文件，不多说图片脱敏", async () => {
     reset(ASK);
     render(<DiagnosePanel sessionId="tab-1" onOpenSettings={() => {}} />);
     await waitFor(() => expect(dropHandlers).toHaveLength(1));
     elementAt(screen.getByTestId("ai-panel"));
     const h = dropHandlers[0];
     act(() => {
-      h({ payload: { type: "enter", paths: ["/tmp/server.log"], position: { x: 300, y: 200 } } });
+      h({ payload: { type: "enter", paths: ["/tmp/server.log", "/tmp/deploy.yaml"], position: { x: 300, y: 200 } } });
     });
     const overlay = screen.getByTestId("ai-drop-overlay");
-    expect(overlay.textContent).toContain("没有可加入的图片");
-    expect(overlay.textContent).toContain("server.log");
+    expect(overlay.textContent).toContain("松手加入 2 个文本文件");
+    expect(overlay.textContent).not.toContain("图片");
     expect(overlay.textContent).not.toContain("不经过脱敏");
+  });
+
+  it("有不支持的类型：列进「不会加入」，能加的照常计数", async () => {
+    reset(ASK);
+    render(<DiagnosePanel sessionId="tab-1" onOpenSettings={() => {}} />);
+    await waitFor(() => expect(dropHandlers).toHaveLength(1));
+    elementAt(screen.getByTestId("ai-panel"));
+    dropAt(300, 200, ["/tmp/notes.pdf", "/tmp/a.png"]);
+    const overlay = screen.getByTestId("ai-drop-overlay");
+    expect(overlay.textContent).toContain("松手加入 1 张图片");
+    expect(overlay.textContent).toContain("不会加入：notes.pdf");
+  });
+
+  it("只拖了不支持的类型：说没有可加入的，并列出不会加入的", async () => {
+    reset(ASK);
+    render(<DiagnosePanel sessionId="tab-1" onOpenSettings={() => {}} />);
+    await waitFor(() => expect(dropHandlers).toHaveLength(1));
+    elementAt(screen.getByTestId("ai-panel"));
+    dropAt(300, 200, ["/tmp/notes.pdf"]);
+    const overlay = screen.getByTestId("ai-drop-overlay");
+    expect(overlay.textContent).toContain("没有可加入的图片或文本文件");
+    expect(overlay.textContent).toContain("不会加入：notes.pdf");
+    expect(overlay.textContent).not.toContain("不经过脱敏");
+  });
+
+  it("松手后文本文件经后端读出进待发区，不留提示", async () => {
+    const mockedInvoke = invoke as unknown as ReturnType<typeof vi.fn>;
+    reset(ASK);
+    mockedInvoke.mockResolvedValue({ name: "server.log", size: 21, content: "[api] 403 Forbidden\n" });
+    render(<DiagnosePanel sessionId="tab-1" onOpenSettings={() => {}} />);
+    await waitFor(() => expect(dropHandlers).toHaveLength(1));
+    elementAt(screen.getByTestId("ai-panel"));
+    const h = dropHandlers[0];
+    act(() => {
+      h({ payload: { type: "drop", paths: ["/tmp/server.log"], position: { x: 300, y: 200 } } });
+    });
+    await waitFor(() => expect(pendingNames()).toEqual(["server.log"]));
+    expect(mockedInvoke).toHaveBeenCalledWith("ai_attach_read_text_file", { path: "/tmp/server.log" });
+    expect(screen.queryByTestId("ai-drop-overlay")).toBeNull();
+    expect(screen.queryByTestId("ai-attach-notice")).toBeNull();
   });
 
   it("落在面板外的拖入不接", async () => {

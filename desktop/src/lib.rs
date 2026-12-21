@@ -124,9 +124,10 @@ pub fn run() {
         // Phase 2 Task 4 Fix round 1（I-1）：trzsz 本地文件桥的会话级授权白名单
         // （授权只来自对话框/拖拽登记 trzsz_grant；七命令入口校验；scope=前端会话 id）。
         .manage(commands::trzsz_fs::TrzszGrants::default())
-        // AI 附件（2026-12-18）：刚拖进主窗的文件路径记账（ai_attach_read_image 只认
-        // 这里记下的路径；记账来自 setup 里挂的拖放事件旁观钩子）。
-        .manage(Arc::new(commands::ai_attach::DroppedImages::default()))
+        // AI 附件（2026-12-18）：刚拖进主窗的文件路径记账（ai_attach_read_image /
+        // ai_attach_read_text_file 只认这里记下的路径；记账来自 setup 里挂的拖放事件
+        // 旁观钩子）。
+        .manage(Arc::new(commands::ai_attach::DroppedFiles::default()))
         // MCP server 生命周期 owner（Phase 4 Task 3，C1）：UDS listener 句柄 +
         // 审批登记表（Builder 即 manage——mcp_status 在 vault 初始化窗口可查）。
         .manage(commands::mcp::McpManager::default())
@@ -185,8 +186,8 @@ pub fn run() {
             // 并发」的窗口——init 的钥匙链访问本就不占 setup 主线程，先后无碍。
 
             // AI 附件（2026-12-18）：记录系统拖放进主窗的文件路径——**只旁观**，不改变
-            // 拖放行为（框架默认的拖放处理照旧把事件发给网页）。ai_attach_read_image
-            // 只认这里记下的路径，网页无从伪造授权。
+            // 拖放行为（框架默认的拖放处理照旧把事件发给网页）。ai_attach_read_image /
+            // ai_attach_read_text_file 只认这里记下的路径，网页无从伪造授权。
             //
             // 必须挂**窗口事件**（2026-12-21 Linux 真机抓到）：主窗口是「整个窗口就是
             // 网页」的形态，框架把系统拖放作为窗口事件派发（框架自己也是在窗口事件里
@@ -353,6 +354,7 @@ pub fn run() {
             // （前端不传命令），新 actionId 一次性；升级只升级、不执行。
             commands::ai_session::ai_scope_upgrade_step,
             commands::ai_attach::ai_attach_read_image,
+            commands::ai_attach::ai_attach_read_text_file,
             commands::ai_attach::ai_attach_clipboard_image,
             // Ask Ottr 执行模式 第三步（自动档；commands/ai_policy.rs）：
             // 逐主机自动执行授权 CRUD（默认全拒——无授权行 = 该主机不允许

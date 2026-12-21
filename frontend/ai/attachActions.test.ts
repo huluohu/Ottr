@@ -1,8 +1,9 @@
 // 界面侧的附件动作测试（2026-12-18 附件功能）：
 //   * addFiles：粘贴 / 选择拿到的一组文件——图片与文本文件进待发区，其它类型留提示；
 //     读取失败留提示（不静默吞）；上限由 store 判（这里只负责转发）；
-//   * addDroppedPaths：拖入拿到的是路径——图片经 Rust 命令读出来进待发区；
-//     文本文件按裁定不接（提示改用「选择文本文件」）；其它类型留提示；
+//   * addDroppedPaths：拖入拿到的是路径——图片与文本文件经 Rust 命令读出来进待发区
+//     （2026-12-21 用户裁定放开拖入文本文件）；其它类型留提示；后端说「是二进制 /
+//     超过上限」时，提示与选择文件那条路相同；
 //   * subscribeFileDrop：框架拖放事件 → 换算成页面坐标（物理像素 ÷ 缩放比）；
 //     不在应用内运行（浏览器预览）时静默不订阅。
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
@@ -106,26 +107,78 @@ describe("addDroppedPaths（拖入）", () => {
     expect(useAiStore.getState().sessions["tab-1"]?.pendingAttachments?.[0]?.data).toBe("iVBORw==");
   });
 
-  it("文本文件不接：提示改用「选择文本文件」", async () => {
+  it("文本文件经后端命令读出后进待发区，内容随行", async () => {
+    const content = "[api] 403 Forbidden\n";
+    mockedInvoke.mockResolvedValue({ name: "server.log", size: content.length, content });
     await addDroppedPaths("tab-1", ["/tmp/server.log"]);
-    expect(pending()).toEqual([]);
-    expect(notice()).toEqual({ key: "dragText", name: "server.log" });
-    expect(mockedInvoke).not.toHaveBeenCalled();
+    expect(mockedInvoke).toHaveBeenCalledWith("ai_attach_read_text_file", { path: "/tmp/server.log" });
+    expect(pending()).toEqual(["file:server.log"]);
+    const item = useAiStore.getState().sessions["tab-1"]?.pendingAttachments?.[0];
+    expect(item?.kind).toBe("file");
+    expect(item?.content).toBe(content);
+    expect(item?.size).toBe(content.length);
+    expect(notice()).toBeNull();
   });
 
-  it("其它类型留提示", async () => {
-    await addDroppedPaths("tab-1", ["/tmp/notes.pdf"]);
-    expect(notice()).toEqual({ key: "type", name: "notes.pdf" });
-  });
-
-  it("混合：能加的加，不能加的留一条提示", async () => {
-    mockedInvoke.mockResolvedValue({ name: "a.png", mimeType: "image/png", size: 4, data: "AAAA" });
+  it("混合：图片与文本文件都进待发区，没有提示", async () => {
+    mockedInvoke.mockImplementation((cmd: string) =>
+      cmd === "ai_attach_read_image"
+        ? Promise.resolve({ name: "a.png", mimeType: "image/png", size: 4, data: "AAAA" })
+        : Promise.resolve({ name: "b.log", size: 2, content: "hi" }),
+    );
     await addDroppedPaths("tab-1", ["/tmp/a.png", "/tmp/b.log"]);
-    expect(pending()).toEqual(["image:a.png"]);
-    expect(notice()).toEqual({ key: "dragText", name: "b.log" });
+    expect(pending()).toEqual(["image:a.png", "file:b.log"]);
+    expect(notice()).toBeNull();
   });
 
-  it("后端读不出来 → 留读取失败提示", async () => {
+  it("不支持的类型留提示，能加的照加", async () => {
+    mockedInvoke.mockResolvedValue({ name: "a.log", size: 1, content: "a" });
+    await addDroppedPaths("tab-1", ["/tmp/a.log", "/tmp/notes.pdf"]);
+    expect(pending()).toEqual(["file:a.log"]);
+    expect(notice()).toEqual({ key: "type", name: "notes.pdf" });
+    expect(mockedInvoke).toHaveBeenCalledTimes(1);
+  });
+
+  it("后端说内容是二进制 → 留类型提示（与选择文件那条路一样）", async () => {
+    mockedInvoke.mockRejectedValue({ reason: "binary" });
+    await addDroppedPaths("tab-1", ["/tmp/fake.log"]);
+    expect(pending()).toEqual([]);
+    expect(notice()).toEqual({ key: "type", name: "fake.log" });
+  });
+
+  it("后端说超过单个文件上限 → 留上限提示", async () => {
+    mockedInvoke.mockRejectedValue({ reason: "tooLarge", size: 600_000, limit: 524_288 });
+    await addDroppedPaths("tab-1", ["/tmp/big.log"]);
+    expect(pending()).toEqual([]);
+    expect(notice()).toEqual({ key: "fileBytes", name: "big.log" });
+  });
+
+  it("拖入的文本文件也受个数上限约束：第 6 个由 store 拦下并说明原因", async () => {
+    mockedInvoke.mockResolvedValue({ name: "x.log", size: 1, content: "x" });
+    await addDroppedPaths("tab-1", ["/tmp/1.log", "/tmp/2.log", "/tmp/3.log", "/tmp/4.log", "/tmp/5.log", "/tmp/6.log"]);
+    expect(pending()).toHaveLength(5);
+    expect(notice()).toEqual({ key: "fileCount", name: "6.log" });
+  });
+
+  it("后端读不出来（路径不在记账里等）→ 留读取失败提示", async () => {
+    mockedInvoke.mockRejectedValue({ reason: "other", message: "path not granted" });
+    await addDroppedPaths("tab-1", ["/tmp/x.log"]);
+    expect(pending()).toEqual([]);
+    expect(notice()).toEqual({ key: "read", name: "x.log" });
+  });
+
+  it("后端回的不是文件对象（开发预览的假后端、字段类型不对等）→ 留读取失败提示，不抛异常", async () => {
+    // null 会在取字段时抛错（照样落进读取失败）；字段在但类型不对的更要挡——不挡就会
+    // 把 size 为字符串、content 为数字的坏条目塞进待发区
+    for (const reply of [null, { name: "x.log", size: "14", content: 123 }]) {
+      mockedInvoke.mockResolvedValue(reply);
+      await expect(addDroppedPaths("tab-1", ["/tmp/x.log"])).resolves.toBeUndefined();
+    }
+    expect(pending()).toEqual([]);
+    expect(notice()).toEqual({ key: "read", name: "x.log" });
+  });
+
+  it("后端读不出图片 → 留读取失败提示", async () => {
     mockedInvoke.mockRejectedValue("path not granted");
     await addDroppedPaths("tab-1", ["/tmp/x.png"]);
     expect(pending()).toEqual([]);

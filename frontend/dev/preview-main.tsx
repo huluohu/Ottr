@@ -932,7 +932,7 @@ async function renderShot(): Promise<void> {
             file("f1", "deploy.yaml", "apiVersion: v1\nkind: Deployment\n"),
             file("f2", "server.log", "[api] 403 Forbidden\n"),
           ],
-          attachNotice: { key: "dragText", name: "notes.pdf" },
+          attachNotice: { key: "type", name: "notes.pdf" },
           messages: [
             {
               role: "user",

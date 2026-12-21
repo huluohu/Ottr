@@ -528,7 +528,7 @@ describe("通用", () => {
     render(<AISettings open embedded />);
     // 初始态无弹框
     expect(document.body.querySelector('[data-testid="ai-provider-dialog"]')).toBeNull();
-    // 点击「添加 Provider」→ 弹框 portal 到 body
+    // 点击「添加模型服务」→ 弹框 portal 到 body
     fireEvent.click(await screen.findByTestId("ai-add-provider"));
     expect(document.body.querySelector('[data-testid="ai-provider-dialog"]')).toBeTruthy();
     expect(screen.getByTestId("ai-provider-form")).toBeTruthy();

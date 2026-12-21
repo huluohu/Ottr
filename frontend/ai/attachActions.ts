@@ -1,7 +1,8 @@
 // 界面侧的附件动作（2026-12-18 附件功能）：粘贴 / 选择 / 拖入三条入口共用的
 // 「把东西放进待发区」。判定与上限在 attachments.ts 与 store，本文件只负责串起来：
 //   * addFiles：粘贴 / 选择拿到的是网页里的 File（带显示名）；
-//   * addDroppedPaths：拖入拿到的是路径——图片经后端读出，文本文件按裁定不接。
+//   * addDroppedPaths：拖入拿到的是路径——图片与文本文件经后端读出（2026-12-21 用户
+//     裁定放开拖入文本文件）；读不成时按后端给的原因留提示。
 //
 // 失败一律留提示（store 的 attachNotice，面板挑文案），绝不静默吞：用户拖进来
 // 一个读不了的东西，必须知道它为什么没出现在待发区。
@@ -13,7 +14,13 @@ import {
   readTextFile,
   summarizeDroppedPaths,
 } from "./attachments";
-import { readClipboardImage, readDroppedImage, type DroppedImage } from "./attachApi";
+import {
+  droppedTextFileIssue,
+  readClipboardImage,
+  readDroppedImage,
+  readDroppedTextFile,
+  type DroppedImage,
+} from "./attachApi";
 import i18n from "../i18n";
 import { newAiId, useAiStore } from "./aiStore";
 
@@ -78,7 +85,7 @@ export async function addClipboardImage(sessionId: string): Promise<void> {
   });
 }
 
-/** 拖进来的一组路径：图片经后端读出进待发区，其余留一条提示说明怎么办。 */
+/** 拖进来的一组路径：图片与文本文件经后端读出进待发区，其余留一条提示。 */
 export async function addDroppedPaths(sessionId: string, paths: readonly string[]): Promise<void> {
   if (useAiStore.getState().sessions[sessionId]?.request == null) return;
   const summary = summarizeDroppedPaths(paths);
@@ -99,11 +106,28 @@ export async function addDroppedPaths(sessionId: string, paths: readonly string[
       useAiStore.getState().notifyAttachmentIssue(sessionId, { key: "read", name });
     }
   }
-  const skipped = [...summary.textFiles, ...summary.others];
-  if (skipped.length > 0) {
-    useAiStore.getState().notifyAttachmentIssue(sessionId, {
-      key: summary.textFiles.length > 0 ? "dragText" : "type",
-      name: pathBaseName(skipped[0]),
-    });
+  for (const path of summary.textFiles) {
+    const name = pathBaseName(path);
+    try {
+      const file = await readDroppedTextFile(path);
+      // 回包形状不对（比如开发预览的假后端回了 null）→ 当读取失败，不把 undefined 当内容
+      if (file == null || typeof file.content !== "string" || typeof file.size !== "number") {
+        throw new Error("unexpected reply from ai_attach_read_text_file");
+      }
+      useAiStore.getState().addAttachment(sessionId, {
+        id: newAiId("att"),
+        kind: "file",
+        name,
+        size: file.size,
+        mimeType: "",
+        data: "",
+        content: file.content,
+      });
+    } catch (err) {
+      useAiStore.getState().notifyAttachmentIssue(sessionId, { key: droppedTextFileIssue(err), name });
+    }
+  }
+  if (summary.others.length > 0) {
+    useAiStore.getState().notifyAttachmentIssue(sessionId, { key: "type", name: pathBaseName(summary.others[0]) });
   }
 }

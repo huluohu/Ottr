@@ -550,7 +550,8 @@
       "explain": "You are a terminal assistant. Explain the selected terminal content (error/log/text): what it means, likely causes, and (if applicable) suggested next commands in ```bash fenced blocks. Be concise, answer in the UI language. [REDACTED_*] are redaction placeholders — keep them verbatim.",
       "tools": "You may call the tools listed above to gather information or act on the system. **Tool calls only run after the user approves them**; if the user rejects a tool, answer with the information you already have.",
       "hostTools": "You can also call the host tools (prefix ottr_): read-only ones (read output tail / read file / list directory) run directly and their results are handed back to you; the executing one (ottr_exec_command) follows the current mode stated in its tool description — in plan mode it is only recorded in the plan and never executed, in manual mode it waits as a step for your confirmation and runs only after you click Run, in auto mode read-only commands run directly while the rest are downgraded to your confirmation and dangerous commands are rejected outright. Plan your calls accordingly.",
-      "hostToolsLocalReadNote": "Exception: in a local session with auto-run off, read file / list directory are not available directly — read with the exec command tool instead (cat or sed -n for files, ls for directories); you get the content after the user confirms."
+      "hostToolsLocalReadNote": "Exception: in a local session with auto-run off, read file / list directory are not available directly — read with the exec command tool instead (cat or sed -n for files, ls for directories); you get the content after the user confirms.",
+      "priorSummary": "Summary of earlier conversation (older exchanges were compacted into this; continue from it and treat it as the source of truth for those details):\n{{summary}}"
     },
     "msg": {
       "exitCode": "Exit code",
@@ -685,6 +686,12 @@
       "providerToggleLabel": "Enable {{name}}",
       "supportsImages": "Supports images",
       "supportsImagesHint": "Turn on when the model can see images. Images go straight to this endpoint and are not redacted.",
+      "compaction": "Compact context automatically when the conversation gets long",
+      "compactionHint": "When the history approaches the model's context limit, the model condenses the earlier exchanges into a summary that is carried along; recent exchanges are kept verbatim. Each compaction is one extra model call. When off, only the most recent exchanges are sent.",
+      "fieldContextWindow": "Context window (tokens)",
+      "contextWindowPlaceholder": "Leave blank for 32768",
+      "contextWindowHint": "The maximum number of tokens (including the reply) this model accepts in one request. Compaction starts at 80% of it.",
+      "errContextWindowRange": "Context window must be between {{min}} and {{max}}",
       "setDefault": "Set default",
       "redaction": "Redaction",
       "redactHostname": "Hostnames / domains",
@@ -744,6 +751,23 @@
       "imageUnsupported": "{{model}} did not accept this image. Your attachments and text are still here — switch models and send again. If it does support images, turn on \"Supports images\" in Settings.",
       "fileHeader": "Begin file {{name}} ({{size}} bytes)",
       "fileFooter": "End file {{name}}"
+    },
+    "compact": {
+      "divider": "Compacted {{n}} earlier exchanges",
+      "show": "View summary",
+      "hide": "Hide summary",
+      "summaryTitle": "Summary of earlier conversation",
+      "running": "Compacting context…",
+      "prompt": "You summarize conversations. Below is a conversation between the user and a terminal / ops assistant (possibly preceded by an earlier summary). Compress it into a summary the assistant can rely on to continue the conversation. Write in the interface language, organized under these headings: Goal and background; Confirmed facts; Actions taken and their results; Open issues; Requests and preferences the user stated. Keep concrete details such as commands, paths, hostnames and exact error messages. Keep placeholders like [REDACTED_*] as they are and never guess what they stand for. If an earlier summary is given, merge it with the new material into one summary without repetition. Output only the summary.",
+      "priorSummary": "Earlier summary:",
+      "transcriptTitle": "Conversation to compact:",
+      "roleUser": "User",
+      "roleAssistant": "Assistant",
+      "roleTool": "Tool result ({{name}})",
+      "imagePlaceholder": "(image)",
+      "attachment": "Attachment {{name}}:",
+      "truncated": "… (truncated)",
+      "priorSummaryPrompt": "Summary of earlier conversation (older exchanges were compacted into this; continue from it and treat it as the source of truth for those details):\n{{summary}}"
     },
     "auto": {
       "stepLimitReached": "Reached the per-round command limit ({{count}}); no further commands were run this round.",

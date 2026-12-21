@@ -550,7 +550,8 @@
       "explain": "Sei un assistente del terminale. Spiega il contenuto selezionato nel terminale (errore/log/testo): cosa significa, le cause probabili e (se applicabile) i prossimi comandi suggeriti in blocchi delimitati da ```bash. Sii conciso, rispondi nella lingua dell'interfaccia. [REDACTED_*] sono segnaposto di offuscamento: tienili così come sono.",
       "tools": "Puoi richiamare gli strumenti elencati sopra per raccogliere informazioni o agire sul sistema. **Le chiamate agli strumenti vengono eseguite solo dopo l'approvazione dell'utente**; se l'utente ne rifiuta uno, rispondi con le informazioni già disponibili.",
       "hostTools": "Puoi anche chiamare gli strumenti dell'host (prefisso ottr_): quelli di sola lettura (leggi coda output / leggi file / elenca directory) si eseguono direttamente e i loro risultati ti vengono restituiti; quello di esecuzione (ottr_exec_command) segue la modalità corrente indicata nella sua descrizione: in modalità plan viene solo registrato nel piano e non viene mai eseguito, in modalità manuale resta in attesa come passo da confermare ed esegue solo dopo che clicchi Esegui, e in modalità automatico i comandi di sola lettura si eseguono direttamente mentre gli altri passano alla tua conferma e i comandi pericolosi vengono rifiutati. Pianifica di conseguenza le tue chiamate.",
-      "hostToolsLocalReadNote": "Eccezione: in una sessione locale con esecuzione automatica disattivata, gli strumenti di lettura file / elenco directory non sono disponibili direttamente: leggi con lo strumento di esecuzione comandi (cat o sed -n per i file, ls per le directory); riceverai il contenuto dopo la conferma dell'utente."
+      "hostToolsLocalReadNote": "Eccezione: in una sessione locale con esecuzione automatica disattivata, gli strumenti di lettura file / elenco directory non sono disponibili direttamente: leggi con lo strumento di esecuzione comandi (cat o sed -n per i file, ls per le directory); riceverai il contenuto dopo la conferma dell'utente.",
+      "priorSummary": "Riepilogo della conversazione precedente (gli scambi più vecchi sono stati compattati in questo riepilogo; riprendi da qui e consideralo il riferimento per quei dettagli):\n{{summary}}"
     },
     "msg": {
       "exitCode": "Codice di uscita",
@@ -685,6 +686,12 @@
       "providerToggleLabel": "Abilita {{name}}",
       "supportsImages": "Supporta immagini",
       "supportsImagesHint": "Attivalo quando il modello può vedere le immagini. Le immagini vengono inviate direttamente a questo endpoint e non vengono offuscate.",
+      "compaction": "Compatta automaticamente il contesto quando la conversazione si allunga",
+      "compactionHint": "Quando lo storico si avvicina al limite di contesto del modello, questo condensa gli scambi precedenti in un riepilogo che viene portato avanti; gli scambi recenti restano testuali. Ogni compattamento è una chiamata extra al modello. Se disattivato, vengono inviati solo gli scambi più recenti.",
+      "fieldContextWindow": "Finestra di contesto (tokens)",
+      "contextWindowPlaceholder": "Vuoto = 32768",
+      "contextWindowHint": "Numero massimo di token (risposta inclusa) che questo modello accetta in una richiesta. La compattazione parte all'80 %.",
+      "errContextWindowRange": "La finestra di contesto deve essere compresa tra {{min}} e {{max}}",
       "setDefault": "Imposta come predefinito",
       "redaction": "Offuscamento",
       "redactHostname": "Nomi host / domini",
@@ -744,6 +751,23 @@
       "imageUnsupported": "{{model}} non ha accettato questa immagine. Allegati e testo sono ancora qui: cambia modello e invia di nuovo. Se supporta le immagini, attiva «Supporta immagini» nelle Impostazioni.",
       "fileHeader": "Inizio file {{name}} ({{size}} byte)",
       "fileFooter": "Fine file {{name}}"
+    },
+    "compact": {
+      "divider": "Compattati {{n}} scambi precedenti",
+      "show": "Vedi riepilogo",
+      "hide": "Nascondi riepilogo",
+      "summaryTitle": "Riepilogo della conversazione precedente",
+      "running": "Compattamento del contesto…",
+      "prompt": "Sei un assistente che riassume conversazioni. Qui sotto c'è una conversazione tra l'utente e un assistente terminale / ops (può essere preceduta da un riepilogo precedente). Comprimala in un riepilogo su cui l'assistente possa fare affidamento per continuare la conversazione. Scrivi nella lingua dell'interfaccia e organizzalo con queste sezioni: Obiettivo e contesto; Fatti confermati; Azioni eseguite e relativi risultati; Questioni aperte; Richieste e preferenze espresse dall'utente. Conserva i dettagli concreti come comandi, percorsi, nomi host e messaggi di errore esatti. I segnaposto come [REDACTED_*] vanno lasciati come sono: mai indovinarne il contenuto. Se è presente un riepilogo precedente, fondilo con il nuovo materiale in un unico riepilogo, senza ripetizioni. Emetti solo il riepilogo.",
+      "priorSummary": "Riepilogo precedente:",
+      "transcriptTitle": "Conversazione da compattare:",
+      "roleUser": "Utente",
+      "roleAssistant": "Assistente",
+      "roleTool": "Risultato strumento ({{name}})",
+      "imagePlaceholder": "(immagine)",
+      "attachment": "Allegato {{name}}:",
+      "truncated": "… (troncato)",
+      "priorSummaryPrompt": "Riepilogo della conversazione precedente (gli scambi più vecchi sono stati compattati in questo riepilogo; riprendi da qui e consideralo il riferimento per quei dettagli):\n{{summary}}"
     },
     "auto": {
       "stepLimitReached": "Raggiunto il limite di comandi per turno ({{count}}); in questo turno non sono stati eseguiti altri comandi.",

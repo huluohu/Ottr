@@ -47,6 +47,24 @@ import {
   type TurnAttachment,
 } from "./attachments";
 import {
+  COMPACT_AT_RATIO,
+  SUMMARY_MAX_TOKENS,
+  applyCompaction,
+  buildSummaryRequest,
+  contextBudget,
+  estimateTurnTokens,
+  historyTokens,
+  isContextLengthError,
+  planCompaction,
+  type CompactionPlan,
+  type CompactionState,
+} from "./compaction";
+
+/** 压缩（让模型写摘要）一次最多等多久：到点按压缩失败处理，回退硬截断。 */
+const COMPACTION_TIMEOUT_MS = 90_000;
+/** 摘要正文的长度上限（字符）：模型跑题时也不让摘要反过来撑大上下文。 */
+const SUMMARY_MAX_CHARS = 12_000;
+import {
   createProvider,
   type ChatMessage,
   type ChatTool,
@@ -192,6 +210,8 @@ export interface ChatTurn {
   /** user 轮携带的附件（2026-12-18 附件功能）：图片（base64）与文本文件
    *  （内容已脱敏；出网时并入正文）。缺省 = 没有附件。 */
   attachments?: TurnAttachment[];
+  /** 已被压缩进摘要（2026-12-18 上下文压缩）：仍留在界面上，不再逐字发给模型。 */
+  compacted?: true;
 }
 
 /**
@@ -270,6 +290,10 @@ export interface SessionAiState {
   /** 附件相关的提示（超限 / 类型不支持 / 读取失败 / 拖入了文本文件）；面板确认
    *  即清。**可选字段**——缺省视为没有提示。 */
   attachNotice?: AttachNotice | null;
+  /** 对话压缩状态（2026-12-18）：当前摘要 + 累计已压缩的轮数；null / 缺省 = 没压缩过。 */
+  compaction?: CompactionState | null;
+  /** 正在让模型写摘要（发送前的压缩）；面板状态行显示「正在压缩上下文…」。 */
+  compacting?: boolean;
   /** 重连换代后旧对话只读（历史可见 + 提示；续问须走新对话）。 */
   conversationReadonly: boolean;
   /** 会话级执行模式（2026-11-04 第一步；**可选字段**——缺省视为 plan）。
@@ -310,6 +334,8 @@ const EMPTY_SLICE: SessionAiState = {
   draft: "",
   pendingAttachments: [],
   attachNotice: null,
+  compaction: null,
+  compacting: false,
   conversationReadonly: false,
   mode: DEFAULT_AI_EXEC_MODE,
   providerId: null,
@@ -751,7 +777,8 @@ function wireAttachments(
  * 轮的 toolCallId —— 它们是协议面结构，不是自由文本，脱敏会破坏配对。
  */
 export function toProviderMessages(turns: ChatTurn[], redactOpts: RedactOptions): ChatMessage[] {
-  return turns.map((m) => {
+  // 已压缩进摘要的轮不再逐字出网（2026-12-18 上下文压缩）；摘要走系统提示。
+  return turns.filter((m) => !m.compacted).map((m) => {
     const text = redact(m.content, redactOpts).text;
     const wired = wireAttachments(text, m.attachments, redactOpts);
     const msg: ChatMessage = {
@@ -856,6 +883,9 @@ export function systemPrompt(
   hasTools: boolean,
   hasHostTools = false,
   localReadsViaCommand = false,
+  /** 此前对话的摘要（2026-12-18 上下文压缩）：更早的对话压成了这一份，放在末尾
+   *  一节；缺省 = 没有摘要，提示与从前逐字相同。 */
+  priorSummary: string | null | undefined = null,
 ): string {
   const base = i18n.t(req.kind === "diagnose" ? "ai.prompt.diagnose" : "ai.prompt.explain");
   const parts = [base];
@@ -863,6 +893,9 @@ export function systemPrompt(
   if (hasHostTools) parts.push(i18n.t("ai.prompt.hostTools"));
   if (hasHostTools && localReadsViaCommand) {
     parts.push(i18n.t("ai.prompt.hostToolsLocalReadNote"));
+  }
+  if (priorSummary && priorSummary.trim() !== "") {
+    parts.push(i18n.t("ai.prompt.priorSummary", { summary: priorSummary }));
   }
   return parts.join("\n\n");
 }
@@ -1292,6 +1325,68 @@ export const useAiStore = create<AiStore>((set, get) => {
    * 经 ctx 传入——本函数不再自建（Task 3：运行身份先于一切 await）。
    */
   /**
+   * 做一次压缩（2026-12-18 上下文压缩）：用**当前对话的模型**把 plan 里的轮段写成一份
+   * 摘要，落到切片上——被压的轮打上标记（界面上仍在，只是不再逐字发给模型），
+   * 摘要替换切片上的压缩状态（有旧摘要时由模型合并成一份新的）。
+   *
+   * 失败一律返回 null（端点报错 / 超时 / 空摘要 / 这轮 run 已被取代）：压缩是增强项，
+   * 绝不反过来把对话搞挂——调用方回退到原来的硬截断。
+   */
+  const runCompaction = async (
+    sessionId: string,
+    /** 切片上完整的历史：标记落在这些对象上。 */
+    allTurns: ChatTurn[],
+    plan: CompactionPlan<ChatTurn>,
+    opts: {
+      meta: ProviderMeta;
+      apiKey: string;
+      maxTokens: number;
+      maxInputTokens: number;
+      /** 本轮 run 的取消信号（停止 / 被取代时一并取消摘要请求）。 */
+      parent: AbortSignal;
+      redactOpts: RedactOptions;
+    },
+  ): Promise<CompactionState | null> => {
+    const prev = slice(sessionId).compaction ?? null;
+    const request = buildSummaryRequest(
+      prev?.summary,
+      plan.toCompact.map((t) => ({ ...t, content: redact(t.content, opts.redactOpts).text })),
+      { maxInputTokens: opts.maxInputTokens },
+    );
+    if (request.covered.length === 0) return null;
+    // 标记要落在切片上的原对象上：真正进摘要的是 plan.toCompact 的前 covered.length 条
+    const covered = plan.toCompact.slice(0, request.covered.length);
+    patch(sessionId, { compacting: true });
+    const ac = new AbortController();
+    const onAbort = (): void => ac.abort();
+    opts.parent.addEventListener("abort", onAbort);
+    const timer = setTimeout(() => ac.abort(), COMPACTION_TIMEOUT_MS);
+    try {
+      const provider = createProvider(opts.meta, opts.apiKey);
+      let text = "";
+      for await (const delta of provider.chat({
+        system: request.system,
+        messages: request.messages,
+        maxTokens: Math.min(SUMMARY_MAX_TOKENS, opts.maxTokens),
+        signal: ac.signal,
+      })) {
+        text += delta.text;
+      }
+      const summary = text.trim().slice(0, SUMMARY_MAX_CHARS);
+      if (summary === "") return null;
+      const applied = applyCompaction(allTurns, covered, summary, prev);
+      patch(sessionId, { messages: applied.turns, compaction: applied.state });
+      return applied.state;
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+      opts.parent.removeEventListener("abort", onAbort);
+      if (slice(sessionId).compacting) patch(sessionId, { compacting: false });
+    }
+  };
+
+  /**
    * 「模型不支持看图」的撤回（2026-12-18 附件功能）：端点以 4xx 拒绝、报错提到
    * 图片、且历史末尾正是那条带图片的用户轮（= 模型根本没收下这一轮）时——把
    * 那一轮从历史里摘掉，文字与附件还给输入区，错误种类记为 imageUnsupported
@@ -1357,9 +1452,17 @@ export const useAiStore = create<AiStore>((set, get) => {
       redactOpts: RedactOptions;
       /** 完成落通知用（null = 本轮不发）。 */
       notify: { req: AiRequest; body: string } | null;
+      /** 上下文压缩（2026-12-18）：开着时端点报「超长」可以压缩后重发一次。 */
+      compaction?: { enabled: boolean; budget: number; maxInputTokens: number };
+      /** 重发时重建系统提示要用的三个开关。 */
+      systemParts: { hasTools: boolean; hasHostTools: boolean; localReadsViaCommand: boolean };
+      /** 内部：这次是不是「压缩后的重发」——是就不再压（防无限重试）。 */
+      compactionRetried?: boolean;
     },
   ): Promise<void> => {
     const { ac, runId } = ctx;
+    // 压缩后重发时，外层这次调用的收尾不能再动 scope（内层已按自己的结果收尾）
+    let retrying = false;
     controllers.set(sessionId, ac);
     // 运行身份守卫：控制器/切片/runId/旗标/目标存活/锁定 任一失配即弃权
     const alive = (): boolean => {
@@ -1728,6 +1831,64 @@ export const useAiStore = create<AiStore>((set, get) => {
       // 追问会把它当上下文发出去（模型拿到一段没写完的回答）。
       const errText = e instanceof Error ? e.message : String(e);
       if (rollbackImageUnsupported(sessionId, ctx.baseTurns, ctx.meta, errText)) return;
+      // 端点报「超长」（2026-12-18 上下文压缩）：本地估算可能偏小、或上下文长度没配对——
+      // 不让用户吃这次失败，立即压缩并重发一次；重发还失败就照常报错。
+      if (
+        ctx.compaction?.enabled &&
+        ctx.notify != null &&
+        !ctx.compactionRetried &&
+        isContextLengthError(errText) &&
+        // 走到这里上面已确认本轮仍是当前这轮（否则早已 return）；取消器刚被摘掉——
+        // 下面会把它放回去，压缩期间「停止 / 被取代」才取消得了摘要请求。
+        true
+      ) {
+        // 强制触发：把预算压到「刚好超过 80%」，至少压掉最早的一轮问答
+        const activeTokens = historyTokens(ctx.baseTurns.filter((t) => !t.compacted));
+        const forced = planCompaction(
+          ctx.baseTurns,
+          estimateTurnTokens,
+          (activeTokens / COMPACT_AT_RATIO) * 0.99,
+        );
+        // 放回取消器的前提：表里没有别人的——有就说明刚被新一轮顶掉，不动它、不重发
+        if (forced && !controllers.has(sessionId)) {
+          controllers.set(sessionId, ac);
+          const state = await runCompaction(sessionId, slice(sessionId).messages, forced, {
+            meta: ctx.meta,
+            apiKey: ctx.apiKey,
+            maxTokens: ctx.maxTokens,
+            maxInputTokens: ctx.compaction.maxInputTokens,
+            parent: ac.signal,
+            redactOpts: ctx.redactOpts,
+          });
+          // 压缩期间被取代：这一轮什么都不再写（新的一轮自己收尾）
+          if (controllers.get(sessionId) !== ac) return;
+          // 压缩期间用户点了停止：按「已停止」收尾，不把端点那个错盖上去
+          if (state == null && ac.signal.aborted) {
+            patch(sessionId, { status: "aborted", messages: settlePartialReply(slice(sessionId)) });
+            return;
+          }
+          if (state) {
+            const members = new Set(ctx.baseTurns);
+            const baseTurns = slice(sessionId).messages.filter(
+              (t) => t.compacted === true || members.has(t),
+            );
+            retrying = true;
+            return await streamTurn(sessionId, {
+              ...ctx,
+              baseTurns,
+              messages: toProviderMessages(baseTurns, ctx.redactOpts),
+              system: systemPrompt(
+                ctx.notify.req,
+                ctx.systemParts.hasTools,
+                ctx.systemParts.hasHostTools,
+                ctx.systemParts.localReadsViaCommand,
+                state.summary,
+              ),
+              compactionRetried: true,
+            });
+          }
+        }
+      }
       patch(sessionId, {
         status: "error",
         errorKind: "request",
@@ -1736,7 +1897,7 @@ export const useAiStore = create<AiStore>((set, get) => {
       });
     } finally {
       if (controllers.get(sessionId) === ac) controllers.delete(sessionId);
-      settleRunScope(sessionId, runId, keepScope);
+      if (!retrying) settleRunScope(sessionId, runId, keepScope);
     }
   };
 
@@ -1819,7 +1980,10 @@ export const useAiStore = create<AiStore>((set, get) => {
     });
     // 工具链的历史**只按轮数封顶**：按字符封顶会把工具返回（模型续跑的唯一
     // 依据）从历史里裁掉——模型拿不到结果就答不了。
-    const capped = pruneOrphanToolTurns(capHistory(messages, Number.POSITIVE_INFINITY));
+    // 压缩开着：历史靠压缩控制规模，不再按 8 轮硬截（已压缩的轮出网时会被跳过）
+    const capped = pruneOrphanToolTurns(
+      settings.compactionEnabled ? messages : capHistory(messages, Number.POSITIVE_INFINITY),
+    );
     const lastUser = [...messages].reverse().find((m) => m.role === "user");
     const rawSubject =
       req.kind === "diagnose"
@@ -1845,7 +2009,15 @@ export const useAiStore = create<AiStore>((set, get) => {
         snapshot.tools.length > 0,
         host.tools.length > 0,
         scope?.kind === "local" && mode !== "auto",
+        slice(sessionId).compaction?.summary,
       ),
+      systemParts: {
+        hasTools: snapshot.tools.length > 0,
+        hasHostTools: host.tools.length > 0,
+        localReadsViaCommand: scope?.kind === "local" && mode !== "auto",
+      },
+      // 续跑只沿用已有的压缩结果，不在工具链中途再压
+      compaction: { enabled: false, budget: 0, maxInputTokens: 0 },
       // 按模型精配优先（2026-12-03）：provider 自带 maxTokens 用它，否则全局兜底。
       maxTokens: meta.maxTokens ?? settings.maxTokens,
       apiKey,
@@ -1917,6 +2089,7 @@ export const useAiStore = create<AiStore>((set, get) => {
       draft: "",
       pendingAttachments: [],
       attachNotice: null,
+      compaction: null,
       conversationReadonly: false,
       // 新对话 = 新执行上下文：模式复位到默认档，计划清单清空。
       mode: readDefaultAiExecMode(),
@@ -1968,6 +2141,7 @@ export const useAiStore = create<AiStore>((set, get) => {
           draft: "",
           pendingAttachments: [],
           attachNotice: null,
+          compaction: null,
           conversationReadonly: false,
           // 新对话 = 新执行上下文：模式复位到默认档，计划清单清空。
           mode: readDefaultAiExecMode(),
@@ -2001,6 +2175,7 @@ export const useAiStore = create<AiStore>((set, get) => {
         draft: "",
         pendingAttachments: [],
         attachNotice: null,
+        compaction: null,
         conversationReadonly: false,
         // 新对话 = 新执行上下文：模式复位到默认档，计划清单清空。
         mode: readDefaultAiExecMode(),
@@ -2131,6 +2306,7 @@ export const useAiStore = create<AiStore>((set, get) => {
         draft: "",
         pendingAttachments: [],
         attachNotice: null,
+        compaction: null,
         conversationReadonly: false,
         // 新对话 = 新执行上下文：模式复位到默认档，计划清单清空。
         mode: readDefaultAiExecMode(),
@@ -2509,19 +2685,34 @@ export const useAiStore = create<AiStore>((set, get) => {
       // **历史出网前再脱敏一次**（幂等）：用户轮入库时已 redact，但 assistant
       // 轮是模型原文——模型可能把上下文里的敏感值**回显**出来（审计实测这条
       // 路径会绕过脱敏引擎再次出网）。redact 幂等，重复应用安全。
-      const history = pruneOrphanToolTurns(
-        capHistory(
-          slice(sessionId).messages
-            .filter((m) => m !== submission.turn && !(isRetryingAsk && m === retryAskTurn))
-            .map((m) => ({
-              ...m,
-              content: redact(m.content, redactOpts).text,
-            })),
-          isRetryingToolChain ? Number.POSITIVE_INFINITY : undefined,
-        ),
-      );
+      // 上下文压缩开着时（2026-12-18），历史靠压缩控制规模：不再按 8 轮 / 1.6 万字硬截，
+      // 被压缩的轮留在切片上（打标记，出网时跳过）。关着时一切如旧。
+      const compactionOn = settings.compactionEnabled && !isRetryingToolChain;
+      /** 切片上的原始轮次对象（排除本次提交归档的那一轮与被替换的重试轮）。 */
+      const liveTurns = (): ChatTurn[] =>
+        slice(sessionId).messages.filter(
+          (m) => m !== submission.turn && !(isRetryingAsk && m === retryAskTurn),
+        );
+      /** 出网前的历史：先按需封顶、剔孤儿工具轮，再脱敏一次。 */
+      const toHistory = (turns: ChatTurn[], cap: boolean): ChatTurn[] =>
+        pruneOrphanToolTurns(
+          cap
+            ? capHistory(
+                turns,
+                isRetryingToolChain ? Number.POSITIVE_INFINITY : undefined,
+              )
+            : turns,
+        ).map((m) => ({
+          ...m,
+          content: redact(m.content, redactOpts).text,
+        }));
+      let storedTurns = liveTurns();
+      let history = toHistory(storedTurns, !compactionOn);
       let messages: ChatMessage[];
       let turnsSoFar: ChatTurn[];
+      /** 历史预算与摘要输入上限（下面非工具链分支里算出；端点报「超长」重发时要用）。 */
+      let budget = 0;
+      let maxInputTokens = 0;
       if (isRetryingToolChain) {
         messages = toProviderMessages(history, { enabled: false });
         turnsSoFar = history;
@@ -2533,13 +2724,7 @@ export const useAiStore = create<AiStore>((set, get) => {
         const userContent = isFollowup
           ? subject.text
           : buildUserMessage(req, subject.text, outputTail, hostContext, targetNote);
-        // 重试 = **替换**末轮用户上下文（不追加重复问题）：首轮失败后历史以
-        // 用户轮收尾，重发应重新装配那一轮（输出尾/备注可能已更新），而非
-        // 再追加一份相同问题。
-        const baseTurns =
-          !isFollowup && history.length > 0 && history[history.length - 1].role === "user"
-            ? history.slice(0, -1)
-            : history;
+        // （baseTurns 在下面的压缩之后计算——压缩会改写 history。）
         // 本次提交携带的附件：新提交取归档的那一轮；Ask 失败重试取被替换的那一轮。
         const submittedAttachments =
           submission.turn?.attachments ??
@@ -2558,12 +2743,56 @@ export const useAiStore = create<AiStore>((set, get) => {
               : {}),
           ...(submittedAttachments?.length ? { attachments: submittedAttachments } : {}),
         };
+        // 发送前自动压缩（2026-12-18 上下文压缩）：历史 + 这一问到了模型上下文预算的
+        // 80%，就先让模型把最早的若干轮问答写成摘要，再发正式请求。
+        budget = contextBudget(meta.contextWindow, meta.maxTokens ?? settings.maxTokens);
+        maxInputTokens = Math.max(1024, budget);
+        let compactedNow = false;
+        if (compactionOn) {
+          const plan = planCompaction([...storedTurns, submittedTurn], estimateTurnTokens, budget);
+          if (plan) {
+            compactedNow =
+              (await runCompaction(sessionId, slice(sessionId).messages, plan, {
+                meta,
+                apiKey,
+                maxTokens: meta.maxTokens ?? settings.maxTokens,
+                maxInputTokens,
+                parent: ac.signal,
+                redactOpts,
+              })) != null;
+            if (!guard()) {
+              rescueStrandedRun(sessionId, ac, runId);
+              await abandonRunScope(sessionId, runId);
+              return;
+            }
+            if (compactedNow) {
+              storedTurns = liveTurns();
+              history = toHistory(storedTurns, false);
+            }
+          }
+        }
+        // 没压成（开关关着 / 没有可压的 / 压缩失败）而历史又超了预算：回退到原来的
+        // 硬截断——压缩是增强项，对话不能因为它搞挂。
+        const overBudget =
+          historyTokens(history.filter((t) => !t.compacted)) + estimateTurnTokens(submittedTurn) >
+          budget * COMPACT_AT_RATIO;
+        if (!compactedNow && overBudget) {
+          history = pruneOrphanToolTurns(capHistory(history));
+        }
+        // 重试 = **替换**末轮用户上下文（不追加重复问题）：首轮失败后历史以
+        // 用户轮收尾，重发应重新装配那一轮（输出尾/备注可能已更新），而非
+        // 再追加一份相同问题。
+        const baseTurns =
+          !isFollowup && history.length > 0 && history[history.length - 1].role === "user"
+            ? history.slice(0, -1)
+            : history;
         messages = [
           ...toProviderMessages(baseTurns, { enabled: false }),
           ...toProviderMessages([submittedTurn], redactOpts),
         ];
+        // 存储面：压缩关着时照旧封顶；开着时全留（已压缩的轮只是不再出网）
         turnsSoFar = pruneOrphanToolTurns(
-          capHistory([...baseTurns, submittedTurn]),
+          compactionOn ? [...baseTurns, submittedTurn] : capHistory([...baseTurns, submittedTurn]),
         );
       }
       // 工具清单（批次五 P2）：**每次 run 现取**（server 的工具目录会变，不缓存）；
@@ -2601,7 +2830,17 @@ export const useAiStore = create<AiStore>((set, get) => {
           snapshot.tools.length > 0,
           host.tools.length > 0,
           scope?.kind === "local" && mode !== "auto",
+          slice(sessionId).compaction?.summary,
         ),
+        systemParts: {
+          hasTools: snapshot.tools.length > 0,
+          hasHostTools: host.tools.length > 0,
+          localReadsViaCommand: scope?.kind === "local" && mode !== "auto",
+        },
+        // 端点报「超长」时允许压缩后重发一次（开关关着就不许）
+        compaction: compactionOn
+          ? { enabled: true, budget, maxInputTokens }
+          : undefined,
         // 按模型精配优先（2026-12-03）：provider 自带 maxTokens 用它，否则全局兜底。
         maxTokens: meta.maxTokens ?? settings.maxTokens,
         apiKey,

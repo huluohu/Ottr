@@ -371,6 +371,7 @@ describe("输入区切换大模型（2026-12-03 用户需求）", () => {
         execTimeoutSecs: 30,
         autoMaxSteps: 10,
         autoMaxDurationSecs: 300,
+      compactionEnabled: true,
         providers: [
           { id: "p1", name: "智谱", kind: "openai-compatible", baseURL: "https://z/v1", model: "glm-5.3-flash" },
           { id: "p2", name: "DeepSeek", kind: "openai-compatible", baseURL: "https://d/v1", model: "deepseek-chat" },

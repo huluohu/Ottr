@@ -191,6 +191,12 @@ describe("CSS 纪律守卫（评审整改防复发）", () => {
       expect(css).not.toMatch(/\.sidebar-hosts::-webkit-scrollbar-thumb/);
     });
 
+    it("「问 Ottr」压缩分隔行的布局契约（2026-12-18 上下文压缩）：分隔行不参与收缩，摘要有高度上限并自己滚动", () => {
+      // 分隔行若参与收缩，会被对话流压扁；摘要没有上限时长摘要会把输入条挤出面板。
+      expect(css).toMatch(/\.ai-compact-divider\s*\{[^}]*flex:\s*none/s);
+      expect(css).toMatch(/\.ai-compact-summary-text\s*\{[^}]*max-height:[^;]+;[^}]*overflow-y:\s*auto/s);
+    });
+
     it("「问 Ottr」附件区的布局契约（2026-12-18 附件功能）：提示条 / 待发区不参与收缩，附件多时自己滚；悬停层与隐形的移除钮不接鼠标事件；面板是悬停层的定位上下文", () => {
       // 固定行若参与收缩，附件一多输入条就被挤走（与 .ai-input-mode-row 同一条老问题）。
       expect(css).toMatch(/\.ai-attach-notice\s*\{[^}]*flex:\s*none/s);

@@ -1550,3 +1550,61 @@
   font-family: var(--font-mono);
   font-size: var(--text-xs);
 }
+
+/* --- 上下文压缩的分隔行（2026-12-18 用户需求「聊天要支持自动压缩上下文」） -------------
+ * 画在「被压缩的轮段」与「保留原文的轮段」的交界处；摘要默认收起，点开看正文。
+ * 分隔行自身不参与收缩，摘要有高度上限、内部滚动（长摘要不把对话流挤没）。 */
+.ai-compact-divider {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: var(--space-1) 0;
+}
+.ai-compact-divider-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.ai-compact-divider-line {
+  flex: 1;
+  height: 1px;
+  background: var(--border-subtle);
+}
+.ai-compact-divider-text {
+  flex: none;
+  font-size: var(--text-xs);
+  color: var(--fg-muted);
+}
+.ai-compact-toggle {
+  flex: none;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--color-accent-text);
+  font-size: var(--text-xs);
+  cursor: pointer;
+}
+.ai-compact-toggle:hover {
+  text-decoration: underline;
+}
+.ai-compact-summary {
+  border: 1px dashed var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: var(--space-2) var(--space-3);
+  background: var(--surface-raised);
+  font-size: var(--text-xs);
+}
+.ai-compact-summary b {
+  display: block;
+  margin-bottom: var(--space-1);
+  font-size: var(--text-xs);
+}
+.ai-compact-summary-text {
+  color: var(--fg-muted);
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 12em;
+  overflow-y: auto;
+}
+

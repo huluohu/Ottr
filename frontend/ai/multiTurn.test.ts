@@ -47,10 +47,15 @@ const REQ: DiagnoseRequest = {
   command: "check disk usage",
 };
 
-function mockBackend(over: { hostNotes?: string | null; tail?: string } = {}) {
+function mockBackend(
+  over: { hostNotes?: string | null; tail?: string; compactionEnabled?: boolean } = {},
+) {
   mockedInvoke.mockImplementation((cmd: string, args?: { key?: string }) => {
     switch (cmd) {
       case "settings_get":
+        if (args?.key === "ai.compaction.enabled" && over.compactionEnabled !== undefined) {
+          return Promise.resolve(over.compactionEnabled);
+        }
         if (args?.key === "ai_providers") {
           return Promise.resolve([
             {
@@ -202,8 +207,10 @@ describe("AI 多轮追问会话", () => {
     expect(dump).not.toContain("hunter2");
   });
 
-  it("历史封顶：轮数与总字符都有上限（token 不无限增长）", async () => {
-    mockBackend();
+  it("历史封顶（上下文压缩关着时）：轮数与总字符都有上限（token 不无限增长）", async () => {
+    // 2026-12-18 起压缩默认开：历史靠压缩控制规模，不再按轮数硬截；关掉压缩才回到
+    // 这条「最多带最近 8 轮 / 约 1.6 万字」的老路（也是压缩失败时的兜底）。
+    mockBackend({ compactionEnabled: false });
     useAiStore.getState().onCommandFailed(REQ);
     await vi.waitFor(() => {
       expect(useAiStore.getState().sessions["tab-1"]?.status).toBe("done");
@@ -220,6 +227,25 @@ describe("AI 多轮追问会话", () => {
     expect(msgs.length).toBeLessThanOrEqual(9);
     const total = msgs.reduce((n, m) => n + m.content.length, 0);
     expect(total).toBeLessThanOrEqual(16 * 1024 + 4096);
+  });
+
+  it("上下文压缩开着时：短对话连问多轮全部保留，不按轮数硬截", async () => {
+    mockBackend();
+    useAiStore.getState().onCommandFailed(REQ);
+    await vi.waitFor(() => {
+      expect(useAiStore.getState().sessions["tab-1"]?.status).toBe("done");
+    });
+    for (let i = 0; i < 12; i++) {
+      await useAiStore.getState().run("tab-1", `追问 ${i}`);
+      await vi.waitFor(() => {
+        expect(useAiStore.getState().sessions["tab-1"]?.status).toBe("done");
+      });
+    }
+    const st = useAiStore.getState().sessions["tab-1"]!;
+    // 首轮 + 12 轮问答，一条不少；总量远没到预算，没有触发压缩
+    expect(st.messages.length).toBe(26);
+    expect(st.compaction).toBeNull();
+    expect(st.messages.some((m) => m.compacted)).toBe(false);
   });
 
   it("追问内容本身也脱敏后入历史", async () => {

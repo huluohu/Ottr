@@ -550,7 +550,8 @@
       "explain": "Eres un asistente de terminal. Explica el contenido seleccionado de la terminal (error/registro/texto): qué significa, causas probables y, si procede, los siguientes comandos sugeridos en bloques delimitados por ```bash. Sé conciso y responde en el idioma de la interfaz. [REDACTED_*] son marcadores de redacción: consérvalos tal cual.",
       "tools": "Puedes llamar a las herramientas de la lista anterior para obtener información o actuar sobre el sistema. **Las llamadas a herramientas solo se ejecutan cuando el usuario las aprueba**; si el usuario rechaza una, responde con la información que ya tienes.",
       "hostTools": "También puedes llamar a las herramientas de host (prefijo ottr_): las de solo lectura (leer cola de salida / leer archivo / listar directorio) se ejecutan directamente y sus resultados se te devuelven; la de ejecución (ottr_exec_command) sigue el modo actual indicado en su descripción: en modo plan solo se registra en el plan y nunca se ejecuta, en modo manual espera como paso a tu confirmación y solo se ejecuta al pulsar Ejecutar, y en modo automático los comandos de solo lectura se ejecutan directamente mientras el resto pasa a tu confirmación y los comandos peligrosos se rechazan. Planifica tus llamadas en consecuencia.",
-      "hostToolsLocalReadNote": "Excepción: en una sesión local con la ejecución automática desactivada, las herramientas de leer archivo / listar directorio no están disponibles directamente: lee con la herramienta de ejecución de comandos (cat o sed -n para archivos, ls para directorios); recibirás el contenido cuando el usuario confirme."
+      "hostToolsLocalReadNote": "Excepción: en una sesión local con la ejecución automática desactivada, las herramientas de leer archivo / listar directorio no están disponibles directamente: lee con la herramienta de ejecución de comandos (cat o sed -n para archivos, ls para directorios); recibirás el contenido cuando el usuario confirme.",
+      "priorSummary": "Resumen de la conversación anterior (los intercambios más antiguos se comprimieron en este resumen; continúa a partir de él y tómalo como referencia para esos detalles):\n{{summary}}"
     },
     "msg": {
       "exitCode": "Código de salida",
@@ -685,6 +686,12 @@
       "providerToggleLabel": "Habilitar {{name}}",
       "supportsImages": "Admite imágenes",
       "supportsImagesHint": "Actívalo cuando el modelo pueda ver imágenes. Las imágenes se envían directamente a este endpoint y no se redactan.",
+      "compaction": "Comprimir el contexto automáticamente cuando la conversación se alarga",
+      "compactionHint": "Cuando el historial se acerca al límite de contexto del modelo, este condensa los intercambios anteriores en un resumen que se lleva consigo; los intercambios recientes se conservan tal cual. Cada compresión es una llamada extra al modelo. Si se desactiva, solo se envían los intercambios más recientes.",
+      "fieldContextWindow": "Ventana de contexto (tokens)",
+      "contextWindowPlaceholder": "Vacío = 32768",
+      "contextWindowHint": "Máximo de tokens (incluida la respuesta) que este modelo acepta en una solicitud. La compresión empieza al llegar al 80 %.",
+      "errContextWindowRange": "La ventana de contexto debe estar entre {{min}} y {{max}}",
       "setDefault": "Establecer como predeterminado",
       "redaction": "Redacción",
       "redactHostname": "Nombres de host / dominios",
@@ -744,6 +751,23 @@
       "imageUnsupported": "{{model}} no aceptó esta imagen. Los adjuntos y el texto siguen ahí: cambia de modelo y vuelve a enviar. Si sí admite imágenes, activa «Admite imágenes» en Ajustes.",
       "fileHeader": "Inicio del archivo {{name}} ({{size}} bytes)",
       "fileFooter": "Fin del archivo {{name}}"
+    },
+    "compact": {
+      "divider": "Se comprimieron {{n}} intercambios anteriores",
+      "show": "Ver resumen",
+      "hide": "Ocultar resumen",
+      "summaryTitle": "Resumen de la conversación anterior",
+      "running": "Comprimiendo el contexto…",
+      "prompt": "Eres un asistente de resumen. A continuación hay una conversación entre el usuario y un asistente de terminal / operaciones (puede ir precedida de un resumen anterior). Comprímela en un resumen en el que el asistente pueda apoyarse para continuar la conversación. Escríbelo en el idioma de la interfaz y organízalo en estas secciones: Objetivo y contexto; Hechos confirmados; Acciones realizadas y sus resultados; Cuestiones pendientes; Peticiones y preferencias del usuario. Conserva los datos concretos: comandos, rutas, nombres de host y mensajes de error exactos. Los marcadores como [REDACTED_*] se dejan tal cual; nunca adivines su contenido. Si se incluye un resumen anterior, fusiónalo con el material nuevo en un solo resumen, sin repeticiones. Emite solo el resumen.",
+      "priorSummary": "Resumen anterior:",
+      "transcriptTitle": "Conversación a comprimir:",
+      "roleUser": "Usuario",
+      "roleAssistant": "Asistente",
+      "roleTool": "Resultado de herramienta ({{name}})",
+      "imagePlaceholder": "(imagen)",
+      "attachment": "Adjunto {{name}}:",
+      "truncated": "… (truncado)",
+      "priorSummaryPrompt": "Resumen de la conversación anterior (los intercambios más antiguos se comprimieron en este resumen; continúa a partir de él y tómalo como referencia para esos detalles):\n{{summary}}"
     },
     "auto": {
       "stepLimitReached": "Se alcanzó el límite de comandos por ronda ({{count}}); en esta ronda no se ejecutaron más comandos.",

@@ -549,7 +549,8 @@
       "explain": "你是终端助手。解释用户选中的终端内容（报错/日志/文本）：含义、可能原因、（如适用）下一步建议命令（```bash 围栏代码块）。简明扼要，使用界面语言。[REDACTED_*] 是脱敏占位符，原样保留。",
       "tools": "你可以调用上面列出的工具来获取信息或执行操作。**工具调用需要用户确认后才会执行**；如果用户拒绝了某个工具，请改用已有信息作答。",
       "hostTools": "你还可以调用主机工具（ottr_ 前缀）：只读类（读输出尾 / 读文件 / 列目录）会直接执行并把结果交给你；执行类（ottr_exec_command）按其工具说明里的当前模式处理——规划模式下只登记到计划，不会真正执行；手动模式下命令登记为待确认步骤，等你点「执行」才会真正运行；自动模式下只读命令直接执行、其余降级为待你确认、危险命令被直接拒绝。请据此决定是否调用。",
-      "hostToolsLocalReadNote": "例外：本地会话未开启「自动执行」时，读文件 / 列目录不能直接用——请改用执行命令读取（文件用 cat、sed -n，目录用 ls），用户确认后你会拿到内容。"
+      "hostToolsLocalReadNote": "例外：本地会话未开启「自动执行」时，读文件 / 列目录不能直接用——请改用执行命令读取（文件用 cat、sed -n，目录用 ls），用户确认后你会拿到内容。",
+      "priorSummary": "此前对话摘要（更早的对话已压缩成这一份，据此延续上下文；细节以它为准）：\n{{summary}}"
     },
     "msg": {
       "exitCode": "退出码",
@@ -684,6 +685,12 @@
       "providerToggleLabel": "启用 {{name}}",
       "supportsImages": "支持图片",
       "supportsImagesHint": "模型能看图时打开。图片会直接发给这个端点，不经过脱敏。",
+      "compaction": "对话过长时自动压缩上下文",
+      "compactionHint": "历史快到模型上下文上限时，让模型把较早的对话压成一份摘要带在身上，近期对话保留原文。每次压缩会多一次模型调用。关掉后只带最近几轮对话。",
+      "fieldContextWindow": "上下文长度（tokens）",
+      "contextWindowPlaceholder": "留空按 32768",
+      "contextWindowHint": "这个模型一次能接收的最大 token 数（含回复）。压缩在用到 80% 时触发。",
+      "errContextWindowRange": "上下文长度需在 {{min}}–{{max}} 之间",
       "setDefault": "设为默认",
       "redaction": "脱敏",
       "redactHostname": "主机名 / 域名",
@@ -743,6 +750,23 @@
       "imageUnsupported": "{{model}} 没有接受这张图片。附件和文字都还在，换个模型再发。如果它其实支持看图，可以在设置里打开「支持图片」。",
       "fileHeader": "文件 {{name}}（{{size}} 字节）开始",
       "fileFooter": "文件 {{name}} 结束"
+    },
+    "compact": {
+      "divider": "已压缩早先 {{n}} 轮对话",
+      "show": "查看摘要",
+      "hide": "收起摘要",
+      "summaryTitle": "此前对话摘要",
+      "running": "正在压缩上下文…",
+      "prompt": "你是对话摘要助手。下面是用户与一个终端 / 运维助手之间的对话（可能附有此前的摘要）。请把它们压缩成一份给助手以后续聊时看的摘要，使用界面语言，按这几节组织：目标与背景；已确认的事实；已执行的操作及结果；未解决的事项；用户提出的要求或偏好。保留具体的命令、路径、主机名、报错原文等关键细节；形如 [REDACTED_*] 的占位符原样保留，不要猜测其内容。如果给了此前的摘要，把它与新内容合并成一份，不要重复。只输出摘要正文。",
+      "priorSummary": "此前的摘要：",
+      "transcriptTitle": "需要压缩的对话：",
+      "roleUser": "用户",
+      "roleAssistant": "助手",
+      "roleTool": "工具结果（{{name}}）",
+      "imagePlaceholder": "（图片）",
+      "attachment": "附件 {{name}}：",
+      "truncated": "…（已截断）",
+      "priorSummaryPrompt": "此前对话摘要（更早的对话已压缩成这一份，据此延续上下文；细节以它为准）：\n{{summary}}"
     },
     "auto": {
       "stepLimitReached": "已到单轮命令上限（{{count}} 条），本轮不再执行更多命令。",

@@ -340,3 +340,120 @@ describe("McpApprovalDialog", () => {
     expect(screen.queryByTestId("mcp-copy-snippet")).toBeNull();
   });
 });
+
+// --- 设置页统一版式（2026-12-21 用户需求「每个页签下的设置项合理分组、优化
+// 样式，现在看着很乱」）：MCP 页签 = 页标题 + 「MCP 服务」「主机授权」两组，
+// 页尾由内嵌的 McpClientSettings 渲染「外部 MCP 服务器」组。 ---
+describe("设置页统一版式：MCP 页签", () => {
+  // 组标题 h4 的首个子节点是标题文字（ⓘ 说明的「i」在后面的子节点里）。
+  const groupTitles = (rootTestId: string) =>
+    Array.from(
+      screen
+        .getByTestId(rootTestId)
+        .querySelectorAll(".settings-group-title"),
+    ).map((h) => h.childNodes[0]?.textContent?.trim());
+
+  it("页标题 + 两组有序（MCP 服务 / 主机授权），页尾还有客户端组；各元素归组", async () => {
+    seedInvoke({ status: STATUS_ON, grants: GRANTS });
+    renderSettings();
+    await waitFor(() => expect(screen.getByTestId("mcp-server-group")).toBeTruthy());
+    // 页标题 = 页签导航名；三个分组小标题按序出现（客户端组由内嵌的
+    // McpClientSettings 渲染）。
+    expect(
+      screen.getByTestId("mcp-settings").querySelector(".settings-pane-title")?.textContent,
+    ).toBe("MCP");
+    expect(groupTitles("mcp-settings")).toEqual(["MCP 服务", "主机授权", "外部 MCP 服务器"]);
+    const serverGroup = screen.getByTestId("mcp-server-group");
+    expect(serverGroup.contains(screen.getByTestId("mcp-enabled-row"))).toBe(true);
+    expect(serverGroup.contains(screen.getByTestId("mcp-listening"))).toBe(true);
+    expect(serverGroup.contains(screen.getByTestId("mcp-approval-timeout-row"))).toBe(true);
+    expect(serverGroup.contains(screen.getByTestId("mcp-toggle-snippet"))).toBe(true);
+    const grantsGroup = screen.getByTestId("mcp-grants-group");
+    expect(grantsGroup.contains(screen.getByTestId("mcp-grant-1"))).toBe(true);
+    expect(grantsGroup.contains(screen.getByTestId("mcp-add-row"))).toBe(true);
+    // 组说明（execNote）在小标题下、卡片外。
+    expect(grantsGroup.querySelector(".settings-group-desc")?.textContent).toContain("锁定 vault");
+  });
+
+  it("监听状态行：停止时无色调；监听中 = ok 色调 + 「监听中 · <socket>」，路径并入状态行", async () => {
+    seedInvoke();
+    renderSettings();
+    const statusOff = (await screen.findByTestId("mcp-listening")).querySelector(".settings-status");
+    expect(statusOff?.getAttribute("data-tone")).toBe(null);
+    expect(statusOff?.textContent).toBe("已停止");
+    // 启用后（mock 的 setEnabled 会带 socket 路径回读）状态行翻成监听中，
+    // socket 路径以内联 code 呈现在同一行，不再单独渲染。
+    fireEvent.click(screen.getByTestId("mcp-enabled-toggle"));
+    await waitFor(() => {
+      const row = screen.getByTestId("mcp-listening");
+      const st = row.querySelector(".settings-status");
+      expect(st?.getAttribute("data-tone")).toBe("ok");
+      expect(st?.textContent).toContain("监听中");
+      expect(st?.textContent).toContain("·");
+      expect(st?.querySelector("code")?.textContent).toContain("mcp.sock");
+    });
+  });
+
+  it("接入配置行：btn 档位 + aria-expanded 展开收起；代码块与复制钮落在 MCP 服务组卡片内", async () => {
+    seedInvoke({ status: STATUS_ON });
+    renderSettings();
+    const btn = await screen.findByTestId("mcp-toggle-snippet");
+    expect(btn.className).toBe("btn");
+    expect(btn.getAttribute("aria-expanded")).toBe("false");
+    expect(btn.textContent).toBe("显示配置");
+    expect(screen.queryByTestId("mcp-snippet")).toBeNull();
+    fireEvent.click(btn);
+    expect(screen.getByTestId("mcp-toggle-snippet").getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByTestId("mcp-toggle-snippet").textContent).toBe("收起配置");
+    const snippet = screen.getByTestId("mcp-snippet");
+    expect(screen.getByTestId("mcp-server-group").contains(snippet)).toBe(true);
+    expect(snippet.querySelector(".mcp-snippet-pre code")?.textContent).toContain("mcpServers");
+    expect(snippet.contains(screen.getByTestId("mcp-copy-snippet"))).toBe(true);
+    fireEvent.click(screen.getByTestId("mcp-toggle-snippet"));
+    expect(screen.queryByTestId("mcp-snippet")).toBeNull();
+  });
+
+  it("授权条目：名称 / 三个勾选（列表·执行·逐次审批）/ 白名单输入框 / ghost danger 删除，说明占满整行", async () => {
+    seedInvoke({ status: STATUS_ON, grants: GRANTS });
+    renderSettings();
+    const item = await screen.findByTestId("mcp-grant-1");
+    expect(item.classList.contains("settings-item")).toBe(true);
+    expect(item.classList.contains("wide-meta")).toBe(true);
+    expect(item.querySelector(".settings-item-name")?.textContent).toBe("web-1");
+    // 三个勾选沿用既有键与文字标签，且都落在条目的说明行（meta）里。
+    const list = screen.getByTestId("mcp-can-list-1") as HTMLInputElement;
+    const exec = screen.getByTestId("mcp-can-exec-1") as HTMLInputElement;
+    const approval = screen.getByTestId("mcp-approval-1") as HTMLInputElement;
+    const meta = item.querySelector(".settings-item-meta");
+    expect(list.closest("label")?.textContent).toContain("列表");
+    expect(exec.closest("label")?.textContent).toContain("执行");
+    expect(approval.closest("label")?.textContent).toContain("逐次审批");
+    expect(meta?.contains(list)).toBe(true);
+    expect(meta?.contains(exec)).toBe(true);
+    expect(meta?.contains(approval)).toBe(true);
+    // read_paths 输入框：占位符与现值不变，也在说明行里。
+    const input = screen.getByTestId("mcp-read-paths-1") as HTMLInputElement;
+    expect(meta?.contains(input)).toBe(true);
+    expect(input.placeholder).toBe("read_file 目录白名单，逗号分隔（留空 = 拒绝）");
+    expect(input.value).toBe("/tmp");
+    // 删除按钮：条目操作区的 ghost 小钮 + danger。
+    const del = screen.getByTestId("mcp-grant-delete-1");
+    expect(meta?.contains(del)).toBe(false);
+    expect(item.querySelector(".settings-item-actions")?.contains(del)).toBe(true);
+    expect(del.className).toBe("btn btn-ghost btn-sm danger");
+    expect(del.textContent).toBe("删除");
+  });
+
+  it("没有授权时：主机授权卡片里是空态提示，加授权行给出主机下拉", async () => {
+    seedInvoke({ status: STATUS_ON });
+    renderSettings();
+    const empty = await screen.findByTestId("mcp-no-grants");
+    expect(empty.closest(".settings-empty")).toBeTruthy();
+    expect(screen.getByTestId("mcp-grants-group").contains(empty)).toBe(true);
+    // 有可授权主机时「授权主机」行在卡片末尾，选择框占位选项不变。
+    const addRow = screen.getByTestId("mcp-add-row");
+    expect(screen.getByTestId("mcp-grants-group").contains(addRow)).toBe(true);
+    const select = screen.getByTestId("mcp-add-select") as HTMLSelectElement;
+    expect(select.options[0]?.textContent).toBe("选择主机…");
+  });
+});

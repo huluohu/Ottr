@@ -8,9 +8,16 @@
 //   * 分组的动作（添加 / 立即同步 / 检查更新）放小标题右侧的 actions；
 //   * 渠道、模型服务、服务器这类列表一行一条，用 SettingsItem，操作不换行；
 //   * 隶属上一行的状态用 SettingsSub，较长的说明用分组的 description。
-import type { ReactNode } from "react";
+import type { FormEventHandler, ReactNode } from "react";
 
 import { InfoHint } from "./InfoHint";
+
+/** 卡面本身是表单时（同步通道这类整卡提交的分组）的表单属性。 */
+export interface SettingsGroupForm {
+  /** 追加到卡面上的类名（给本页专属规则用）。 */
+  className?: string;
+  onSubmit: FormEventHandler<HTMLFormElement>;
+}
 
 export interface SettingsGroupProps {
   /** 组名（如「窗口」「终端」）。 */
@@ -23,9 +30,22 @@ export interface SettingsGroupProps {
   actions?: ReactNode;
   children: ReactNode;
   testid?: string;
+  /** 传了它，卡面就用 <form> 承载（回车提交仍是表单语义），行样式不变。 */
+  form?: SettingsGroupForm;
 }
 
-export function SettingsGroup({ title, hint, description, actions, children, testid }: SettingsGroupProps) {
+export function SettingsGroup({ title, hint, description, actions, children, testid, form }: SettingsGroupProps) {
+  const card = form ? (
+    <form
+      className={form.className ? `settings-card ${form.className}` : "settings-card"}
+      onSubmit={form.onSubmit}
+      noValidate
+    >
+      {children}
+    </form>
+  ) : (
+    <div className="settings-card">{children}</div>
+  );
   return (
     <section className="settings-group" data-testid={testid}>
       <div className="settings-group-head">
@@ -36,7 +56,7 @@ export function SettingsGroup({ title, hint, description, actions, children, tes
         {actions ? <div className="settings-group-actions">{actions}</div> : null}
       </div>
       {description ? <p className="settings-group-desc">{description}</p> : null}
-      <div className="settings-card">{children}</div>
+      {card}
     </section>
   );
 }
@@ -78,16 +98,18 @@ export interface SettingsItemProps {
   actions?: ReactNode;
   /** 说明占满整行（下面还要放输入框等控件时用）。 */
   wideMeta?: boolean;
+  /** 条目停用中：名称与说明弱化（操作钮不弱化，仍要点得了）。 */
+  dimmed?: boolean;
   testid?: string;
 }
 
 /** 列表条目：开关 / 名称 / 灰字说明 / 操作，一行一条。 */
-export function SettingsItem({ leading, name, meta, actions, wideMeta, testid }: SettingsItemProps) {
+export function SettingsItem({ leading, name, meta, actions, wideMeta, dimmed, testid }: SettingsItemProps) {
   const cls = ["settings-item", leading ? null : "no-leading", wideMeta ? "wide-meta" : null]
     .filter(Boolean)
     .join(" ");
   return (
-    <div className={cls} data-testid={testid}>
+    <div className={cls} data-dimmed={dimmed ? "true" : undefined} data-testid={testid}>
       {leading}
       <span className="settings-item-name">{name}</span>
       {meta ? <span className="settings-item-meta">{meta}</span> : null}

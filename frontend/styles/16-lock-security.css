@@ -494,27 +494,8 @@
   flex: 1 1 auto;
   font-weight: 500;
 }
-/* 更新状态行（2026-10-18 用户反馈）：状态文案弹性占满，动作钮右靠——
- * 右缘与相邻行控件（自动检查 select）同栅格，不再悬在半空。 */
-.update-status-row > .settings-hint {
-  flex: 1 1 auto;
-  text-align: right;
-}
-/* 更新状态行（2026-11-03 用户反馈「按钮都变形了」）：错误文案是一整句带
- * URL 的长串（reqwest 原始报错），在 flex 行里把「检查更新」按钮压到
- * 文字宽度不足 → 按钮文字竖排成两行（同 MCP 授权行「勾选文字被挤成竖排」
- * 的同一个病根）。修法：动作钮不参与收缩 + 文字不许换行；错误文案吃掉
- * 剩余空间并在长 URL 处断行（overflow-wrap），不外溢也不挤邻。 */
-.update-status-row > button {
-  flex: none;
-  white-space: nowrap;
-}
-.update-status-row > .form-error {
-  flex: 1 1 auto;
-  min-width: 0;
-  text-align: right;
-  overflow-wrap: anywhere;
-}
+/* 更新状态行（2026-10-18 / 11-03 两次用户反馈：动作钮悬在半空、长报错把按钮
+ * 挤成竖排）的规则随组件挪进 .settings-sub，见 25-base-controls.css。 */
 .settings-row > label {
   display: inline-flex;
   align-items: center;
@@ -526,19 +507,6 @@
 .settings-label {
   flex: 0 0 auto;
   white-space: nowrap;
-}
-/* MCP 授权行（2026-10-16 用户反馈：勾选文字被挤成竖排）：行内标签不许收缩
- * 换行，弹性面集中在 read_paths 输入框（空间不足时输入框折到下一行）。 */
-.mcp-grant-row {
-  flex-wrap: wrap;
-}
-.mcp-grant-row > label {
-  flex: none;
-  white-space: nowrap;
-}
-.mcp-grant-row > input {
-  flex: 1 1 240px;
-  box-sizing: border-box;
 }
 /* MCP 接入片段代码块（2026-10-31 用户反馈：展开后把设置页撑出横向滚动条 +
    复制钮要放代码块右上角）：pre 横向自滚兜底长 socket 路径，复制钮浮在
@@ -587,24 +555,6 @@
   color: var(--fg-muted);
 }
 
-/* MCP 客户端（Ottr 作为 MCP 客户端——外部 server 清单 + 工具面）：
- * 行内元素多（命令 / 开关 / 变量名 / 四个动作钮）——行可换行，标签不收缩。 */
-.mcp-client-row {
-  flex-wrap: wrap;
-}
-.mcp-client-row > .settings-label {
-  flex: none;
-  white-space: nowrap;
-}
-.mcp-client-cmd {
-  flex: 1 1 220px;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: var(--text-sm);
-  color: var(--fg-muted);
-}
 .mcp-client-args-row textarea {
   flex: 1 1 240px;
   min-height: 72px;
@@ -707,12 +657,12 @@
 /* 关于卡（2026-10-13 关于分区 v2）：名称+版本一行、作者/许可/仓库元信息
    一行——替代原四行 label:value 表格（产品行零信息量、版本与更新区重复）。
    2026-10-15：图标入卡（用户需求）——icon 左置 56px（品牌最小 24px 的
-   两倍余），名称/版本/slogan 右侧纵排；品牌纪律不加描边与阴影。 */
+   两倍余），名称/版本/slogan 右侧纵排；品牌纪律不加描边与阴影。
+   2026-12-21 设置页统一版式：整张卡 = 品牌块（带内边距）+ 外链四行。 */
 .about-card {
   display: flex;
   flex-direction: column;
-  gap: var(--space-1);
-  margin: var(--space-2) 0;
+  margin: 0 0 var(--space-4);
 }
 .about-head {
   display: flex;
@@ -766,7 +716,6 @@
 .about-links {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);
-  gap: 3px var(--space-3);
   align-items: baseline;
   font-size: var(--text-sm);
 }
@@ -777,9 +726,23 @@
 .about-link-label {
   color: var(--fg-muted);
 }
+/* 外链四行是关于卡的下半段（2026-12-21 设置页统一版式）：行间线与内边距只能
+ * 落在格子（标签 / 链接）上——行壳是 display: contents，画不了线也放不了
+ * 内边距。两格之间不留列间距（间距记在链接格的左内边距上），上下两格的线
+ * 才首尾相接。与上方品牌块之间的线由卡片的通用行间线规则画在 .about-links 上。 */
+.about-links > .about-link-line > * {
+  padding: var(--space-3) 0 var(--space-3) var(--space-3);
+}
+.about-links > .about-link-line > a {
+  padding: var(--space-3);
+}
+.about-links > .about-link-line + .about-link-line > * {
+  border-top: 1px solid var(--border-subtle);
+}
+/* 链接格撑满整列（不按文字收窄）：行间线画在格子上下沿，收窄了线就只到
+   文字为止。文字过长仍按省略号截断。 */
 .about-links a {
   color: var(--color-accent-text);
-  width: fit-content;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -804,17 +767,21 @@
 }
 
 /* 发现新版单行条（UpdateCheck v2）：accent 弱底，文案左、安装钮右——
-   替代原 wizard-step 大空盒（用户反馈「空旷失衡」）。 */
+ * 替代原 wizard-step 大空盒（用户反馈「空旷失衡」）。2026-12-21 起它是
+ * 「更新」分组卡片的最后一段：不自带外框与外边距，下沿两个圆角跟卡片走。 */
 .update-available {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
-  margin: var(--space-2) 0;
+  margin: 0;
   padding: var(--space-2) var(--space-3);
   border: 1px solid color-mix(in srgb, var(--color-accent-border) 45%, transparent);
+  border-left: none;
+  border-right: none;
+  border-bottom: none;
   background: color-mix(in srgb, var(--color-accent) 10%, transparent);
-  border-radius: var(--radius-lg);
+  border-radius: 0 0 var(--radius-lg) var(--radius-lg);
 }
 
 /* 门牌文字（2026-10-16 用户裁定：「已锁定」直接放门沿上更协调）——
@@ -828,7 +795,8 @@
   letter-spacing: 0.04em;
 }
 
-/* --- 设置 → 快捷键（2026-10-21 改键设置，参考外部设计稿表格式布局）------ */
+/* --- 设置 → 快捷键（2026-10-21 改键设置；2026-12-21 设置页统一版式：按类别
+ * 分组的表格 —— 组名行归组、表头吸顶，列 = 命令 / 按键绑定 / 操作）------ */
 .shortcut-toolbar {
   display: flex;
   align-items: center;
@@ -839,14 +807,14 @@
 .shortcut-reset-all {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-2);
 }
 .shortcut-search {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
   min-width: 260px;
-  padding: 6px 10px;
+  padding: var(--space-1) var(--space-3);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
   color: var(--fg-muted);
@@ -860,36 +828,66 @@
   width: 180px;
 }
 .shortcut-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
-  overflow: hidden;
 }
-.shortcut-tr {
-  display: grid;
-  grid-template-columns: minmax(0, 2.2fr) minmax(0, 2.6fr) 90px 64px;
-  align-items: center;
-  gap: var(--space-3);
+/* 表头吸顶（滚动容器 = 设置页右栏）。底色必须不透明——深色主题的卡片底是
+ * 半透明的，吸顶后行内容会从表头底下透出来。不能给表格 overflow: hidden
+ * 来裁圆角（会杀死 sticky），首末表头格各自补圆角。 */
+.shortcut-table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
   padding: var(--space-2) var(--space-4);
-}
-.shortcut-tr + .shortcut-tr {
-  border-top: 1px solid var(--border-subtle);
-}
-.shortcut-head {
+  text-align: left;
   font-size: var(--text-xs);
+  font-weight: 600;
   color: var(--fg-muted);
-  background: var(--surface-raised);
+  background: color-mix(in srgb, var(--color-fg) 8%, var(--surface-overlay));
 }
-.shortcut-cmd {
+.shortcut-table th:first-child {
+  border-top-left-radius: var(--radius-md);
+}
+.shortcut-table th:last-child {
+  border-top-right-radius: var(--radius-md);
+}
+/* 行高 ≈34px：上下各一格间距 + 一行 text-sm（行内边距用令牌组合）。 */
+.shortcut-table td {
+  padding: var(--space-2) var(--space-4);
+  border-top: 1px solid var(--border-subtle);
   font-size: var(--text-sm);
   color: var(--color-fg);
+}
+.shortcut-table tbody tr:first-child td {
+  border-top: none;
+}
+/* 组名行：一组的小标题，一个 td 跨全部列。 */
+.shortcut-group td {
+  padding: var(--space-3) var(--space-4) var(--space-1);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--fg-muted);
+}
+/* 按键绑定列右靠（原型口径）：键帽芯片组与行内捕获态都靠右缘。 */
+.shortcut-binding {
+  text-align: right;
+}
+.shortcut-cmd {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.shortcut-act {
+  width: 64px;
+  text-align: right;
+}
 .shortcut-keys {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-1);
 }
 .shortcut-kbd {
   font-family: var(--font-mono);
@@ -898,15 +896,7 @@
   background: var(--surface-raised);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);
-  padding: 1px 6px;
-}
-.shortcut-scope {
-  font-size: var(--text-sm);
-  color: var(--fg-muted);
-}
-.shortcut-act {
-  display: flex;
-  justify-content: flex-end;
+  padding: 0 var(--space-1);
 }
 .shortcut-icon-btn {
   display: inline-flex;
@@ -928,16 +918,16 @@
 .shortcut-capture {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  align-items: flex-end;
+  gap: var(--space-1);
 }
 .shortcut-capture-input {
-  align-self: flex-start;
   font-size: var(--text-sm);
   color: var(--color-fg);
   background: var(--surface-raised);
   border: 1px solid var(--color-accent);
   border-radius: var(--radius-sm);
-  padding: 2px 10px;
+  padding: var(--space-1) var(--space-3);
 }
 .shortcut-capture-hint {
   font-size: var(--text-xs);

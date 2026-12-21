@@ -539,3 +539,117 @@ describe("通用", () => {
     );
   });
 });
+
+// --- 设置页统一版式（2026-12-21 用户需求「每个页签下的设置项合理分组、优化
+// 样式」）：智能页签照通用/安全样板断言——四组标题顺序、开关各归其组、
+// 数字框带单位、模型条目四段（开关 / 名称与标记 / 说明 / 操作）、默认胶囊。 ---
+describe("设置页统一版式：智能", () => {
+  // 组名取标题行首个文本节点（组名旁的 ⓘ 徽标文字会混进 textContent）
+  const groupTitles = () =>
+    Array.from(document.querySelectorAll(".settings-group-title")).map(
+      (h) => h.childNodes[0]?.textContent?.trim(),
+    );
+
+  it("分成四组，顺序为模型服务 / 对话 / 执行 / 脱敏；添加入口在小标题右侧", async () => {
+    render(<AISettings open embedded onClose={() => {}} />);
+    await screen.findByTestId("ai-provider-p1");
+    expect(groupTitles()).toEqual(["模型服务", "对话", "执行", "脱敏"]);
+    const providersGroup = screen.getByTestId("ai-providers-section");
+    expect(
+      providersGroup
+        .querySelector(".settings-group-actions")
+        ?.contains(screen.getByTestId("ai-add-provider")),
+    ).toBe(true);
+  });
+
+  it("开关与数字框各归其组：对话三项 + 回复上限在「对话」，执行五项在「执行」", async () => {
+    render(<AISettings open embedded onClose={() => {}} />);
+    await screen.findByTestId("ai-provider-p1");
+    const chat = screen.getByTestId("ai-group-chat");
+    expect(chat.contains(screen.getByTestId("ai-enabled"))).toBe(true);
+    expect(chat.contains(screen.getByTestId("ai-summary-enabled"))).toBe(true);
+    expect(chat.contains(screen.getByTestId("ai-compaction-enabled"))).toBe(true);
+    expect(chat.contains(screen.getByTestId("ai-max-tokens"))).toBe(true);
+    const exec = screen.getByTestId("ai-group-exec");
+    expect(exec.contains(screen.getByTestId("ai-default-exec-mode"))).toBe(true);
+    expect(exec.contains(screen.getByTestId("ai-exec-timeout"))).toBe(true);
+    expect(exec.contains(screen.getByTestId("ai-auto-max-steps"))).toBe(true);
+    expect(exec.contains(screen.getByTestId("ai-auto-max-duration"))).toBe(true);
+    expect(exec.contains(screen.getByTestId("ai-read-probe"))).toBe(true);
+    // 不串组：对话开关不落在执行组，主机读取开关不落在对话组
+    expect(exec.contains(screen.getByTestId("ai-enabled"))).toBe(false);
+    expect(chat.contains(screen.getByTestId("ai-read-probe"))).toBe(false);
+    expect(screen.getByTestId("ai-redaction-section").contains(screen.getByTestId("ai-redact-hostname"))).toBe(true);
+  });
+
+  it("数字框后面有单位：回复上限 tokens、超时与总时长秒；步数上限无单位", async () => {
+    render(<AISettings open embedded onClose={() => {}} />);
+    await screen.findByTestId("ai-provider-p1");
+    const unitOf = (testid: string) =>
+      screen.getByTestId(testid).closest(".settings-row")?.querySelector(".settings-unit")?.textContent;
+    expect(unitOf("ai-max-tokens")).toBe("tokens");
+    expect(unitOf("ai-exec-timeout")).toBe("秒");
+    expect(unitOf("ai-auto-max-duration")).toBe("秒");
+    expect(unitOf("ai-auto-max-steps")).toBeUndefined();
+  });
+
+  it("模型条目四段：行首开关 / 名称与标记 / 灰字说明 / 操作；测试结果隶属条目下方", async () => {
+    mockedInvoke.mockImplementation((cmd: string, args?: { key?: string }) => {
+      if (cmd === "settings_get" && args?.key === "ai_providers") {
+        return Promise.resolve([
+          ...EXISTING,
+          {
+            id: "pm",
+            name: "本地 Mock",
+            kind: "mock",
+            baseURL: "http://127.0.0.1:8080/v1",
+            model: "mock-model",
+            enabled: false,
+          },
+        ]);
+      }
+      return backendInvoke(cmd, args);
+    });
+    render(<AISettings open embedded onClose={() => {}} />);
+    const item = await screen.findByTestId("ai-provider-pm");
+    expect(item.classList.contains("settings-item")).toBe(true);
+    // leading：行首启用开关
+    expect(item.querySelector(":scope > .ui-switch")).toBe(screen.getByTestId("ai-provider-enabled-pm"));
+    // name：名称 + 标记（「测试用」「已禁用」走状态文字）
+    expect(item.querySelector(":scope > .settings-item-name")?.textContent).toContain("本地 Mock");
+    expect(screen.getByTestId("ai-mock-badge-pm").textContent).toBe("测试用");
+    expect(screen.getByTestId("ai-disabled-badge-pm").textContent).toBe("已禁用");
+    // meta：类型 · 模型（弱化说明段）
+    expect(item.querySelector(":scope > .settings-item-meta")?.textContent).toBe(
+      "Mock（测试端点） · mock-model",
+    );
+    // actions：非默认项有「设为默认」，与测试 / 编辑 / 删除同排
+    const actions = item.querySelector(":scope > .settings-item-actions")!;
+    expect(actions.contains(screen.getByTestId("ai-provider-default-pm"))).toBe(true);
+    expect(actions.contains(screen.getByTestId("ai-provider-test-pm"))).toBe(true);
+    expect(actions.contains(screen.getByTestId("ai-provider-edit-pm"))).toBe(true);
+    expect(actions.contains(screen.getByTestId("ai-provider-delete-pm"))).toBe(true);
+    // 默认项没有「设为默认」
+    expect(screen.queryByTestId("ai-provider-default-p1")).toBeNull();
+    // 测试结果行（SettingsSub）紧跟条目，不另起一条设置
+    fireEvent.click(screen.getByTestId("ai-provider-test-p1"));
+    const result = await screen.findByTestId("ai-test-result-p1");
+    expect(result.classList.contains("settings-sub")).toBe(true);
+    expect(result.previousElementSibling?.getAttribute("data-testid")).toBe("ai-provider-p1");
+  });
+
+  it("默认模型带「默认」胶囊；没有模型服务时卡片里是一行提示", async () => {
+    render(<AISettings open embedded onClose={() => {}} />);
+    const item = await screen.findByTestId("ai-provider-p1");
+    expect(item.querySelector(".settings-item-name > .settings-pill")?.textContent).toBe("默认");
+    cleanup();
+    mockedInvoke.mockImplementation((cmd: string, args?: { key?: string }) => {
+      if (cmd === "settings_get" && args?.key === "ai_providers") return Promise.resolve([]);
+      return backendInvoke(cmd, args);
+    });
+    render(<AISettings open embedded onClose={() => {}} />);
+    const empty = await screen.findByTestId("ai-providers-empty");
+    expect(empty.closest(".settings-empty")).toBeTruthy();
+    expect(empty.textContent).toBe("尚未配置模型服务。添加一个即可启用诊断与解释。");
+  });
+});

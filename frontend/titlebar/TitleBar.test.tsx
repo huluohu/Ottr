@@ -91,7 +91,7 @@ describe("TitleBar（win/linux 自绘标题栏）", () => {
   });
 
   it("actions 注入缩表 + mac 键位口径（⌘,）", () => {
-    const mini: readonly ActionDef[] = [{ id: "settings.open" as ActionId, labelKey: "settings.title" }];
+    const mini: readonly ActionDef[] = [{ id: "settings.open" as ActionId, labelKey: "settings.title", group: "app" }];
     renderBar({ plat: "mac", actions: mini });
     fireEvent.click(screen.getByTestId("titlebar-menu-btn"));
     expect(screen.getByText("⌘,")).toBeTruthy();

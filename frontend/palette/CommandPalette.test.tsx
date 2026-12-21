@@ -312,7 +312,7 @@ describe("键盘导航", () => {
 describe("动作注入（缩表）", () => {
   it("actions prop 覆盖默认表（汉堡菜单/测试面）", () => {
     // 缩表注入：用未被排除集过滤的动作（app.quit 2026-10-18 起不入面板）
-    const mini: readonly ActionDef[] = [{ id: "hosts.new" as ActionId, labelKey: "palette.newHost" }];
+    const mini: readonly ActionDef[] = [{ id: "hosts.new" as ActionId, labelKey: "palette.newHost", group: "hostTerminal" }];
     renderPalette({ hosts: [], actions: mini });
     expect(screen.getByText("新建主机")).toBeTruthy();
     expect(screen.queryByText("设置")).toBeNull();

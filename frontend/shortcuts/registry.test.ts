@@ -390,3 +390,55 @@ describe("键位覆盖层（applyOverrides）", () => {
     expect(groups[0].sort()).toEqual(["hosts.new", "palette.toggle"]);
   });
 });
+
+// 设置页统一版式（2026-12-21）：快捷键表按类别分组——每个动作必须带合法
+// group 值，设置页按五组渲染组名行（顺序见 SHORTCUT_GROUPS）。
+describe("动作分组（设置页快捷键表）", () => {
+  const LEGAL = ["app", "hostTerminal", "tabsSplit", "window", "ai"] as const;
+
+  it("每个动作都有合法的 group 值，五组各非空", () => {
+    const seen = new Set<string>();
+    for (const def of ACTIONS) {
+      expect(LEGAL as readonly string[], `${def.id} 的 group 非法`).toContain(def.group);
+      seen.add(def.group);
+    }
+    expect([...seen].sort()).toEqual([...LEGAL].sort());
+  });
+
+  it("五组成员钉死（组内 = registry 顺序）", () => {
+    const byGroup = (g: string) =>
+      ACTIONS.filter((d) => d.group === g).map((d) => d.id);
+    expect(byGroup("app")).toEqual([
+      "palette.toggle",
+      "history.search",
+      "settings.open",
+      "theme.toggle",
+      "lang.toggle",
+      "vault.lock",
+      "notify.center",
+      "app.quit",
+    ]);
+    expect(byGroup("hostTerminal")).toEqual([
+      "hosts.new",
+      "local.terminal",
+      "hosts.new_group",
+      "hosts.import",
+      "hosts.export",
+      "hosts.panelToggle",
+    ]);
+    expect(byGroup("tabsSplit")).toEqual([
+      "session.splitRight",
+      "session.splitDown",
+      "session.tabNext",
+      "session.tabPrev",
+    ]);
+    expect(byGroup("window")).toEqual([
+      "app.closeWindow",
+      "app.toggleFullscreen",
+      "view.zoomIn",
+      "view.zoomOut",
+      "view.zoomReset",
+    ]);
+    expect(byGroup("ai")).toEqual(["ai.nl2cmd", "ai.ask"]);
+  });
+});

@@ -61,10 +61,16 @@ export interface KeysPerPlatform {
   linux?: string;
 }
 
+/** 设置页快捷键表的类别分组（2026-12-21 设置页统一版式）：app=应用、
+ * hostTerminal=主机与终端、tabsSplit=标签与分屏、window=窗口、ai=智能。 */
+export type ShortcutGroup = "app" | "hostTerminal" | "tabsSplit" | "window" | "ai";
+
 export interface ActionDef {
   id: ActionId;
   /** i18n 词典键（zh-CN / en-US 双语齐全，i18n.test 守卫）。 */
   labelKey: string;
+  /** 设置页快捷键表的类别分组（组名行按它归拢，见 SHORTCUT_GROUPS）。 */
+  group: ShortcutGroup;
   /** 绑定键位；缺省 = 无全局键（仅面板/菜单可及）。 */
   keys?: KeysPerPlatform;
   /** 终端聚焦守卫候选标记（评审 M-4，fix round 1）：事件 target 在终端容器内
@@ -99,6 +105,7 @@ export const ACTIONS: readonly ActionDef[] = [
   {
     id: "palette.toggle",
     labelKey: "palette.title",
+    group: "app",
     keys: { mac: "CmdOrCtrl+K", win: "Ctrl+K", linux: "Ctrl+K" },
     terminalSafe: true,
   },
@@ -110,29 +117,34 @@ export const ACTIONS: readonly ActionDef[] = [
     // 汉堡菜单恒可及）。
     id: "history.search",
     labelKey: "history.title",
+    group: "app",
     keys: { mac: "CmdOrCtrl+R", win: "Ctrl+R", linux: "Ctrl+R" },
   },
   {
     id: "hosts.new",
     labelKey: "palette.newHost",
+    group: "hostTerminal",
     keys: { mac: "CmdOrCtrl+N", win: "Ctrl+N", linux: "Ctrl+N" },
   },
   {
     id: "settings.open",
     labelKey: "settings.title",
+    group: "app",
     keys: { mac: "CmdOrCtrl+,", win: "Ctrl+,", linux: "Ctrl+," },
   },
-  { id: "theme.toggle", labelKey: "palette.themeToggle" },
-  { id: "lang.toggle", labelKey: "palette.langToggle" },
+  { id: "theme.toggle", labelKey: "palette.themeToggle", group: "app" },
+  { id: "lang.toggle", labelKey: "palette.langToggle", group: "app" },
   {
     id: "session.splitRight",
     labelKey: "terminal.splitRight",
+    group: "tabsSplit",
     keys: { mac: "CmdOrCtrl+D", win: "Ctrl+Shift+D", linux: "Ctrl+Shift+D" },
     terminalSafe: true,
   },
   {
     id: "session.splitDown",
     labelKey: "terminal.splitDown",
+    group: "tabsSplit",
     keys: { mac: "CmdOrCtrl+Shift+D" },
     terminalSafe: true,
   },
@@ -146,6 +158,7 @@ export const ACTIONS: readonly ActionDef[] = [
     // matchActionEvent 守卫；本键恰恰要守卫放行，无菜单反而语义纯净）。
     id: "ai.nl2cmd",
     labelKey: "ai.nl2cmd.title",
+    group: "ai",
     keys: { mac: "CmdOrCtrl+J", win: "Ctrl+J", linux: "Ctrl+J" },
     terminalSafe: true,
   },
@@ -155,22 +168,23 @@ export const ACTIONS: readonly ActionDef[] = [
     // ⌘⇧A：避开 ⌘A（终端全选）与既有单键绑定。
     id: "ai.ask",
     labelKey: "ai.askEntry",
+    group: "ai",
     keys: { mac: "CmdOrCtrl+Shift+A", win: "Ctrl+Shift+A", linux: "Ctrl+Shift+A" },
     terminalSafe: true,
   },
-  { id: "vault.lock", labelKey: "security.lockNow" },
+  { id: "vault.lock", labelKey: "security.lockNow", group: "app" },
   // 本地终端（2026-10-20）：⌘K 可达的第二个入口（第一入口 = 图标轨 rail-local）。
-  { id: "local.terminal", labelKey: "nav.localTerminal" },
+  { id: "local.terminal", labelKey: "nav.localTerminal", group: "hostTerminal" },
   // 新建分组（2026-10-08 菜单栏启用批次）：File 菜单/汉堡可及（无快捷键——
   // ⌘G 是浏览器查找下一语义，不抢占）；App 直派 HostTree 分组态。
-  { id: "hosts.new_group", labelKey: "hostTree.addGroup" },
+  { id: "hosts.new_group", labelKey: "hostTree.addGroup", group: "hostTerminal" },
   // 导入主机配置（2026-10-10 IA：自侧栏工具区移除，安家 文件菜单/⌘K/欢迎页卡）
-  { id: "hosts.import", labelKey: "importDialog.title" },
+  { id: "hosts.import", labelKey: "importDialog.title", group: "hostTerminal" },
   // 导出主机（2026-10-19 用户裁定：导入导出归文件菜单——hosts.import 对称位；
   // 工具清单同名条目同批退役，⌘K/汉堡经本条可达）
-  { id: "hosts.export", labelKey: "tools.exportHosts" },
+  { id: "hosts.export", labelKey: "tools.exportHosts", group: "hostTerminal" },
   // 通知中心（工具族）：mac 原生工具菜单 + win/linux 汉堡同源入口。
-  { id: "notify.center", labelKey: "notify.centerTitle" },
+  { id: "notify.center", labelKey: "notify.centerTitle", group: "app" },
   // 主机面板折叠胶囊（2026-10-16 视觉重设计 M3「獭居·浮岛」）：⌘\ 一键把
   // 主机面板折成 64px 悬浮胶囊。win/linux 不用裸 Ctrl+\（SIGQUIT 是终端
   // 控制键）收敛为 Ctrl+Shift+\（带 Shift 满足终端守卫）；mac ⌘\ 走
@@ -178,10 +192,11 @@ export const ACTIONS: readonly ActionDef[] = [
   {
     id: "hosts.panelToggle",
     labelKey: "palette.sidebarCollapse",
+    group: "hostTerminal",
     keys: { mac: "CmdOrCtrl+\\", win: "Ctrl+Shift+\\", linux: "Ctrl+Shift+\\" },
     terminalSafe: true,
   },
-  { id: "app.quit", labelKey: "palette.quit" },
+  { id: "app.quit", labelKey: "palette.quit", group: "app" },
   // --- 2026-10-12 跨平台审计补齐（此前 Win/Linux 整体不可达的 mac-only 面）---
   {
     // 关窗键：mac ⌘W 由原生菜单 Predef::CloseWindow 承担；win/linux 用
@@ -189,6 +204,7 @@ export const ACTIONS: readonly ActionDef[] = [
     // 动作 = window.close()，与点标题栏 X 同路（close-to-tray 拦截转隐藏）。
     id: "app.closeWindow",
     labelKey: "menu.closeWindow",
+    group: "window",
     keys: { win: "Ctrl+Shift+W", linux: "Ctrl+Shift+W" },
     terminalSafe: true,
   },
@@ -197,6 +213,7 @@ export const ACTIONS: readonly ActionDef[] = [
     // 原样放行 PTY（远端程序自会处理），与 history.search 同一守卫口径。
     id: "app.toggleFullscreen",
     labelKey: "menu.fullscreen",
+    group: "window",
     keys: { win: "F11", linux: "F11" },
   },
   // 缩放三键（2026-10-12 跨平台审计）：mac 视图菜单 ⌘=/⌘-/⌘0（menu.rs
@@ -206,9 +223,9 @@ export const ACTIONS: readonly ActionDef[] = [
   // handleAction → invoke("view_zoom") 进 menu.rs apply_zoom——与 mac 菜单
   // 共用 ZoomState 单一状态源。不标 terminalSafe：终端聚焦时放行 PTY（同
   // F11 口径，Ctrl 系数字/符号非 shell 关键键但守卫纪律优先）。
-  { id: "view.zoomIn", labelKey: "menu.zoomIn", keys: { win: "Ctrl+=", linux: "Ctrl+=" } },
-  { id: "view.zoomOut", labelKey: "menu.zoomOut", keys: { win: "Ctrl+-", linux: "Ctrl+-" } },
-  { id: "view.zoomReset", labelKey: "menu.zoomReset", keys: { win: "Ctrl+0", linux: "Ctrl+0" } },
+  { id: "view.zoomIn", labelKey: "menu.zoomIn", group: "window", keys: { win: "Ctrl+=", linux: "Ctrl+=" } },
+  { id: "view.zoomOut", labelKey: "menu.zoomOut", group: "window", keys: { win: "Ctrl+-", linux: "Ctrl+-" } },
+  { id: "view.zoomReset", labelKey: "menu.zoomReset", group: "window", keys: { win: "Ctrl+0", linux: "Ctrl+0" } },
   // 标签切换（2026-10-18 入口审计缺口补齐）：Ctrl+Tab / Ctrl+Shift+Tab 是
   // 窗口级页签惯例，非 shell 控制键；刻意不标 terminalSafe——终端聚焦时
   // 击键原样放行 PTY（同 ⌘R/F11 守卫口径，远端程序自会处理），面板/汉堡
@@ -216,13 +233,26 @@ export const ACTIONS: readonly ActionDef[] = [
   {
     id: "session.tabNext",
     labelKey: "tabs.nextTab",
+    group: "tabsSplit",
     keys: { mac: "Ctrl+Tab", win: "Ctrl+Tab", linux: "Ctrl+Tab" },
   },
   {
     id: "session.tabPrev",
     labelKey: "tabs.prevTab",
+    group: "tabsSplit",
     keys: { mac: "Ctrl+Shift+Tab", win: "Ctrl+Shift+Tab", linux: "Ctrl+Shift+Tab" },
   },
+];
+
+/** 设置页快捷键表的组顺序（2026-12-21 设置页统一版式，参照原型
+ * 「设置页-改版示意」）：组名行自上而下按此排列；组内动作保持 ACTIONS 的
+ * 既有顺序。labelKey 为组名 i18n 词典键（settings.shortcuts.group*）。 */
+export const SHORTCUT_GROUPS: ReadonlyArray<{ id: ShortcutGroup; labelKey: string }> = [
+  { id: "app", labelKey: "settings.shortcuts.groupApp" },
+  { id: "hostTerminal", labelKey: "settings.shortcuts.groupHostTerminal" },
+  { id: "tabsSplit", labelKey: "settings.shortcuts.groupTabsSplit" },
+  { id: "window", labelKey: "settings.shortcuts.groupWindow" },
+  { id: "ai", labelKey: "settings.shortcuts.groupAi" },
 ];
 
 /** 平台判定（Navigator.userAgent；jsdom 默认走 win 分支，测试可 stub）。 */

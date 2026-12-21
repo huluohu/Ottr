@@ -1,8 +1,6 @@
-// AlertSettings（Phase 3 Task 3，B5；UI 批次一 Task 4 迁右侧 dock）：告警设置
-// 面板——渠道配置区 + 告警规则配置区（工具菜单 → workspace/ToolDialog 弹框承载）。
-// * 【T4 分区化】渠道/规则两分区以 SegmentedControl 独占切换（一次只挂载一
-//   分区）：原对话框两节纵排 + 内嵌向导表单要滚过两屏（Phase 3 走查 13/14 号
-//   截图问题），dock 内编辑表单改在所在分区内展开——双屏滚动消除。
+// AlertSettings（Phase 3 Task 3，B5；UI 批次一 Task 4 迁右侧 dock；2026-12-21
+// 设置页统一版式归入设置 → 告警页签）：告警设置面板——通知类型 + 渠道配置区 +
+// 告警规则配置区，三组上下排开（原 SegmentedControl 分区切换退役）。
 // * 渠道：12 类（kind select → CHANNEL_FIELD_SPECS 渲染字段面；secret 字段
 //   password 输入）。敏感纪律：编辑既有渠道时 reveal 预填真实值（单点出库），
 //   **secret 字段留空 = 保存时回填原值**（不重输不覆盖）；保存/删除后
@@ -13,7 +11,7 @@
 //   + 类型参数 + 订阅渠道多选 + rate_limit + mute_window。保存后 engine.reload()。
 // * 表单校验在保存前（必填/数字/JSON 头与模板），错误行内显式报不落库。
 // * 主题/i18n 纪律：样式走 App.css 令牌段；文案全走词典键。
-import { useEffect, useState, type FormEvent } from "react";
+import { Fragment, useEffect, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { showToast } from "../ui/toastStore";
 import {
@@ -31,14 +29,19 @@ import { remountChannels, testChannel } from "./channelRegistry";
 import { NotifyKindsSection } from "./NotifyKinds";
 import { Switch } from "../ui/Switch";
 import { Checkbox } from "../ui/Checkbox";
-import { SegmentedControl } from "../ui/SegmentedControl";
 import { FormDialog } from "../ui/FormDialog";
 import {
   CHANNEL_FIELD_SPECS,
   CHANNEL_REQUIRED,
   renderTemplate,
 } from "./channels/types";
-import { InfoHint } from "../ui/InfoHint";
+import {
+  SettingsEmpty,
+  SettingsGroup,
+  SettingsItem,
+  SettingsSub,
+  StatusText,
+} from "../ui/SettingsGroup";
 
 export interface AlertSettingsProps {
   open: boolean;
@@ -110,8 +113,6 @@ export function AlertSettings({ open }: AlertSettingsProps) {
 const [channels, setChannels] = useState<NotifyChannel[]>([]);
   const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
   const [rules, setRules] = useState<AlertRule[]>([]);
-  // T4 分区化：渠道/规则独占切换（默认渠道；规则编辑在规则分区内展开）。
-  const [section, setSection] = useState<"channels" | "rules">("channels");
   const [channelDraft, setChannelDraft] = useState<ChannelDraft | null>(null);
   const [ruleDraft, setRuleDraft] = useState<RuleDraft | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
@@ -287,6 +288,23 @@ const [channels, setChannels] = useState<NotifyChannel[]>([]);
     }
   }
 
+  /** 条目启用开关（2026-12-21 设置页统一版式新增）：只翻 enabled 位——
+   *  kind/config 传 null = 保留现值（config 是密封面，null 不重密封）；
+   *  template_overrides 原样回传（不能传 null：会清掉渠道级覆写）。 */
+  async function toggleChannel(row: NotifyChannel) {
+    try {
+      await vaultApi.notifyChannels.update(row.id, {
+        kind: null,
+        config: null,
+        template_overrides: row.template_overrides,
+        enabled: !row.enabled,
+      });
+      await reloadChannels();
+    } catch (e) {
+      setFormError(String(e));
+    }
+  }
+
   function validateRule(d: RuleDraft): string | null {
     if (d.host_id === "") return t("alert.errNoHost");
     if (d.kind === "disk" && paramOf(d.params, "threshold").trim() === "") return t("alert.errFieldRequired");
@@ -411,85 +429,22 @@ const [channels, setChannels] = useState<NotifyChannel[]>([]);
     ));
 
   return (
-    // dock 内容形态（T4）：标题/关闭由 dock 壳供给（底部关闭钮保留）；
-    // 渠道/规则分区独占切换（见头注分区化）。通知类型区（2026-10-17 自
-    // 通知中心迁入）常驻页顶：哪些事件产生通知 → 走什么通道/什么规则。
-    <div className="dock-entity settings-dialog" role="region" aria-label={t("alert.settingsTitle")} data-testid="alert-settings">
+    // 设置页统一版式（2026-12-21）：标题/关闭由设置页壳供给；渠道/规则两组
+    // 上下排开、同时可见（原 SegmentedControl 独占切换退役）。通知类型区
+    // （2026-10-17 自通知中心迁入）居页首：哪些事件产生通知 → 走什么通道/
+    // 什么规则，自上而下一个动线。
+    <div role="region" aria-label={t("alert.settingsTitle")} data-testid="alert-settings">
+      <h3 className="settings-pane-title">{t("settings.sectionAlerts")}</h3>
       <NotifyKindsSection />
-      <div className="settings-head">
-        <SegmentedControl
-          testid="alert-section-switch"
-          ariaLabel={t("alert.settingsTitle")}
-          value={section}
-          options={[
-            { value: "channels", label: t("alert.channelSection") },
-            { value: "rules", label: t("alert.ruleSection") },
-          ]}
-          onChange={setSection}
-        />
-        <InfoHint text={section === "channels" ? t("alert.channelHint") : t("alert.ruleHint")} />
-      </div>
 
-      {section === "channels" && (
-        <section aria-label={t("alert.channelSection")} data-testid="alert-channels-section">
-          {channels.length === 0 && !channelDraft && (
-            <p className="settings-hint" data-testid="alert-channels-empty">
-              {t("alert.noChannels")}
-            </p>
-          )}
-          <ul className="ai-provider-list">
-            {channels.map((c) => (
-              <li key={c.id} className="ai-provider-row" data-testid={`alert-channel-${c.id}`}>
-                <span className="ai-provider-name">
-                  {!c.enabled && <span className="ai-default-badge">{t("common.no")}</span>}
-                  {t(`alert.kind.${c.kind}`)}
-                </span>
-                <span className="ai-provider-actions">
-                  <button
-                    data-testid={`alert-channel-test-${c.id}`}
-                    disabled={testing !== null}
-                    onClick={() => void testRow(c)}
-                  >
-                    {testing === c.id ? t("alert.testing") : t("alert.test")}
-                  </button>
-                  <button data-testid={`alert-channel-edit-${c.id}`} onClick={() => void editChannel(c)}>
-                    {t("common.edit")}
-                  </button>
-                  <button className="danger" data-testid={`alert-channel-delete-${c.id}`} onClick={() => setConfirmDeleteId(c.id)}>
-                    {t("common.delete")}
-                  </button>
-                </span>
-                {confirmDeleteId === c.id && (
-                  <div className="cred-confirm" data-testid={`alert-channel-confirm-${c.id}`}>
-                    <p data-testid={`alert-channel-confirm-text-${c.id}`}>
-                      {t("alert.deleteChannelConfirmBody")}
-                    </p>
-                    <div className="form-actions">
-                      <button type="button" onClick={() => setConfirmDeleteId(null)}>
-                        {t("common.cancel")}
-                      </button>
-                      <button
-                        type="button"
-                        className="btn-danger"
-                        data-testid={`alert-channel-confirm-delete-${c.id}`}
-                        onClick={() => void deleteChannel(c.id)}
-                      >
-                        {t("common.confirmDelete")}
-                      </button>
-                    </div>
-                  </div>
-                )}
-                {testState?.id === c.id && (
-                  <p className={`settings-hint ${testState.ok ? "ai-test-ok" : "form-error"}`} data-testid={`alert-channel-result-${c.id}`}>
-                    {testState.ok ? "✓ " : "✗ "}
-                    {testState.msg}
-                  </p>
-                )}
-              </li>
-            ))}
-          </ul>
+      <SettingsGroup
+        title={t("alert.channelSection")}
+        hint={t("alert.channelHint")}
+        testid="alert-channels-section"
+        actions={
           <button
-            className="btn-accent btn-compact"
+            type="button"
+            className="btn btn-tonal"
             data-testid="alert-add-channel"
             onClick={() => {
               setChannelDraft(emptyChannelDraft());
@@ -499,6 +454,83 @@ const [channels, setChannels] = useState<NotifyChannel[]>([]);
           >
             {t("alert.addChannel")}
           </button>
+        }
+      >
+        {channels.length === 0 && !channelDraft && (
+          <SettingsEmpty>
+            <span data-testid="alert-channels-empty">{t("alert.noChannels")}</span>
+          </SettingsEmpty>
+        )}
+        {channels.map((c) => (
+          <Fragment key={c.id}>
+            <SettingsItem
+              testid={`alert-channel-${c.id}`}
+              dimmed={!c.enabled}
+              leading={
+                <Switch
+                  testid={`alert-channel-enabled-${c.id}`}
+                  label={t("alert.fieldEnabled")}
+                  checked={c.enabled}
+                  onChange={() => void toggleChannel(c)}
+                />
+              }
+              name={t(`alert.kind.${c.kind}`)}
+              actions={
+                <>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    data-testid={`alert-channel-test-${c.id}`}
+                    disabled={testing !== null}
+                    onClick={() => void testRow(c)}
+                  >
+                    {testing === c.id ? t("alert.testing") : t("alert.test")}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    data-testid={`alert-channel-edit-${c.id}`}
+                    onClick={() => void editChannel(c)}
+                  >
+                    {t("common.edit")}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm danger"
+                    data-testid={`alert-channel-delete-${c.id}`}
+                    onClick={() => setConfirmDeleteId(c.id)}
+                  >
+                    {t("common.delete")}
+                  </button>
+                </>
+              }
+            />
+            {confirmDeleteId === c.id && (
+              <SettingsSub testid={`alert-channel-confirm-${c.id}`}>
+                <span data-testid={`alert-channel-confirm-text-${c.id}`}>
+                  {t("alert.deleteChannelConfirmBody")}
+                </span>
+                <span className="spacer" />
+                <button type="button" className="btn btn-ghost btn-sm" onClick={() => setConfirmDeleteId(null)}>
+                  {t("common.cancel")}
+                </button>
+                <button
+                  type="button"
+                  className="btn-danger btn-sm"
+                  data-testid={`alert-channel-confirm-delete-${c.id}`}
+                  onClick={() => void deleteChannel(c.id)}
+                >
+                  {t("common.confirmDelete")}
+                </button>
+              </SettingsSub>
+            )}
+            {testState?.id === c.id && (
+              <SettingsSub testid={`alert-channel-result-${c.id}`}>
+                <StatusText tone={testState.ok ? "ok" : "danger"}>{testState.msg}</StatusText>
+              </SettingsSub>
+            )}
+          </Fragment>
+        ))}
 
           {/* 渠道添加/编辑弹框（2026-10-30 用户需求：所有添加操作改弹框，不再就地展开） */}
           <FormDialog
@@ -582,39 +614,17 @@ const [channels, setChannels] = useState<NotifyChannel[]>([]);
               </form>
             )}
           </FormDialog>
-        </section>
-      )}
+      </SettingsGroup>
 
-      {/* --- 规则 --- */}
-      {section === "rules" && (
-        <section aria-label={t("alert.ruleSection")} data-testid="alert-rules-section">
-          {rules.length === 0 && !ruleDraft && (
-            <p className="settings-hint" data-testid="alert-rules-empty">
-              {t("alert.noRules")}
-            </p>
-          )}
-          <ul className="ai-provider-list">
-            {rules.map((r) => (
-              <li key={r.id} className="ai-provider-row" data-testid={`alert-rule-${r.id}`}>
-                <span className="ai-provider-name">
-                  {hostName(r.host_id)} · {r.kind === "log" ? t("alert.kindLog") : t(`alert.title.${r.kind}`)}
-                </span>
-                <span className="ai-provider-meta">
-                  {t("alert.lastFired")}: {r.last_fired ? new Date(r.last_fired * 1000).toLocaleString() : t("alert.never")}
-                </span>
-                <span className="ai-provider-actions">
-                  <button data-testid={`alert-rule-edit-${r.id}`} onClick={() => editRule(r)}>
-                    {t("common.edit")}
-                  </button>
-                  <button className="danger" data-testid={`alert-rule-delete-${r.id}`} onClick={() => void deleteRule(r.id)}>
-                    {t("common.delete")}
-                  </button>
-                </span>
-              </li>
-            ))}
-          </ul>
+      {/* --- 告警规则 --- */}
+      <SettingsGroup
+        title={t("alert.ruleSection")}
+        hint={t("alert.ruleHint")}
+        testid="alert-rules-section"
+        actions={
           <button
-            className="btn-accent btn-compact"
+            type="button"
+            className="btn btn-tonal"
             data-testid="alert-add-rule"
             onClick={() => {
               setRuleDraft(emptyRuleDraft());
@@ -623,6 +633,49 @@ const [channels, setChannels] = useState<NotifyChannel[]>([]);
           >
             {t("alert.addRule")}
           </button>
+        }
+      >
+        {rules.length === 0 && !ruleDraft && (
+          <SettingsEmpty>
+            <span data-testid="alert-rules-empty">{t("alert.noRules")}</span>
+          </SettingsEmpty>
+        )}
+        {rules.map((r) => (
+          <SettingsItem
+            key={r.id}
+            testid={`alert-rule-${r.id}`}
+            name={
+              <>
+                {hostName(r.host_id)} · {r.kind === "log" ? t("alert.kindLog") : t(`alert.title.${r.kind}`)}
+              </>
+            }
+            meta={
+              <>
+                {t("alert.lastFired")}: {r.last_fired ? new Date(r.last_fired * 1000).toLocaleString() : t("alert.never")}
+              </>
+            }
+            actions={
+              <>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  data-testid={`alert-rule-edit-${r.id}`}
+                  onClick={() => editRule(r)}
+                >
+                  {t("common.edit")}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm danger"
+                  data-testid={`alert-rule-delete-${r.id}`}
+                  onClick={() => void deleteRule(r.id)}
+                >
+                  {t("common.delete")}
+                </button>
+              </>
+            }
+          />
+        ))}
 
           {/* 规则添加/编辑弹框（2026-10-30 用户需求：所有添加操作改弹框，不再就地展开） */}
           <FormDialog
@@ -741,8 +794,7 @@ const [channels, setChannels] = useState<NotifyChannel[]>([]);
               </form>
             )}
           </FormDialog>
-        </section>
-      )}
+      </SettingsGroup>
 
       {formError && !channelDraft && !ruleDraft && (
         <p className="form-error" data-testid="alert-settings-error">

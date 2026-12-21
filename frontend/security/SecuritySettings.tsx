@@ -43,7 +43,6 @@ import { ShortcutSettings } from "./ShortcutSettings";
 import { McpSettings } from "./McpSettings";
 import { useDelayedUnmount } from "../ui/useDelayedUnmount";
 import { DialogClose } from "../ui/DialogClose";
-import { InfoHint } from "../ui/InfoHint";
 import { SettingsGroup, SettingsRow, SettingsSub, SettingsTag } from "../ui/SettingsGroup";
 
 export interface SecuritySettingsProps {
@@ -1210,22 +1209,21 @@ export function SecuritySettings({
               hidden={pane !== "appearance"}
               data-testid="appearance-section"
             >
-              <h3>{t("settings.sectionAppearance")}</h3>
+              <h3 className="settings-pane-title">{t("settings.sectionAppearance")}</h3>
+              {/* 2026-12-21 设置页统一版式：主题 / 悬浮球 / 终端 三组。主题改名的
+                  过渡提示（旧名 → 新名，原定 2027-01-14 移除）一并去掉——说明
+                  本来就在 ⓘ 里，网格下不再留一行历史注记。 */}
+              <SettingsGroup
+                title={t("settings.theme")}
+                hint={t("settings.themeAmethystGlassHint")}
+                testid="appearance-group-theme"
+              >
           {/* theme-suite T2.4：主题网格卡片——每卡 = 主题名 + 迷你色板预览条
               （4 色块，aria-hidden）+ radio 选中态；「跟随系统」保留为一卡。
               radiogroup/radio 互斥单选语义（WAI-ARIA）。预览色块读真实令牌：
               预览条挂 data-theme 重定作用域（2026-10-18 注册表单源化）——
               新主题零 CSS 成本；system 卡保留分屏渐变静态样式。 */}
-          <div className="settings-row">
-            <span className="settings-label">{t("settings.theme")}</span>
-            <InfoHint text={t("settings.themeAmethystGlassHint")} />
-          </div>
-          {/* 水域家族更名映射提示（2026-10-16 视觉重设计）：旧名 → 新名 90 天
-              过渡（至 2027-01-14 后移除本行与 settings.themeRenameHint 双语键）。
-              属「迁移通告」而非选项解释——用户需要一眼看到，故不进 ⓘ 气泡。 */}
-          <p className="settings-hint" data-testid="theme-rename-hint">
-            {t("settings.themeRenameHint")}
-          </p>
+          <div className="settings-card-pad">
           <div className="theme-grid" role="radiogroup" aria-label={t("settings.theme")} data-testid="theme-grid">
             {THEME_CHOICES.map((m) => (
               <button
@@ -1251,31 +1249,37 @@ export function SecuritySettings({
               </button>
             ))}
           </div>
-          {/* 幻紫/雾镜（今夜光河/雨窗）同为暗色主题，选择卡看不出差别（2026-10-13
-              用户问询）：网格下一行说明差异本体（实色 vs 真透明）。 */}
+          </div>
           {/* Otty 情感时刻开关（2026-10-16 M3，报告红线②：默认开但必须可一键关）。
               div 包行沿 2026-10-16 用户反馈口径（label 包行命中面过大），可访问名
               走 Switch label prop；镜像面 = ottyStore，vault 真源由 setOttyEnabled
               异步落库（失败不回滚镜像，与 ui.theme 同口径）。 */}
-          <div className="settings-row" data-testid="otty-moments-row">
-            <span className="settings-label">{t("settings.ottyMoments")}</span>
-            <InfoHint text={t("settings.ottyMomentsHint")} />
+          <SettingsRow
+            label={t("settings.ottyMoments")}
+            hint={t("settings.ottyMomentsHint")}
+            testid="otty-moments-row"
+          >
             <Switch
               testid="otty-moments-toggle"
               label={t("settings.ottyMoments")}
               checked={ottyEnabled}
               onChange={(e) => setOttyEnabled(e.currentTarget.checked)}
             />
-          </div>
+          </SettingsRow>
+          </SettingsGroup>
+
+          <SettingsGroup title={t("settings.groupOrb")} testid="appearance-group-orb">
           {/* Ask Ottr 悬浮球开关（ask-ottr-orb Task 4）：与 otty 时刻行同款
               div 包行 + Switch label 可访问名 + InfoHint。enabled=null =
               vault 读取中——显示按默认开（checked ?? true）、交互暂禁
               （disabled），防「读取中先显示关」误导；镜像面 = ai/orbStore，
               vault 真源由 store.setEnabled 异步落库（失败不回滚镜像但 toast
               可见——「已生效但保存失败」）。独立于 otty 时刻与 ai.enabled。 */}
-          <div className="settings-row" data-testid="ask-ottr-orb-row">
-            <span className="settings-label">{t("settings.askOttrOrb")}</span>
-            <InfoHint text={t("settings.askOttrOrbHint")} />
+          <SettingsRow
+            label={t("settings.askOttrOrb")}
+            hint={t("settings.askOttrOrbHint")}
+            testid="ask-ottr-orb-row"
+          >
             <Switch
               testid="ask-ottr-orb-toggle"
               label={t("settings.askOttrOrb")}
@@ -1283,17 +1287,19 @@ export function SecuritySettings({
               disabled={orbEnabled === null}
               onChange={(e) => useOrbStore.getState().setEnabled(e.currentTarget.checked)}
             />
-          </div>
+          </SettingsRow>
           {/* 可见性诊断行（2026-11-28 用户报障「更新后球哪去了」）：开关开着
               但球被某扇门挡住时，在此显示第一扇关着的门——「显示开 + 球不在」
               从此可自查。 */}
           <OrbVisibilityHint />
-          {/* 重置悬浮球位置（ask-ottr-orb Task 4）：位置只存本机
-              （localStorage），清除即回默认右缘居中；行内小按钮沿 hostkey
-              巡检「立即巡检」同款裸 button 样式。 */}
-          <div className="settings-row" data-testid="orb-reset-row">
-            <span className="settings-label">{t("settings.orbResetPosition")}</span>
-            <InfoHint text={t("settings.orbResetPositionHint")} />
+          {/* 悬浮球位置（ask-ottr-orb Task 4）：位置只存本机（localStorage），
+              清除即回默认右缘居中。行名「位置」、按钮「重置位置」（2026-12-21
+              设置页统一版式：原来行名与按钮是同一句话）。 */}
+          <SettingsRow
+            label={t("settings.orbPosition")}
+            hint={t("settings.orbResetPositionHint")}
+            testid="orb-reset-row"
+          >
             <button
               type="button"
               data-testid="orb-reset-position"
@@ -1301,13 +1307,19 @@ export function SecuritySettings({
             >
               {t("settings.orbResetPosition")}
             </button>
-          </div>
+          </SettingsRow>
+          </SettingsGroup>
+
+          <SettingsGroup title={t("settings.groupTerminal")} testid="appearance-group-terminal">
           {/* --- 终端配色（B2 主题生态，Phase 2 Task 9）：auto 跟随界面 /
               内置画廊 / 自定义（iTerm2 .itermcolors 与 Windows Terminal .json
-              导入，vault settings 持久化）--- */}
-          <label className="settings-row" data-testid="terminal-theme-row">
-            <span className="settings-label">{t("settings.terminalTheme")}</span>
-            <InfoHint text={t("settings.terminalThemeHint")} />
+              导入，vault settings 持久化）。「导入配色文件…」与删除自定义配色
+              并入同一行（2026-12-21 设置页统一版式：原来另起一行、被挤到第二行）。--- */}
+          <SettingsRow
+            label={t("settings.terminalTheme")}
+            hint={t("settings.terminalThemeHint")}
+            testid="terminal-theme-row"
+          >
             <select
               data-testid="terminal-theme-select"
               value={terminalSelection}
@@ -1332,9 +1344,6 @@ export function SecuritySettings({
                 </optgroup>
               )}
             </select>
-          </label>
-          <div className="settings-row">
-            <span className="settings-label">{t("settings.terminalThemeImport")}</span>
             <input
               ref={themeFileRef}
               type="file"
@@ -1356,22 +1365,25 @@ export function SecuritySettings({
             {selectedCustomDef && (
               <button
                 type="button"
+                className="btn btn-ghost btn-sm danger"
                 data-testid="terminal-theme-delete"
                 onClick={() => removeTerminalTheme(selectedCustomDef.id)}
               >
                 {t("common.delete")}
               </button>
             )}
-          </div>
+          </SettingsRow>
           {themeImportError && (
-            <p className="form-error" data-testid="terminal-theme-error">
-              {t("settings.terminalThemeImportFailed", { message: themeImportError })}
-            </p>
+            <SettingsSub testid="terminal-theme-error">
+              <span className="form-error">
+                {t("settings.terminalThemeImportFailed", { message: themeImportError })}
+              </span>
+            </SettingsSub>
           )}
           {themeImportedCount != null && (
-            <p className="settings-hint" data-testid="terminal-theme-imported">
+            <SettingsSub testid="terminal-theme-imported">
               {t("settings.terminalThemeImported", { count: themeImportedCount })}
-            </p>
+            </SettingsSub>
           )}
           {/* 终端字体族/字号（2026-10-10 用户要求）：写终端本地设置并广播
               ottr://terminal-settings，活动终端即时应用。 */}
@@ -1414,9 +1426,11 @@ export function SecuritySettings({
           </label>
           {/* 读屏模式开关（2026-11 性能审计）：默认关。开启后 xterm 逐码点
               发 a11y 事件（输出洪流时可感知 CPU 上升）——读屏用户按需开。 */}
-          <div className="settings-row" data-testid="terminal-screen-reader-row">
-            <span className="settings-label">{t("settings.terminalScreenReader")}</span>
-            <InfoHint text={t("settings.terminalScreenReaderHint")} />
+          <SettingsRow
+            label={t("settings.terminalScreenReader")}
+            hint={t("settings.terminalScreenReaderHint")}
+            testid="terminal-screen-reader-row"
+          >
             <Switch
               testid="terminal-screen-reader-toggle"
               label={t("settings.terminalScreenReader")}
@@ -1428,7 +1442,8 @@ export function SecuritySettings({
                 window.dispatchEvent(new CustomEvent("ottr://terminal-settings"));
               }}
             />
-          </div>
+          </SettingsRow>
+          </SettingsGroup>
         </section>
 
             {/* --- 通用（2026-12-21 设置页统一版式）：语言 / 窗口 / 终端 三组 --- */}
@@ -1560,7 +1575,7 @@ export function SecuritySettings({
               hidden={pane !== "ai"}
               data-testid="ai-pane"
             >
-              <h3>{t("settings.sectionAi")}</h3>
+              <h3 className="settings-pane-title">{t("settings.sectionAi")}</h3>
               {/* 懒装载收口（同 alerts 分区注释）：AI Key 编辑面在此分区 */}
               <AISettings open={pane === "ai"} embedded />
             </section>
@@ -1578,41 +1593,46 @@ export function SecuritySettings({
               hidden={pane !== "about"}
               data-testid="about-section"
             >
-              <h3>{t("settings.sectionAbout")}</h3>
-              <div className="about-card" data-testid="about-card">
-                {/* 图标（2026-10-15 用户需求）：public/icon.svg = 品牌手册的
-                    App 图标源文件（Teal 底盘装版，明暗背景通用）；纯装饰，
-                    可访问名由旁边的产品名承担。版本带 v 前缀 = 与更新提示
-                    「发现新版本 v{{version}}」及 GitHub Release 命名同形。 */}
-                <div className="about-head">
-                  <img className="about-logo" src="/icon.svg" alt="" aria-hidden="true" />
-                  <div className="about-head-text">
-                    <div className="about-line">
-                      <span className="about-name">Ottr</span>
-                      {appVersion !== null && (
-                        <span className="about-version" data-testid="about-version">
-                          v{appVersion}
-                        </span>
-                      )}
+              <h3 className="settings-pane-title">{t("settings.sectionAbout")}</h3>
+              {/* 2026-12-21 设置页统一版式：整页是「品牌块 + 外链四行」一张卡片，
+                  下面接「更新」分组。外链仍是用户 2026-10-31 / 11-02 定的「标签
+                  在前、链接在后、各占一行，赞助独占一行带强调」。 */}
+              <div className="about-card settings-card" data-testid="about-card">
+                <div className="settings-card-pad">
+                  {/* 图标（2026-10-15 用户需求）：public/icon.svg = 品牌手册的
+                      App 图标源文件（Teal 底盘装版，明暗背景通用）；纯装饰，
+                      可访问名由旁边的产品名承担。版本带 v 前缀 = 与更新提示
+                      「发现新版本 v{{version}}」及 GitHub Release 命名同形。 */}
+                  <div className="about-head">
+                    <img className="about-logo" src="/icon.svg" alt="" aria-hidden="true" />
+                    <div className="about-head-text">
+                      <div className="about-line">
+                        <span className="about-name">Ottr</span>
+                        {appVersion !== null && (
+                          <span className="about-version" data-testid="about-version">
+                            v{appVersion}
+                          </span>
+                        )}
+                      </div>
+                      {/* Slogan（2026-10-16 用户需求）：brand.md 主口号双语。 */}
+                      <p className="about-slogan" data-testid="about-slogan">
+                        {t("settings.aboutSlogan")}
+                      </p>
+                      {/* 元信息（2026-10-31 用户需求：博客地址单独一行；同日跟进：
+                          分别标记博客/项目——两个裸 URL 并排无人知晓各是啥）。
+                          2026-12-21：并进名称 / 口号所在的文字列，与它们左对齐。 */}
+                      <div className="about-meta">
+                        <span>@huluohu</span>
+                        <span aria-hidden="true">·</span>
+                        <span>MIT</span>
+                      </div>
                     </div>
-                    {/* Slogan（2026-10-16 用户需求）：brand.md 主口号双语。 */}
-                    <p className="about-slogan" data-testid="about-slogan">
-                      {t("settings.aboutSlogan")}
-                    </p>
                   </div>
                 </div>
-                {/* 元信息（2026-10-31 用户需求：博客地址单独一行；同日跟进：
-                    分别标记博客/项目——两个裸 URL 并排无人知晓各是啥）。 */}
-                <div className="about-meta">
-                  <span>@huluohu</span>
-                  <span aria-hidden="true">·</span>
-                  <span>MIT</span>
-                </div>
                 {/* 外链区（2026-11-02 用户反馈「只是参考、没让你照抄」）：
-                    回到 Ottr 原生的「标签 + 值」左对齐行式语言——此前照抄外部
-                    应用的右对齐链接块，在 Ottr 的窄内容列里成了悬空孤块、
-                    左右失衡，且「报告错误」是从别人那儿抄来的入口。
-                    现为：赞助主入口独占一行并带品牌强调，其余次级入口横排一行。 */}
+                    Ottr 原生的「标签 + 值」左对齐行式语言——此前照抄外部应用的
+                    右对齐链接块，在 Ottr 的窄内容列里成了悬空孤块、左右失衡。
+                    现为四条各占一行：赞助主入口带品牌强调，其余三条是参考信息。 */}
                 <div className="about-links" data-testid="about-support-group">
                   <span className="about-link-line">
                     <span className="about-link-label">{t("settings.blogLabel")}</span>
@@ -1663,7 +1683,6 @@ export function SecuritySettings({
                   </span>
                 </div>
               </div>
-              <div className="form-section-title">{t("settings.softwareUpdate")}</div>
               <UpdateCheck />
             </section>
           </div>

@@ -156,7 +156,10 @@
 .form-row .protocol {
   flex: 0 0 150px;
 }
-.form-row input,
+/* 单选 / 勾选框不在「撑满」之列：WebKitGTK 会把单选框的 width:100% 当成「最小
+   宽度 = 所在标签的宽度」，圆点压到选项文字上（2026-12-21 设置页改版真机）；
+   Chromium 把这种循环依赖的百分比当 0，浏览器预览里看不出来。 */
+.form-row input:not([type="radio"]):not([type="checkbox"]),
 .form-row select {
   width: 100%;
   box-sizing: border-box;

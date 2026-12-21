@@ -150,7 +150,8 @@
  * 静态预览（不随当前主题走，值 = tokens.css 各块种子；展示用途的常量层）。 */
 .theme-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+  /* 固定五列：十张卡（九个主题 + 跟随系统）正好两行，窗口变窄时卡片跟着收窄 */
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 8px;
   margin: 4px 0 8px;
 }
@@ -373,8 +374,13 @@
 }
 /* 行间发丝线：卡片的直接子元素相邻即画；隶属上一行的状态行（.settings-sub）
  * 紧贴所属行，不画。 */
-.settings-card > * + *:not(.settings-sub) {
+.settings-card > * + *:not(.settings-sub):not(.settings-hint) {
   border-top: 1px solid var(--border-subtle);
+}
+/* 直接放在卡片里的说明段（悬浮球的可见性诊断行）：隶属上一行，不画行间线 */
+.settings-card > .settings-hint {
+  margin: 0;
+  padding: 0 var(--space-3) var(--space-2);
 }
 /* 卡内标签与控件间的弹性：标签列占满，控件右靠（对齐参考图的右缘栅格） */
 .settings-card > .settings-row > .settings-label {
@@ -457,22 +463,29 @@
   :is(button, select, input):not([type="checkbox"]):not([type="radio"]):not(.icon-btn) {
   padding: var(--space-1) var(--space-3);
 }
-/* 表单类分组的行：名称列定宽，右侧输入框撑满。 */
+/* 表单类分组的行：名称列定宽，右侧输入框撑满（.ctl-grow 也可单独用在没有名称的行里）。 */
 .settings-card > .settings-row.form-row > .settings-label {
   flex: 0 0 112px;
   white-space: normal;
 }
-.settings-card > .settings-row.form-row > .ctl-grow {
+.settings-card > .settings-row > .ctl-grow {
   flex: 1 1 auto;
   min-width: 0;
   display: flex;
   align-items: center;
   gap: var(--space-2);
 }
-.settings-card > .settings-row.form-row > .ctl-grow > input {
+.settings-card > .settings-row > .ctl-grow > input {
   flex: 1 1 auto;
   min-width: 0;
   width: 0;
+}
+/* 输入簇里的单选 / 勾选标签（通道三选一这类）：图标与文字同行不换行 */
+.settings-card .ctl-grow > label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  white-space: nowrap;
 }
 /* 隶属上一行的状态行：不另起一条设置，右缘可放动作钮 */
 .settings-sub {
@@ -487,6 +500,29 @@
 }
 .settings-sub > .spacer {
   flex: 1 1 auto;
+}
+/* 状态行里的动作钮不参与收缩、文字不换行；错误文案（一整句带 URL 的长串）
+ * 吃掉剩余空间并在长串处断行——不外溢也不把按钮挤成竖排（2026-11-03 用户
+ * 反馈「按钮都变形了」）。 */
+.settings-sub > button {
+  flex: none;
+  white-space: nowrap;
+}
+.settings-sub > .form-error {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+/* 卡片里只有一条状态行时（便携版的更新指引），上方也要留内边距 */
+.settings-card > .settings-sub:first-child {
+  padding-top: var(--space-2);
+}
+/* 卡片里铺满整行的块（主题网格这类）：内边距与行一致，不带行间线以外的外框 */
+.settings-card-pad {
+  padding: var(--space-2) var(--space-3);
+}
+.settings-card-pad > .theme-grid {
+  margin: 0;
 }
 .settings-foot {
   display: flex;
@@ -509,13 +545,13 @@
   font-size: var(--text-xs);
   color: var(--fg-muted);
 }
+/* 不设 nowrap：行内的短状态与隶属行里的长报错分别在下两条规则里定 */
 .settings-status {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
   font-size: var(--text-sm);
   color: var(--fg-muted);
-  white-space: nowrap;
 }
 .settings-status::before {
   content: "";
@@ -527,6 +563,26 @@
 }
 .settings-status[data-tone="ok"] {
   color: var(--color-success);
+}
+/* 行内的状态（「监听中 · 路径」这类）：不折行，路径过长时省略，不撑破行 */
+.settings-row > .settings-status {
+  min-width: 0;
+  white-space: nowrap;
+}
+/* 隶属行里的状态（「测试连接」的结果）：可能是一整句带地址的报错——必须能折行、
+ * 在长串处断开。设定成不换行时，右侧会被卡片裁掉，整页还会多出横向滚动条
+ * （2026-12-21 真机）。圆点随首行文字的基线走。 */
+.settings-sub > .settings-status {
+  flex: 1 1 auto;
+  min-width: 0;
+  align-items: baseline;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.settings-status > code {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .settings-status[data-tone="danger"] {
   color: var(--color-danger);
@@ -619,10 +675,27 @@
 .settings-item.wide-meta > .settings-item-actions {
   grid-row: 1;
 }
+/* 说明占满整行的条目里的输入框（主机授权的目录白名单）撑满余下宽度 */
+.settings-item.wide-meta > .settings-item-meta > input {
+  flex: 1 1 160px;
+  min-width: 0;
+}
+/* 卡片里的勾选项网格（通知类型）：三列 */
+.settings-check-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  row-gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+}
 .settings-item-name > code,
 .settings-item-meta > code {
   font-family: var(--font-mono);
   font-size: var(--text-xs);
+}
+/* 停用中的条目：名称与说明弱化，开关与操作钮不弱化 */
+.settings-item[data-dimmed="true"] > .settings-item-name,
+.settings-item[data-dimmed="true"] > .settings-item-meta {
+  opacity: 0.55;
 }
 /* 分组动作（添加 / 立即同步 / 检查更新）：浅青底 + 青字，比实心 accent 低一档。 */
 .btn-tonal {

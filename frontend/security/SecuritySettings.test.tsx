@@ -44,7 +44,7 @@ vi.mock("@tauri-apps/api/event", () => ({
 import "../i18n";
 import { useOrbStore } from "../ai/orbStore";
 import { ThemeProvider } from "../theme/ThemeContext";
-import { SecuritySettings , THEME_CHOICES } from "./SecuritySettings";
+import { SecuritySettings, THEME_CHOICES, type SettingsPane } from "./SecuritySettings";
 import { resetVaultLockStoreForTest, useVaultLockStore } from "./VaultLockStore";
 
 // Ask Ottr 悬浮球（ask-ottr-orb Task 4）：mock orbStore（真实 zustand 壳 +
@@ -842,11 +842,14 @@ describe("SecuritySettings 主题网格（theme-suite T2）", () => {
     expect(grid.textContent).toContain("跟随系统");
   });
 
-  it("水域家族更名映射提示：网格下方渲染旧名 → 新名（90 天过渡，2027-01-14 移除）", async () => {
+  it("主题网格下方不再有旧名 → 新名的更名提示（2026-12-21 设置页统一版式：过渡期的映射提示取消，网格里直接用新名）", async () => {
     seedMode("keyring");
     renderDialog();
-    expect(screen.getByTestId("theme-rename-hint").textContent).toContain("原亮色");
-    expect(screen.getByTestId("theme-rename-hint").textContent).toContain("原雾镜");
+    expect(screen.queryByTestId("theme-rename-hint")).toBeNull();
+    // 浅色 / 深色两种主题下都不出现
+    const grid = screen.getByTestId("theme-grid");
+    expect(grid.textContent).not.toContain("原亮色");
+    expect(grid.textContent).not.toContain("原雾镜");
   });
 
   it("迷你色板预览条：每卡 4 个色块（纯 CSS，aria-hidden）", async () => {
@@ -992,6 +995,14 @@ describe("SecuritySettings：Ask Ottr 悬浮球行（ask-ottr-orb Task 4）", ()
 // --- 设置页统一版式（2026-12-21 用户需求「每个页签下的设置项合理分组、优化
 // 样式，现在看着很乱」）：通用与安全两个页签先做样板——每个页签由若干分组
 // 组成，分组 = 小标题行 + 卡片；原来单摆浮搁的按钮并进所属的行或小标题。 ---
+// 组名旁可能带 ⓘ（它的无障碍文字是一个 i），不算进组名
+const groupTitleText = (h: Element) =>
+  Array.from(h.childNodes)
+    .filter((n) => !(n instanceof Element && n.classList.contains("info-hint")))
+    .map((n) => n.textContent ?? "")
+    .join("")
+    .trim();
+
 describe("设置页统一版式：通用与安全", () => {
   // 未选中的页签带 hidden 属性，按角色查不到——直接数分组小标题
   const groupTitles = (sectionTestId: string) =>
@@ -999,7 +1010,7 @@ describe("设置页统一版式：通用与安全", () => {
       screen
         .getByTestId(sectionTestId)
         .querySelectorAll(".settings-group-title"),
-    ).map((h) => h.textContent?.trim());
+    ).map(groupTitleText);
   it("通用页分成三组：语言 / 窗口 / 终端；开关各归其组", async () => {
     renderDialog();
     await waitFor(() => expect(screen.getByTestId("clipboard-select")).toBeTruthy());
@@ -1074,5 +1085,99 @@ describe("定向打开时的落焦（2026-12-21 设置页统一版式走查时�
     await waitFor(() =>
       expect(document.activeElement).toBe(screen.getByTestId("settings-nav-general")),
     );
+  });
+});
+
+describe("设置页统一版式：外观与关于", () => {
+  const groupTitles = (sectionTestId: string) =>
+    Array.from(
+      screen.getByTestId(sectionTestId).querySelectorAll(".settings-group-title"),
+    ).map(groupTitleText);
+
+  it("外观页分成三组：主题 / 悬浮球 / 终端；导入配色并入配色行；主题改名提示已移除", async () => {
+    seedMode("keyring");
+    renderDialog();
+    await waitFor(() => expect(screen.getByTestId("terminal-theme-row")).toBeTruthy());
+    expect(groupTitles("appearance-section")).toEqual(["主题", "悬浮球", "终端"]);
+    const theme = screen.getByTestId("appearance-group-theme");
+    expect(theme.contains(screen.getByTestId("theme-grid"))).toBe(true);
+    expect(theme.contains(screen.getByTestId("otty-moments-row"))).toBe(true);
+    expect(screen.queryByTestId("theme-rename-hint")).toBeNull();
+    const orb = screen.getByTestId("appearance-group-orb");
+    expect(orb.contains(screen.getByTestId("ask-ottr-orb-row"))).toBe(true);
+    expect(orb.contains(screen.getByTestId("orb-reset-row"))).toBe(true);
+    const terminal = screen.getByTestId("appearance-group-terminal");
+    for (const id of [
+      "terminal-theme-row",
+      "terminal-font-row",
+      "terminal-font-size-row",
+      "terminal-screen-reader-row",
+    ]) {
+      expect(terminal.contains(screen.getByTestId(id))).toBe(true);
+    }
+    expect(screen.getByTestId("terminal-theme-row").contains(screen.getByTestId("terminal-theme-import"))).toBe(true);
+  });
+
+  it("悬浮球「位置」行：名称是「位置」，按钮是「重置位置」（不再名称与按钮同一句话）", () => {
+    seedMode("keyring");
+    renderDialog();
+    expect(screen.getByTestId("orb-reset-row").querySelector(".settings-label span")?.textContent).toBe("位置");
+    expect(screen.getByTestId("orb-reset-position").textContent).toBe("重置位置");
+  });
+
+  it("关于页：品牌块与四条外链同在一张卡片里、外链各占一行（标签在前、链接在后）；更新自成一个分组，「检查更新」在小标题右侧", async () => {
+    render(
+      <ThemeProvider>
+        <SecuritySettings open initialPane="about" onClose={() => {}} />
+      </ThemeProvider>,
+    );
+    expect(screen.getByTestId("about-section").querySelector(".settings-pane-title")?.textContent).toBe("关于");
+    const card = await screen.findByTestId("about-card");
+    expect(card.classList.contains("settings-card")).toBe(true);
+    const links = screen.getByTestId("about-support-group");
+    // 品牌块在上、外链四行在下，同属一张卡片
+    expect(card.contains(links)).toBe(true);
+    const brand = card.querySelector(".settings-card-pad");
+    expect(brand!.compareDocumentPosition(links) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const labels = Array.from(links.querySelectorAll(".about-link-label")).map((e) => e.textContent);
+    expect(labels).toEqual(["博客", "项目", "报告错误", "支持 Ottr"]);
+    const update = await screen.findByTestId("update-group");
+    expect(update.querySelector(".settings-group-title")?.textContent).toBe("更新");
+    expect(update.querySelector(".settings-group-actions")?.contains(screen.getByTestId("update-check-button"))).toBe(true);
+    expect(update.contains(screen.getByTestId("update-auto-check-row"))).toBe(true);
+  });
+});
+
+describe("设置页统一版式：九个页签的页标题", () => {
+  it("每个页签都有且只有一行页标题，文字与左侧选中的导航项一致", () => {
+    seedMode("keyring");
+    const panes: SettingsPane[] = [
+      "general",
+      "security",
+      "sync",
+      "alerts",
+      "mcp",
+      "appearance",
+      "shortcuts",
+      "ai",
+      "about",
+    ];
+    for (const pane of panes) {
+      const { unmount } = render(
+        <ThemeProvider>
+          <SecuritySettings open initialPane={pane} onClose={() => {}} />
+        </ThemeProvider>,
+      );
+      const shown = document.getElementById(`settings-pane-${pane}`);
+      expect(shown, `页签 ${pane} 没有渲染`).toBeTruthy();
+      expect(shown!.hidden, `页签 ${pane} 没有显示`).toBe(false);
+      const titles = Array.from(shown!.querySelectorAll("h3.settings-pane-title")).map((h) =>
+        h.textContent?.trim(),
+      );
+      const nav = screen.getByTestId(`settings-nav-${pane}`);
+      expect(nav.getAttribute("aria-selected"), `页签 ${pane} 的导航项没有选中`).toBe("true");
+      expect(titles, `页签 ${pane} 的页标题`).toEqual([nav.textContent?.trim()]);
+      unmount();
+    }
   });
 });

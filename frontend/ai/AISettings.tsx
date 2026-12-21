@@ -1,16 +1,30 @@
 // AISettings（Task 13）：BYOK provider CRUD（name/kind/baseURL/model + apiKey
 // 存 vault secrets 密封面）、「测试连接」（非流式一发）、脱敏配置（主机名开关
 // + 自定义规则）、诊断自动触发开关与 token 上限。
+// * 设置页版式（2026-12-21 用户需求「每个页签合理分组」）：embedded 形态走
+//   设置页统一版式——模型服务 / 对话 / 执行 / 脱敏 四个 SettingsGroup，
+//   组件与按钮档位见 ui/SettingsGroup.tsx；键值、校验、testid 均不变。
 // * apiKey 纪律：表单只在「新建/换 key」时出现明文输入框；编辑既有 provider
 //   留空 = 保留现值（secrets 不动）；删除 provider 连带删 secrets（防孤儿密文）；
 // * 自定义规则保存前 try new RegExp 预检（非法值显式报错不落库）；
 // * 设置读写走 vault settings（明文 JSON）——与 SecuritySettings 同一对话框形态。
-import { useEffect, useState, type FormEvent } from "react";
+import { Fragment, useEffect, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { vaultApi } from "../vault/api";
 import { Switch } from "../ui/Switch";
 import { DialogClose } from "../ui/DialogClose";
 import { FormDialog } from "../ui/FormDialog";
+import {
+  SettingsEmpty,
+  SettingsGroup,
+  SettingsItem,
+  SettingsPill,
+  SettingsRow,
+  SettingsSub,
+  SettingsTag,
+  StatusText,
+  Unit,
+} from "../ui/SettingsGroup";
 import { useEscClose } from "../ui/useEscClose";
 import { createProvider, type ProviderMeta } from "./provider";
 import type { RedactRule } from "./redact";
@@ -337,167 +351,16 @@ export function AISettings({ open, onClose, embedded = false }: AISettingsProps)
 
   const body = (
     <>
-
-        {/* --- 对话与执行（原键名 general「通用」与左侧导航分区撞名，2026-11-27 用户反馈后改名）--- */}
-        <section aria-label={t("ai.settings.behavior")} data-testid="ai-general-section">
-          <h3>{t("ai.settings.behavior")}</h3>
-          <label className="settings-row">
-            <span className="settings-label">{t("ai.settings.autoDiagnose")}</span>
-            <InfoHint text={t("ai.settings.autoDiagnoseHint")} />
-            <Switch
-              testid="ai-enabled"
-              checked={enabled}
-              onChange={(e) => {
-                const v = e.currentTarget.checked;
-                setEnabled(v);
-                void saveAiEnabled(v).catch((err) => setFormError(String(err)));
-              }}
-            />
-          </label>
-          <label className="settings-row">
-            <span className="settings-label">{t("ai.settings.summaryEnabled")}</span>
-            <InfoHint text={t("ai.settings.summaryEnabledHint")} />
-            <Switch
-              testid="ai-summary-enabled"
-              checked={summaryEnabled}
-              onChange={(e) => {
-                const v = e.currentTarget.checked;
-                setSummaryEnabled(v);
-                void saveAiSummaryEnabled(v).catch((err) => setFormError(String(err)));
-              }}
-            />
-          </label>
-          <label className="settings-row">
-            <span className="settings-label">{t("ai.settings.compaction")}</span>
-            <InfoHint text={t("ai.settings.compactionHint")} />
-            <Switch
-              testid="ai-compaction-enabled"
-              checked={compactionEnabled}
-              onChange={(e) => {
-                const v = e.currentTarget.checked;
-                setCompactionEnabled(v);
-                void saveAiCompactionEnabled(v).catch((err) => setFormError(String(err)));
-              }}
-            />
-          </label>
-          <label className="settings-row">
-            <span className="settings-label">{t("ai.settings.maxTokens")}</span>
-            <input
-              type="number"
-              min={16}
-              max={MAX_TOKENS_LIMIT}
-              data-testid="ai-max-tokens"
-              value={maxTokens}
-              onChange={(e) => {
-                const n = Math.min(MAX_TOKENS_LIMIT, Math.max(16, Number(e.currentTarget.value) || DEFAULT_MAX_TOKENS));
-                setMaxTokens(n);
-                void saveAiMaxTokens(n).catch((err) => setFormError(String(err)));
-              }}
-            />
-          </label>
-          {/* 新对话默认执行模式（2026-11-07 用户反馈：与面板下拉同款两档——
-              逐条确认（默认）/ 自动执行；「规划」档已从 UI 移除。原生 select
-              与设置页其余下拉一致（守卫只禁裸 checkbox）。行容器用 div 而非
-              label：套在 label 里会误触发点击关联。 */}
-          <div className="settings-row">
-            <span className="settings-label">{t("ai.settings.defaultExecMode")}</span>
-            <InfoHint text={t("ai.settings.defaultExecModeHint")} />
-            <select
-              data-testid="ai-default-exec-mode"
-              aria-label={t("ai.settings.defaultExecMode")}
-              value={defaultMode}
-              onChange={(e) => {
-                const v = normalizeAiExecMode(e.currentTarget.value);
-                setDefaultMode(v);
-                writeDefaultAiExecMode(v);
-              }}
-            >
-              <option value="manual">{t("ai.mode.confirm")}</option>
-              <option value="auto">{t("ai.mode.auto")}</option>
-            </select>
-          </div>
-          {/* AI 只读探查总开关（2026-11-04 修补 B3）：关掉后「读文件 / 列
-              目录」两个内建工具**不进 AI 工具目录**（模型看不到它们），其余
-              工具（读输出尾 / 执行类 / 外部 MCP）不受影响。本机偏好。 */}
-          {/* 执行护栏（2026-11-04 第三步）：三个数值都是「本机执行面」的
-              上限，落 vault settings（跟着同步走——护栏是安全上限，不是
-              个性偏好；跨设备一致更安全）。写入侧范围校验在 Rust。 */}
-          <label className="settings-row">
-            <span className="settings-label">{t("ai.settings.execTimeout")}</span>
-            <InfoHint text={t("ai.settings.execTimeoutHint")} />
-            <input
-              type="number"
-              min={5}
-              max={300}
-              data-testid="ai-exec-timeout"
-              value={execTimeoutSecs}
-              onChange={(e) => {
-                const n = Math.min(300, Math.max(5, Number(e.currentTarget.value) || DEFAULT_EXEC_TIMEOUT_SECS));
-                setExecTimeoutSecs(n);
-                void vaultApi.settings
-                  .set("ai.exec.timeout_secs", n)
-                  .catch((err) => setFormError(String(err)));
-              }}
-            />
-          </label>
-          <label className="settings-row">
-            <span className="settings-label">{t("ai.settings.autoMaxSteps")}</span>
-            <InfoHint text={t("ai.settings.autoMaxStepsHint")} />
-            <input
-              type="number"
-              min={1}
-              max={100}
-              data-testid="ai-auto-max-steps"
-              value={autoMaxSteps}
-              onChange={(e) => {
-                const n = Math.min(100, Math.max(1, Number(e.currentTarget.value) || DEFAULT_AUTO_MAX_STEPS));
-                setAutoMaxSteps(n);
-                void vaultApi.settings
-                  .set("ai.auto.max_steps", n)
-                  .catch((err) => setFormError(String(err)));
-              }}
-            />
-          </label>
-          <label className="settings-row">
-            <span className="settings-label">{t("ai.settings.autoMaxDuration")}</span>
-            <InfoHint text={t("ai.settings.autoMaxDurationHint")} />
-            <input
-              type="number"
-              min={30}
-              max={3600}
-              data-testid="ai-auto-max-duration"
-              value={autoMaxDurationSecs}
-              onChange={(e) => {
-                const n = Math.min(3600, Math.max(30, Number(e.currentTarget.value) || DEFAULT_AUTO_MAX_DURATION_SECS));
-                setAutoMaxDurationSecs(n);
-                void vaultApi.settings
-                  .set("ai.auto.max_duration_secs", n)
-                  .catch((err) => setFormError(String(err)));
-              }}
-            />
-          </label>
-          <label className="settings-row">
-            <span className="settings-label">{t("ai.settings.readProbe")}</span>
-            <InfoHint text={t("ai.settings.readProbeHint")} />
-            <Switch
-              testid="ai-read-probe"
-              checked={readProbe}
-              onChange={(e) => {
-                const v = e.currentTarget.checked;
-                setReadProbe(v);
-                writeAiReadProbeEnabled(v);
-              }}
-            />
-          </label>
-        </section>
-
-        {/* --- Provider 列表 --- */}
-        <section aria-label={t("ai.settings.providers")} data-testid="ai-providers-section">
-          <h3 className="ai-providers-head">
-            <span>{t("ai.settings.providers")}</span>
-            <InfoHint text={t("ai.settings.byokHint")} />
+        {/* --- 模型服务（2026-12-21 设置页统一版式）：组 = 小标题 + 卡片，
+            添加入口挪到小标题右侧；列表一行一条（SettingsItem），操作不换行。
+            原「对话与执行」之前的次序让位：模型服务是本页主数据，提到最前。 --- */}
+        <SettingsGroup
+          title={t("ai.settings.providers")}
+          hint={t("ai.settings.byokHint")}
+          testid="ai-providers-section"
+          actions={
             <button
-              className="btn-accent btn-compact"
+              className="btn btn-tonal"
               data-testid="ai-add-provider"
               onClick={() => {
                 setDraft(emptyDraft());
@@ -506,106 +369,121 @@ export function AISettings({ open, onClose, embedded = false }: AISettingsProps)
             >
               {t("ai.settings.addProvider")}
             </button>
-          </h3>
+          }
+        >
           {providers.length === 0 && (
-            <p className="settings-hint" data-testid="ai-providers-empty">
-              {t("ai.settings.noProviders")}
-            </p>
+            <SettingsEmpty>
+              <span data-testid="ai-providers-empty">{t("ai.settings.noProviders")}</span>
+            </SettingsEmpty>
           )}
-          <ul className="ai-provider-list">
-            {providers.map((p, idx) => (
-              <li
-                key={p.id}
-                className="ai-provider-row"
-                data-testid={`ai-provider-${p.id}`}
-                data-disabled={p.enabled === false ? "true" : undefined}
-              >
-                <Switch
-                  testid={`ai-provider-enabled-${p.id}`}
-                  checked={p.enabled !== false}
-                  label={t("ai.settings.providerToggleLabel", { name: p.name })}
-                  onChange={(e) => void toggleProvider(p.id, e.currentTarget.checked)}
+          {providers.map((p, idx) => {
+            const kindLabel =
+              p.kind === "anthropic"
+                ? t("ai.settings.kindAnthropic")
+                : p.kind === "mock"
+                  ? t("ai.settings.kindMock")
+                  : t("ai.settings.kindOpenaiShort");
+            return (
+              <Fragment key={p.id}>
+                <SettingsItem
+                  testid={`ai-provider-${p.id}`}
+                  dimmed={p.enabled === false}
+                  leading={
+                    <Switch
+                      testid={`ai-provider-enabled-${p.id}`}
+                      checked={p.enabled !== false}
+                      label={t("ai.settings.providerToggleLabel", { name: p.name })}
+                      onChange={(e) => void toggleProvider(p.id, e.currentTarget.checked)}
+                    />
+                  }
+                  name={
+                    <>
+                      {p.name}
+                      {idx === 0 && <SettingsPill>{t("ai.settings.defaultBadge")}</SettingsPill>}
+                      {p.kind === "mock" && (
+                        <SettingsTag>
+                          <span data-testid={`ai-mock-badge-${p.id}`}>{t("ai.settings.mockBadge")}</span>
+                        </SettingsTag>
+                      )}
+                      {p.enabled === false && (
+                        <SettingsTag>
+                          <span data-testid={`ai-disabled-badge-${p.id}`}>{t("ai.settings.disabledBadge")}</span>
+                        </SettingsTag>
+                      )}
+                    </>
+                  }
+                  meta={`${kindLabel} · ${p.model}${
+                    p.maxTokens != null ? ` · ${t("ai.settings.maxTokens")}: ${p.maxTokens}` : ""
+                  }`}
+                  actions={
+                    <>
+                      {idx !== 0 && (
+                        <button
+                          className="btn btn-ghost btn-sm"
+                          data-testid={`ai-provider-default-${p.id}`}
+                          onClick={() => void moveDefault(p.id)}
+                        >
+                          {t("ai.settings.setDefault")}
+                        </button>
+                      )}
+                      <button
+                        className="btn btn-ghost btn-sm"
+                        data-testid={`ai-provider-test-${p.id}`}
+                        disabled={testing !== null}
+                        onClick={() => void testConnection(p)}
+                      >
+                        {testing === p.id ? t("ai.settings.testing") : t("ai.settings.test")}
+                      </button>
+                      <button
+                        className="btn btn-ghost btn-sm"
+                        data-testid={`ai-provider-edit-${p.id}`}
+                        onClick={() => {
+                          setFormError(null);
+                          setDraft({
+                            id: p.id,
+                            name: p.name,
+                            kind: p.kind,
+                            baseURL: p.baseURL,
+                            model: p.model,
+                            apiKey: "",
+                            maxTokens: p.maxTokens != null ? String(p.maxTokens) : "",
+                            supportsImages: p.supportsImages === true,
+                            contextWindow: p.contextWindow != null ? String(p.contextWindow) : "",
+                          });
+                        }}
+                      >
+                        {t("common.edit")}
+                      </button>
+                      <button
+                        className="btn btn-ghost btn-sm danger"
+                        data-testid={`ai-provider-delete-${p.id}`}
+                        onClick={() => void removeProvider(p.id)}
+                      >
+                        {t("common.delete")}
+                      </button>
+                    </>
+                  }
                 />
-                <span className="ai-provider-name">
-                  {idx === 0 && <span className="ai-default-badge">{t("ai.settings.defaultBadge")}</span>}
-                  {p.kind === "mock" && (
-                    <span className="ai-mock-badge" data-testid={`ai-mock-badge-${p.id}`}>
-                      {t("ai.settings.mockBadge")}
-                    </span>
-                  )}
-                  {p.enabled === false && (
-                    <span className="ai-disabled-badge" data-testid={`ai-disabled-badge-${p.id}`}>
-                      {t("ai.settings.disabledBadge")}
-                    </span>
-                  )}
-                  {p.name}
-                </span>
-                <span className="ai-provider-meta">
-                  {p.kind === "anthropic" ? t("ai.settings.kindAnthropic") : p.kind === "mock" ? t("ai.settings.kindMock") : t("ai.settings.kindOpenai")} · {p.model}
-                  {p.maxTokens != null && ` · ${t("ai.settings.maxTokens")}: ${p.maxTokens}`}
-                </span>
-                <span className="ai-provider-actions">
-                  {idx !== 0 && (
-                    <button data-testid={`ai-provider-default-${p.id}`} onClick={() => void moveDefault(p.id)}>
-                      {t("ai.settings.setDefault")}
-                    </button>
-                  )}
-                  <button
-                    data-testid={`ai-provider-test-${p.id}`}
-                    disabled={testing !== null}
-                    onClick={() => void testConnection(p)}
-                  >
-                    {testing === p.id ? t("ai.settings.testing") : t("ai.settings.test")}
-                  </button>
-                  <button
-                    data-testid={`ai-provider-edit-${p.id}`}
-                    onClick={() => {
-                      setFormError(null);
-                      setDraft({
-                        id: p.id,
-                        name: p.name,
-                        kind: p.kind,
-                        baseURL: p.baseURL,
-                        model: p.model,
-                        apiKey: "",
-                        maxTokens: p.maxTokens != null ? String(p.maxTokens) : "",
-                        supportsImages: p.supportsImages === true,
-                        contextWindow: p.contextWindow != null ? String(p.contextWindow) : "",
-                      });
-                    }}
-                  >
-                    {t("common.edit")}
-                  </button>
-                  <button
-                    className="danger"
-                    data-testid={`ai-provider-delete-${p.id}`}
-                    onClick={() => void removeProvider(p.id)}
-                  >
-                    {t("common.delete")}
-                  </button>
-                </span>
+                {/* 测试结果隶属条目下方（SettingsSub）：成功/失败由状态点着色 */}
                 {testResult?.id === p.id && (
-                  <p
-                    className={`settings-hint ${testResult.ok ? "ai-test-ok" : "form-error"}`}
-                    data-testid={`ai-test-result-${p.id}`}
-                  >
-                    {testResult.ok ? "✓ " : "✗ "}
-                    {testResult.msg}
-                  </p>
+                  <SettingsSub testid={`ai-test-result-${p.id}`}>
+                    <StatusText tone={testResult.ok ? "ok" : "danger"}>{testResult.msg}</StatusText>
+                  </SettingsSub>
                 )}
-              </li>
-            ))}
-          </ul>
-          {/* Provider 添加/编辑弹框（2026-10-30 用户需求：所有添加操作改弹框，不再就地展开） */}
-          <FormDialog
-            open={draft !== null}
-            title={t("ai.settings.formTitle")}
-            onClose={() => {
-              setDraft(null);
-              setFormError(null);
-            }}
-            testid="ai-provider-dialog"
-          >
+              </Fragment>
+            );
+          })}
+        </SettingsGroup>
+        {/* Provider 添加/编辑弹框（2026-10-30 用户需求：所有添加操作改弹框，不再就地展开） */}
+        <FormDialog
+          open={draft !== null}
+          title={t("ai.settings.formTitle")}
+          onClose={() => {
+            setDraft(null);
+            setFormError(null);
+          }}
+          testid="ai-provider-dialog"
+        >
             {draft && (
               <form className="wizard-step" onSubmit={(e) => void saveDraft(e)} noValidate data-testid="ai-provider-form">
                 <label>
@@ -747,33 +625,189 @@ export function AISettings({ open, onClose, embedded = false }: AISettingsProps)
               </form>
             )}
           </FormDialog>
-        </section>
 
-        {/* --- 脱敏 --- */}
-        <section aria-label={t("ai.settings.redaction")} data-testid="ai-redaction-section">
-          <h3>{t("ai.settings.redaction")}</h3>
-          <label className="settings-row">
-            <span className="settings-label">{t("ai.settings.redactHostname")}</span>
-            <InfoHint text={t("ai.settings.redactionHint")} />
+        {/* --- 对话 / 执行（2026-12-21 设置页统一版式）：原「对话与执行」一组
+            拆成两组，各自小标题 + 卡片；外层保留 ai-general-section 作为稳定
+            定位点。开关行 div 包行（同设置页 2026-10-16 口径：label 包行命中面
+            过大），可访问名经 Switch label 补回。 --- */}
+        <div data-testid="ai-general-section">
+          <SettingsGroup title={t("ai.settings.groupChat")} testid="ai-group-chat">
+            <SettingsRow label={t("ai.settings.autoDiagnose")} hint={t("ai.settings.autoDiagnoseHint")}>
+              <Switch
+                testid="ai-enabled"
+                label={t("ai.settings.autoDiagnose")}
+                checked={enabled}
+                onChange={(e) => {
+                  const v = e.currentTarget.checked;
+                  setEnabled(v);
+                  void saveAiEnabled(v).catch((err) => setFormError(String(err)));
+                }}
+              />
+            </SettingsRow>
+            <SettingsRow label={t("ai.settings.summaryEnabled")} hint={t("ai.settings.summaryEnabledHint")}>
+              <Switch
+                testid="ai-summary-enabled"
+                label={t("ai.settings.summaryEnabled")}
+                checked={summaryEnabled}
+                onChange={(e) => {
+                  const v = e.currentTarget.checked;
+                  setSummaryEnabled(v);
+                  void saveAiSummaryEnabled(v).catch((err) => setFormError(String(err)));
+                }}
+              />
+            </SettingsRow>
+            <SettingsRow label={t("ai.settings.compaction")} hint={t("ai.settings.compactionHint")}>
+              <Switch
+                testid="ai-compaction-enabled"
+                label={t("ai.settings.compaction")}
+                checked={compactionEnabled}
+                onChange={(e) => {
+                  const v = e.currentTarget.checked;
+                  setCompactionEnabled(v);
+                  void saveAiCompactionEnabled(v).catch((err) => setFormError(String(err)));
+                }}
+              />
+            </SettingsRow>
+            <SettingsRow label={t("ai.settings.maxTokens")}>
+              <input
+                type="number"
+                min={16}
+                max={MAX_TOKENS_LIMIT}
+                data-testid="ai-max-tokens"
+                value={maxTokens}
+                onChange={(e) => {
+                  const n = Math.min(MAX_TOKENS_LIMIT, Math.max(16, Number(e.currentTarget.value) || DEFAULT_MAX_TOKENS));
+                  setMaxTokens(n);
+                  void saveAiMaxTokens(n).catch((err) => setFormError(String(err)));
+                }}
+              />
+              <Unit>{t("ai.settings.tokensUnit")}</Unit>
+            </SettingsRow>
+          </SettingsGroup>
+          <SettingsGroup title={t("ai.settings.groupExec")} testid="ai-group-exec">
+            {/* 新对话默认执行模式（2026-11-07 用户反馈：与面板下拉同款两档——
+                逐条确认（默认）/ 自动执行；「规划」档已从 UI 移除。原生 select
+                与设置页其余下拉一致（守卫只禁裸 checkbox）。 */}
+            <SettingsRow label={t("ai.settings.defaultExecMode")} hint={t("ai.settings.defaultExecModeHint")}>
+              <select
+                data-testid="ai-default-exec-mode"
+                aria-label={t("ai.settings.defaultExecMode")}
+                value={defaultMode}
+                onChange={(e) => {
+                  const v = normalizeAiExecMode(e.currentTarget.value);
+                  setDefaultMode(v);
+                  writeDefaultAiExecMode(v);
+                }}
+              >
+                <option value="manual">{t("ai.mode.confirm")}</option>
+                <option value="auto">{t("ai.mode.auto")}</option>
+              </select>
+            </SettingsRow>
+            {/* 执行护栏（2026-11-04 第三步）：三个数值都是「本机执行面」的
+                上限，落 vault settings（跟着同步走——护栏是安全上限，不是
+                个性偏好；跨设备一致更安全）。写入侧范围校验在 Rust。 */}
+            <SettingsRow label={t("ai.settings.execTimeout")} hint={t("ai.settings.execTimeoutHint")}>
+              <input
+                type="number"
+                min={5}
+                max={300}
+                data-testid="ai-exec-timeout"
+                value={execTimeoutSecs}
+                onChange={(e) => {
+                  const n = Math.min(300, Math.max(5, Number(e.currentTarget.value) || DEFAULT_EXEC_TIMEOUT_SECS));
+                  setExecTimeoutSecs(n);
+                  void vaultApi.settings
+                    .set("ai.exec.timeout_secs", n)
+                    .catch((err) => setFormError(String(err)));
+                }}
+              />
+              <Unit>{t("ai.settings.unitSeconds")}</Unit>
+            </SettingsRow>
+            <SettingsRow label={t("ai.settings.autoMaxSteps")} hint={t("ai.settings.autoMaxStepsHint")}>
+              <input
+                type="number"
+                min={1}
+                max={100}
+                data-testid="ai-auto-max-steps"
+                value={autoMaxSteps}
+                onChange={(e) => {
+                  const n = Math.min(100, Math.max(1, Number(e.currentTarget.value) || DEFAULT_AUTO_MAX_STEPS));
+                  setAutoMaxSteps(n);
+                  void vaultApi.settings
+                    .set("ai.auto.max_steps", n)
+                    .catch((err) => setFormError(String(err)));
+                }}
+              />
+            </SettingsRow>
+            <SettingsRow label={t("ai.settings.autoMaxDuration")} hint={t("ai.settings.autoMaxDurationHint")}>
+              <input
+                type="number"
+                min={30}
+                max={3600}
+                data-testid="ai-auto-max-duration"
+                value={autoMaxDurationSecs}
+                onChange={(e) => {
+                  const n = Math.min(3600, Math.max(30, Number(e.currentTarget.value) || DEFAULT_AUTO_MAX_DURATION_SECS));
+                  setAutoMaxDurationSecs(n);
+                  void vaultApi.settings
+                    .set("ai.auto.max_duration_secs", n)
+                    .catch((err) => setFormError(String(err)));
+                }}
+              />
+              <Unit>{t("ai.settings.unitSeconds")}</Unit>
+            </SettingsRow>
+            {/* AI 只读探查总开关（2026-11-04 修补 B3）：关掉后「读文件 / 列
+                目录」两个内建工具**不进 AI 工具目录**（模型看不到它们），其余
+                工具（读输出尾 / 执行类 / 外部 MCP）不受影响。本机偏好。 */}
+            <SettingsRow label={t("ai.settings.readProbe")} hint={t("ai.settings.readProbeHint")}>
+              <Switch
+                testid="ai-read-probe"
+                label={t("ai.settings.readProbe")}
+                checked={readProbe}
+                onChange={(e) => {
+                  const v = e.currentTarget.checked;
+                  setReadProbe(v);
+                  writeAiReadProbeEnabled(v);
+                }}
+              />
+            </SettingsRow>
+          </SettingsGroup>
+        </div>
+
+        {/* --- 脱敏（2026-12-21 统一版式）：整组说明挪到小标题 ⓘ；规则一行一条
+            （SettingsItem），追加行 = 两个撑满输入框 + 添加钮 --- */}
+        <SettingsGroup
+          title={t("ai.settings.redaction")}
+          hint={t("ai.settings.redactionHint")}
+          testid="ai-redaction-section"
+        >
+          <SettingsRow label={t("ai.settings.redactHostname")}>
             <Switch
               testid="ai-redact-hostname"
+              label={t("ai.settings.redactHostname")}
               checked={redaction.hostname}
               onChange={(e) => void toggleHostname(e.currentTarget.checked)}
             />
-          </label>
-          <ul className="ai-rule-list">
-            {redaction.custom.map((r, i) => (
-              <li key={`${r.name}-${i}`} className="ai-rule-row" data-testid={`ai-rule-${i}`}>
-                <code>{r.name}</code>
-                <code className="ai-rule-pattern">{r.pattern}</code>
-                <button data-testid={`ai-rule-delete-${i}`} onClick={() => void removeCustomRule(i)}>
+          </SettingsRow>
+          {redaction.custom.map((r, i) => (
+            <SettingsItem
+              key={`${r.name}-${i}`}
+              testid={`ai-rule-${i}`}
+              name={<code>{r.name}</code>}
+              meta={<code>{r.pattern}</code>}
+              actions={
+                <button
+                  className="btn btn-ghost btn-sm danger"
+                  data-testid={`ai-rule-delete-${i}`}
+                  onClick={() => void removeCustomRule(i)}
+                >
                   {t("common.delete")}
                 </button>
-              </li>
-            ))}
-          </ul>
+              }
+            />
+          ))}
           <CustomRuleForm onAdd={(name, pattern) => void addCustomRule(name, pattern)} />
-        </section>
+        </SettingsGroup>
 
         {formError && !draft && (
           <p className="form-error" data-testid="ai-settings-error">
@@ -801,26 +835,30 @@ export function AISettings({ open, onClose, embedded = false }: AISettingsProps)
   );
 }
 
-/** 自定义规则追加行（name + pattern；保存前预检在 addCustomRule）。 */
+/** 自定义规则追加行（name + pattern；保存前预检在 addCustomRule）。
+ *  2026-12-21 统一版式：两个输入框并排撑满（ctl-grow），添加钮右靠。 */
 function CustomRuleForm({ onAdd }: { onAdd: (name: string, pattern: string) => void }) {
   const { t } = useTranslation();
   const [name, setName] = useState("");
   const [pattern, setPattern] = useState("");
   return (
-    <div className="ai-rule-add">
-      <input
-        data-testid="ai-rule-name"
-        value={name}
-        placeholder={t("ai.settings.ruleName")}
-        onChange={(e) => setName(e.currentTarget.value)}
-      />
-      <input
-        data-testid="ai-rule-pattern"
-        value={pattern}
-        placeholder={t("ai.settings.rulePattern")}
-        onChange={(e) => setPattern(e.currentTarget.value)}
-      />
+    <div className="settings-row">
+      <span className="ctl-grow">
+        <input
+          data-testid="ai-rule-name"
+          value={name}
+          placeholder={t("ai.settings.ruleName")}
+          onChange={(e) => setName(e.currentTarget.value)}
+        />
+        <input
+          data-testid="ai-rule-pattern"
+          value={pattern}
+          placeholder={t("ai.settings.rulePattern")}
+          onChange={(e) => setPattern(e.currentTarget.value)}
+        />
+      </span>
       <button
+        className="btn"
         data-testid="ai-rule-add"
         onClick={() => {
           onAdd(name, pattern);

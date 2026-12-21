@@ -21,6 +21,7 @@ import { createWebdavTransport, type WebdavConfig } from "./webdav";
 import { PassphraseDialog } from "./PassphraseDialog";
 import type { SyncTransport } from "./transport";
 import { InfoHint } from "../ui/InfoHint";
+import { SettingsGroup, SettingsRow, SettingsSub, SettingsFoot, SettingsTag } from "../ui/SettingsGroup";
 
 export type SyncChannelKind = "webdav" | "git" | "localdir";
 
@@ -297,169 +298,255 @@ export function SyncSettings({ onOpenSync, active = true }: SyncSettingsProps) {
 
   return (
     <section aria-label={t("sync.sectionTitle")} data-testid="sync-section">
-      <h3>{t("settings.sectionSync")}</h3>
-      <div className="settings-row" role="radiogroup" aria-label={t("sync.channel")}>
-        <span className="settings-label">{t("sync.channel")}</span>
-        <InfoHint text={t("sync.channelHint")} />
-        {(["webdav", "git", "localdir"] as const).map((kind) => (
-          <label key={kind}>
-            <input
-              type="radio"
-              name="sync-channel"
-              data-testid={`sync-channel-${kind}`}
-              checked={cfg.kind === kind}
-              onChange={() => patch({ kind })}
-            />
-            {t(`sync.channel${kind[0]!.toUpperCase()}${kind.slice(1)}`)}
-          </label>
-        ))}
-      </div>
+      {/* 2026-12-21 设置页统一版式：「同步通道」「信封口令」两组——组动作
+          （立即同步）在小标题右侧，表单按钮（测试连接/保存配置）在卡片底部，
+          提示/结果行收进卡片（SettingsSub），不再是卡片外的散行。 */}
+      <h3 className="settings-pane-title">{t("settings.sectionSync")}</h3>
 
-      <form className="sync-form" onSubmit={(e) => void save(e)} noValidate>
+      <SettingsGroup
+        title={t("sync.channel")}
+        testid="sync-group-channel"
+        form={{ onSubmit: (e) => void save(e) }}
+        actions={
+          <button
+            type="button"
+            className="btn btn-tonal"
+            data-testid="sync-now"
+            disabled={!canSyncNow}
+            onClick={onOpenSync}
+          >
+            {t("sync.now")}
+          </button>
+        }
+      >
+        {/* 首行：通道三选一（现有控件/键/行为不变；ⓘ 解释整组通道） */}
+        <div className="settings-row form-row" role="radiogroup" aria-label={t("sync.channel")}>
+          <span className="settings-label">
+            <span>{t("sync.channel")}</span>
+            <InfoHint text={t("sync.channelHint")} />
+          </span>
+          <span className="ctl-grow">
+            {(["webdav", "git", "localdir"] as const).map((kind) => (
+              <label key={kind}>
+                <input
+                  type="radio"
+                  name="sync-channel"
+                  data-testid={`sync-channel-${kind}`}
+                  checked={cfg.kind === kind}
+                  onChange={() => patch({ kind })}
+                />
+                {t(`sync.channel${kind[0]!.toUpperCase()}${kind.slice(1)}`)}
+              </label>
+            ))}
+          </span>
+        </div>
+
         {cfg.kind === "webdav" && (
           <>
-            <label className="settings-row">
-              <span className="settings-label">{t("sync.webdav.server")}</span>
-              <InfoHint text={t("sync.webdav.hint")} />
-              <input
-                data-testid="sync-webdav-server"
-                type="text"
-                placeholder={t("sync.webdav.serverPlaceholder")}
-                value={cfg.webdav.server}
-                onChange={(e) => patch({ webdav: { ...cfg.webdav, server: e.currentTarget.value } })}
-              />
+            <label className="settings-row form-row">
+              <span className="settings-label">
+                <span>{t("sync.webdav.server")}</span>
+                <InfoHint text={t("sync.webdav.hint")} />
+              </span>
+              <span className="ctl-grow">
+                <input
+                  data-testid="sync-webdav-server"
+                  type="text"
+                  placeholder={t("sync.webdav.serverPlaceholder")}
+                  value={cfg.webdav.server}
+                  onChange={(e) => patch({ webdav: { ...cfg.webdav, server: e.currentTarget.value } })}
+                />
+              </span>
             </label>
-            <label className="settings-row">
-              <span className="settings-label">{t("sync.webdav.remotePath")}</span>
-              <input
-                data-testid="sync-webdav-remotepath"
-                type="text"
-                placeholder={t("sync.webdav.remotePathPlaceholder")}
-                value={cfg.webdav.remotePath}
-                onChange={(e) => patch({ webdav: { ...cfg.webdav, remotePath: e.currentTarget.value } })}
-              />
+            <label className="settings-row form-row">
+              <span className="settings-label">
+                <span>{t("sync.webdav.remotePath")}</span>
+              </span>
+              <span className="ctl-grow">
+                <input
+                  data-testid="sync-webdav-remotepath"
+                  type="text"
+                  placeholder={t("sync.webdav.remotePathPlaceholder")}
+                  value={cfg.webdav.remotePath}
+                  onChange={(e) => patch({ webdav: { ...cfg.webdav, remotePath: e.currentTarget.value } })}
+                />
+              </span>
             </label>
-            <label className="settings-row">
-              <span className="settings-label">{t("sync.webdav.username")}</span>
-              <input
-                data-testid="sync-webdav-username"
-                type="text"
-                autoComplete="off"
-                value={cfg.webdav.username}
-                onChange={(e) => patch({ webdav: { ...cfg.webdav, username: e.currentTarget.value } })}
-              />
+            <label className="settings-row form-row">
+              <span className="settings-label">
+                <span>{t("sync.webdav.username")}</span>
+              </span>
+              <span className="ctl-grow">
+                <input
+                  data-testid="sync-webdav-username"
+                  type="text"
+                  autoComplete="off"
+                  value={cfg.webdav.username}
+                  onChange={(e) => patch({ webdav: { ...cfg.webdav, username: e.currentTarget.value } })}
+                />
+              </span>
             </label>
-            <label className="settings-row">
-              <span className="settings-label">{t("sync.webdav.password")}</span>
-              <input
-                data-testid="sync-webdav-password"
-                type="password"
-                autoComplete="new-password"
-                value={cfg.webdav.password}
-                onChange={(e) => patch({ webdav: { ...cfg.webdav, password: e.currentTarget.value } })}
-              />
+            <label className="settings-row form-row">
+              <span className="settings-label">
+                <span>{t("sync.webdav.password")}</span>
+              </span>
+              <span className="ctl-grow">
+                <input
+                  data-testid="sync-webdav-password"
+                  type="password"
+                  autoComplete="new-password"
+                  value={cfg.webdav.password}
+                  onChange={(e) => patch({ webdav: { ...cfg.webdav, password: e.currentTarget.value } })}
+                />
+              </span>
             </label>
           </>
         )}
 
         {cfg.kind === "git" && (
           <>
-            <label className="settings-row">
-              <span className="settings-label">{t("sync.git.repoUrl")}</span>
-              <InfoHint text={t("sync.git.hint")} />
-              <input
-                data-testid="sync-git-repourl"
-                type="text"
-                value={cfg.git.repoUrl}
-                onChange={(e) => patch({ git: { ...cfg.git, repoUrl: e.currentTarget.value } })}
-              />
+            <label className="settings-row form-row">
+              <span className="settings-label">
+                <span>{t("sync.git.repoUrl")}</span>
+                <InfoHint text={t("sync.git.hint")} />
+              </span>
+              <span className="ctl-grow">
+                <input
+                  data-testid="sync-git-repourl"
+                  type="text"
+                  value={cfg.git.repoUrl}
+                  onChange={(e) => patch({ git: { ...cfg.git, repoUrl: e.currentTarget.value } })}
+                />
+              </span>
             </label>
-            <label className="settings-row">
-              <span className="settings-label">{t("sync.git.branch")}</span>
-              <input
-                data-testid="sync-git-branch"
-                type="text"
-                value={cfg.git.branch}
-                onChange={(e) => patch({ git: { ...cfg.git, branch: e.currentTarget.value } })}
-              />
+            <label className="settings-row form-row">
+              <span className="settings-label">
+                <span>{t("sync.git.branch")}</span>
+              </span>
+              <span className="ctl-grow">
+                <input
+                  data-testid="sync-git-branch"
+                  type="text"
+                  value={cfg.git.branch}
+                  onChange={(e) => patch({ git: { ...cfg.git, branch: e.currentTarget.value } })}
+                />
+              </span>
             </label>
-            <label className="settings-row">
-              <span className="settings-label">{t("sync.git.token")}</span>
-              <InfoHint text={t("sync.git.tokenHint")} />
-              <input
-                data-testid="sync-git-token"
-                type="password"
-                autoComplete="off"
-                value={cfg.git.token}
-                onChange={(e) => patch({ git: { ...cfg.git, token: e.currentTarget.value } })}
-              />
+            <label className="settings-row form-row">
+              <span className="settings-label">
+                <span>{t("sync.git.token")}</span>
+                <InfoHint text={t("sync.git.tokenHint")} />
+              </span>
+              <span className="ctl-grow">
+                <input
+                  data-testid="sync-git-token"
+                  type="password"
+                  autoComplete="off"
+                  value={cfg.git.token}
+                  onChange={(e) => patch({ git: { ...cfg.git, token: e.currentTarget.value } })}
+                />
+              </span>
             </label>
           </>
         )}
 
         {cfg.kind === "localdir" && (
-          <>
-            <div className="settings-row">
-              <span className="settings-label">{t("sync.localdir.dir")}</span>
+          <div className="settings-row form-row">
+            <span className="settings-label">
+              <span>{t("sync.localdir.dir")}</span>
               <InfoHint text={t("sync.localdir.hint")} />
+            </span>
+            <span className="ctl-grow">
               <span data-testid="sync-localdir-dir">{cfg.localdir.dir}</span>
-              <button type="button" data-testid="sync-localdir-choose" onClick={() => void chooseDir()}>
+              <button
+                type="button"
+                className="btn"
+                data-testid="sync-localdir-choose"
+                onClick={() => void chooseDir()}
+              >
                 {t("sync.localdir.choose")}
               </button>
-            </div>
-          </>
+            </span>
+          </div>
+        )}
+
+        {/* 保存/测试的结果、校验错误与两条提示都隶属这张卡片（SettingsSub，
+            不再是卡片外的散行） */}
+        {formError !== null && (
+          <SettingsSub testid="sync-form-error">
+            <span className="form-error">{renderError(formError)}</span>
+          </SettingsSub>
+        )}
+        {testResult !== null && (
+          <SettingsSub testid="sync-test-result">
+            <span className={testResult === "ok" ? "settings-hint" : "form-error"}>
+              {testResult === "ok" ? t("sync.testOk") : t("sync.testFail")}
+            </span>
+          </SettingsSub>
+        )}
+        {!canSyncNow && (
+          <SettingsSub testid="sync-need-channel">
+            <span className="settings-hint">{t("sync.needChannel")}</span>
+          </SettingsSub>
+        )}
+        {draftDirty && (
+          <SettingsSub testid="sync-dirty-hint">
+            <span className="settings-hint">{t("sync.dirtyHint")}</span>
+          </SettingsSub>
         )}
 
         {cfg.kind !== null && (
-          <div className="form-actions">
-            <button type="submit" className="btn-accent" data-testid="sync-save">
-              {saveFlash ? t("sync.saved") : t("sync.save")}
-            </button>
-            <button type="button" data-testid="sync-test" disabled={testBusy} onClick={() => void testConnection()}>
+          <SettingsFoot>
+            <button
+              type="button"
+              className="btn"
+              data-testid="sync-test"
+              disabled={testBusy}
+              onClick={() => void testConnection()}
+            >
               {testBusy ? t("sync.testing") : t("sync.test")}
             </button>
-          </div>
+            <button type="submit" className="btn btn-accent" data-testid="sync-save">
+              {saveFlash ? t("sync.saved") : t("sync.save")}
+            </button>
+          </SettingsFoot>
         )}
-      </form>
-
-      {formError !== null && (
-        <p className="form-error" data-testid="sync-form-error">
-          {renderError(formError)}
-        </p>
-      )}
-      {testResult !== null && (
-        <p className={testResult === "ok" ? "settings-hint" : "form-error"} data-testid="sync-test-result">
-          {testResult === "ok" ? t("sync.testOk") : t("sync.testFail")}
-        </p>
-      )}
+      </SettingsGroup>
 
       {/* --- 信封口令（钥匙链） --- */}
-      <div className="settings-row" data-testid="sync-passphrase-row">
-        <span className="settings-label">{t("sync.passphrase.title")}</span>
-        <InfoHint text={t("sync.passphrase.hint")} />
-        <span
-          className={`vault-mode-badge vault-mode-${hasPassphrase ? "password" : "unknown"}`}
-          data-testid="sync-passphrase-status"
-        >
-          {hasPassphrase ? t("sync.passphrase.statusSet") : t("sync.passphrase.statusUnset")}
-        </span>
-        <button type="button" data-testid="sync-passphrase-toggle" onClick={() => setPassOpen(true)}>
-          {hasPassphrase ? t("sync.passphrase.change") : t("sync.passphrase.set")}
-        </button>
-        {hasPassphrase && (
-          <button type="button" data-testid="sync-passphrase-forget" onClick={() => void forgetPassphrase()}>
-            {t("sync.passphrase.forget")}
+      <SettingsGroup title={t("sync.passphrase.title")} testid="sync-group-passphrase">
+        <SettingsRow label={t("sync.passphrase.title")} hint={t("sync.passphrase.hint")} testid="sync-passphrase-row">
+          {/* SettingsTag 不收 testid：外面包一层 span 承载既有 testid（徽标
+              文案面不变：已存钥匙链 / 未设置）。 */}
+          <span data-testid="sync-passphrase-status">
+            <SettingsTag>
+              {hasPassphrase ? t("sync.passphrase.statusSet") : t("sync.passphrase.statusUnset")}
+            </SettingsTag>
+          </span>
+          <button type="button" className="btn" data-testid="sync-passphrase-toggle" onClick={() => setPassOpen(true)}>
+            {hasPassphrase ? t("sync.passphrase.change") : t("sync.passphrase.set")}
           </button>
+          {hasPassphrase && (
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm danger"
+              data-testid="sync-passphrase-forget"
+              onClick={() => void forgetPassphrase()}
+            >
+              {t("sync.passphrase.forget")}
+            </button>
+          )}
+        </SettingsRow>
+        {/* 「清除记住的口令」失败面留在行尾（**不进弹框**）：清除动作发生在弹框
+            关闭态，错误必须仍可见（ui2 T4 扫描清偿）。口令本身的校验/保存错误
+            在弹框内呈现（sync-passphrase-error）。 */}
+        {forgetError !== null && (
+          <SettingsSub testid="sync-passphrase-forget-error">
+            <span className="form-error">{renderError(forgetError)}</span>
+          </SettingsSub>
         )}
-      </div>
-      {/* 「清除记住的口令」失败面留在行尾（**不进弹框**）：清除动作发生在弹框
-          关闭态，错误必须仍可见（ui2 T4 扫描清偿）。口令本身的校验/保存错误
-          在弹框内呈现（sync-passphrase-error）。 */}
-      {forgetError !== null && (
-        <p className="form-error" data-testid="sync-passphrase-forget-error">
-          {renderError(forgetError)}
-        </p>
-      )}
+      </SettingsGroup>
+
       {/* 设置/更改口令 = 弹框（2026-10-29 用户需求：同「立即同步」弹法，叠在
           设置页之上、设置页不被顶掉）。 */}
       <PassphraseDialog
@@ -468,28 +555,6 @@ export function SyncSettings({ onOpenSync, active = true }: SyncSettingsProps) {
         onSave={savePassphrase}
         onClose={() => setPassOpen(false)}
       />
-
-      <div className="form-actions">
-        <button
-          type="button"
-          className="btn-accent"
-          data-testid="sync-now"
-          disabled={!canSyncNow}
-          onClick={onOpenSync}
-        >
-          {t("sync.now")}
-        </button>
-      </div>
-      {!canSyncNow && (
-        <p className="settings-hint" data-testid="sync-need-channel">
-          {t("sync.needChannel")}
-        </p>
-      )}
-      {draftDirty && (
-        <p className="settings-hint" data-testid="sync-dirty-hint">
-          {t("sync.dirtyHint")}
-        </p>
-      )}
     </section>
   );
 }

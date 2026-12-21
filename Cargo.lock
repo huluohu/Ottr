@@ -3723,7 +3723,7 @@ dependencies = [
 
 [[package]]
 name = "ottr"
-version = "1.7.32"
+version = "1.7.33"
 dependencies = [
  "arboard",
  "base64 0.22.1",

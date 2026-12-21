@@ -6,6 +6,7 @@
 //   ai.enabled    — 诊断自动触发总开关（默认 true）
 //   ai.max_tokens — 单请求上限（默认 1024，Rust 写入侧 ≤8192 校验）
 //   ai.summary.enabled — 会话纪要独立开关（BL-510④ 清偿，默认 true）；
+//   ai.compaction.enabled — 对话过长时自动压缩上下文（2026-12-18，默认 true）；
 //     ai.enabled 语义 = 「命令失败自动诊断」，不管纪要链（summary.ts 同口径）
 //   ai.exec.timeout_secs / ai.auto.max_steps / ai.auto.max_duration_secs
 //     — 执行护栏三键（2026-11-04 第三步：自动档）。写入侧范围校验在 Rust
@@ -51,6 +52,8 @@ export interface AiSettings {
   autoMaxSteps: number;
   /** 自动档单轮总时长上限（秒；缺省 300）。 */
   autoMaxDurationSecs: number;
+  /** 对话过长时自动压缩上下文（2026-12-18；缺省开）。关掉 = 只带最近几轮对话（硬截断）。 */
+  compactionEnabled: boolean;
 }
 
 export const DEFAULT_AI_SETTINGS: AiSettings = {
@@ -62,6 +65,7 @@ export const DEFAULT_AI_SETTINGS: AiSettings = {
   execTimeoutSecs: DEFAULT_EXEC_TIMEOUT_SECS,
   autoMaxSteps: DEFAULT_AUTO_MAX_STEPS,
   autoMaxDurationSecs: DEFAULT_AUTO_MAX_DURATION_SECS,
+  compactionEnabled: true,
 };
 
 /** 单项读取失败不互相拖累：每个键独立 try/catch，坏值回落默认（与
@@ -76,18 +80,29 @@ export async function loadAiSettings(): Promise<AiSettings> {
     vaultApi.settings.get<number>("ai.exec.timeout_secs"),
     vaultApi.settings.get<number>("ai.auto.max_steps"),
     vaultApi.settings.get<number>("ai.auto.max_duration_secs"),
+    vaultApi.settings.get<boolean>("ai.compaction.enabled"),
   ]);
-  const [providers, redaction, enabled, maxTokens, summaryEnabled, execTimeout, autoSteps, autoDuration] =
-    results.map((r) => (r.status === "fulfilled" ? r.value : undefined)) as [
-      ProviderMeta[] | undefined,
-      RedactionConfig | undefined,
-      boolean | undefined,
-      number | undefined,
-      boolean | undefined,
-      number | undefined,
-      number | undefined,
-      number | undefined,
-    ];
+  const [
+    providers,
+    redaction,
+    enabled,
+    maxTokens,
+    summaryEnabled,
+    execTimeout,
+    autoSteps,
+    autoDuration,
+    compactionEnabled,
+  ] = results.map((r) => (r.status === "fulfilled" ? r.value : undefined)) as [
+    ProviderMeta[] | undefined,
+    RedactionConfig | undefined,
+    boolean | undefined,
+    number | undefined,
+    boolean | undefined,
+    number | undefined,
+    number | undefined,
+    number | undefined,
+    boolean | undefined,
+  ];
   return {
     enabled: typeof enabled === "boolean" ? enabled : DEFAULT_AI_SETTINGS.enabled,
     summaryEnabled:
@@ -111,6 +126,8 @@ export async function loadAiSettings(): Promise<AiSettings> {
     execTimeoutSecs: clampGuardrail(execTimeout, 5, 300, DEFAULT_EXEC_TIMEOUT_SECS),
     autoMaxSteps: clampGuardrail(autoSteps, 1, 100, DEFAULT_AUTO_MAX_STEPS),
     autoMaxDurationSecs: clampGuardrail(autoDuration, 30, 3600, DEFAULT_AUTO_MAX_DURATION_SECS),
+    compactionEnabled:
+      typeof compactionEnabled === "boolean" ? compactionEnabled : DEFAULT_AI_SETTINGS.compactionEnabled,
   };
 }
 
@@ -170,6 +187,11 @@ export function saveAiEnabled(enabled: boolean): Promise<void> {
 /** 保存会话纪要独立开关（BL-510④）。 */
 export function saveAiSummaryEnabled(enabled: boolean): Promise<void> {
   return vaultApi.settings.set("ai.summary.enabled", enabled);
+}
+
+/** 保存「对话过长时自动压缩上下文」开关（2026-12-18）。 */
+export function saveAiCompactionEnabled(enabled: boolean): Promise<void> {
+  return vaultApi.settings.set("ai.compaction.enabled", enabled);
 }
 
 export function saveAiMaxTokens(maxTokens: number): Promise<void> {

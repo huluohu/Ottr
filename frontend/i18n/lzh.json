@@ -549,7 +549,8 @@
       "explain": "汝是終端助手。解釋用戶選中的終端文（報錯/誌/文本）：含義、可能原因、（如適用）下一步建議令（```bash 圍欄代碼塊）。簡明扼要，使用介面語言。[REDACTED_*] 是脫敏佔位符，原樣保留。",
       "tools": "汝可呼叫上列之工具以取資訊或行事。**工具之呼叫須待用戶確認方行**；若用戶拒絕某工具，請改據已有之資作答。",
       "hostTools": "汝亦可调用主機工具（ottr_ 前綴）：唯讀類（讀輸出尾 / 讀檔案 / 列目錄）徑自執行而以果還汝；執行類（ottr_exec_command）依其工具說明中之當前模式而行——規劃模式下僅登記於計畫，不會真行；手動模式下登記為待確認之步驟，待汝點「執行」方真行；自動模式下唯讀命令徑行，其餘降為待汝確認，危險命令徑自拒絕。請據此斟酌是否调用。",
-      "hostToolsLocalReadNote": "例外：本地之會未啟「自運」時，讀檔 / 列錄不可徑用——請改以行命令讀之（檔用 cat、sed -n，錄用 ls），用戶確認後汝得其文。"
+      "hostToolsLocalReadNote": "例外：本地之會未啟「自運」時，讀檔 / 列錄不可徑用——請改以行命令讀之（檔用 cat、sed -n，錄用 ls），用戶確認後汝得其文。",
+      "priorSummary": "前談之摘要（更早之對談已縮為此，據以續談；其細以此為準）：\n{{summary}}"
     },
     "msg": {
       "exitCode": "退出碼",
@@ -684,6 +685,12 @@
       "providerToggleLabel": "啓用 {{name}}",
       "supportsImages": "支持圖片",
       "supportsImagesHint": "模型能視圖則啟之。圖直呈於此端，不經脫敏。",
+      "compaction": "對談過長則自縮上下文",
+      "compactionHint": "史將及模型上下文之限，則令模型縮早先之談為一摘要以隨之，近談存其原文。每縮多一呼叫。閉之則唯攜近數回。",
+      "fieldContextWindow": "上下文之長（tokens）",
+      "contextWindowPlaceholder": "留空依 32768",
+      "contextWindowHint": "此模型一回所受 token 之上限（含答）。及八成則縮。",
+      "errContextWindowRange": "上下文之長須在 {{min}}–{{max}} 之間",
       "setDefault": "設爲預設",
       "redaction": "脫敏",
       "redactHostname": "機名 / 域名",
@@ -743,6 +750,23 @@
       "imageUnsupported": "{{model}} 不受此圖。附件與文猶在，易模型再發。若其實能視圖，可於設中啟「支持圖片」。",
       "fileHeader": "檔 {{name}}（{{size}} 位元組）始",
       "fileFooter": "檔 {{name}} 終"
+    },
+    "compact": {
+      "divider": "已縮早先 {{n}} 回對話",
+      "show": "觀摘要",
+      "hide": "收摘要",
+      "summaryTitle": "前談之摘要",
+      "running": "方縮上下文…",
+      "prompt": "汝為摘要之助。下為使用者與終端／維運助手之對談（或附前摘要）。請縮為一份摘要，以供助手續談之據。以介面之語，分節如次：目標與背景；已定之事；所為及所得；未決之事；使用者所求所好。凡命令、路徑、主機之名、報錯原文，皆存其要；若 [REDACTED_*] 之佔位，原樣存之，勿臆其意。若有前摘要，與新事合而為一，勿重。唯書摘要之文。",
+      "priorSummary": "前摘要：",
+      "transcriptTitle": "待縮之對談：",
+      "roleUser": "使用者",
+      "roleAssistant": "助手",
+      "roleTool": "工具之果（{{name}}）",
+      "imagePlaceholder": "（圖）",
+      "attachment": "附檔 {{name}}：",
+      "truncated": "…（已裁）",
+      "priorSummaryPrompt": "前談之摘要（更早之對談已縮為此，據以續談；其細以此為準）：\n{{summary}}"
     },
     "auto": {
       "stepLimitReached": "已至單輪命令之限（{{count}} 條），本輪不再執行更多命令。",

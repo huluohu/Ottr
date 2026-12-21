@@ -27,6 +27,7 @@ import {
   saveProviders,
   saveRedaction,
   type RedactionConfig,
+  saveAiCompactionEnabled,
 } from "./settings";
 import { InfoHint } from "../ui/InfoHint";
 import {
@@ -52,6 +53,10 @@ const MAX_TOKENS_LIMIT = 393216; // Rust AI_MAX_TOKENS_LIMIT 同口径（写入�
  *  上限 = DeepSeek 文档最大档 393216（GLM-4.6 128K 亦被覆盖）。 */
 export const PROVIDER_MAX_TOKENS_MIN = 64;
 export const PROVIDER_MAX_TOKENS_LIMIT = 393216;
+/** 上下文长度（tokens）的合法区间（2026-12-18 上下文压缩）：下限挡住明显填错的值，
+ * 上限留足百万级上下文的模型。 */
+export const PROVIDER_CONTEXT_MIN = 1024;
+export const PROVIDER_CONTEXT_LIMIT = 4_000_000;
 
 interface ProviderDraft {
   id: string;
@@ -65,6 +70,8 @@ interface ProviderDraft {
   maxTokens: string;
   /** 这个模型支持看图（2026-12-18 附件功能）：只影响报错的解释，默认关。 */
   supportsImages: boolean;
+  /** 上下文长度（tokens）：空串 = 没填，按 32K 算（2026-12-18 上下文压缩）。 */
+  contextWindow: string;
 }
 
 function emptyDraft(): ProviderDraft {
@@ -77,6 +84,7 @@ function emptyDraft(): ProviderDraft {
     apiKey: "",
     maxTokens: "",
     supportsImages: false,
+    contextWindow: "",
   };
 }
 
@@ -103,6 +111,7 @@ export function AISettings({ open, onClose, embedded = false }: AISettingsProps)
   const [redaction, setRedaction] = useState<RedactionConfig>({ hostname: true, custom: [] });
   const [enabled, setEnabled] = useState(true);
   const [summaryEnabled, setSummaryEnabled] = useState(true);
+  const [compactionEnabled, setCompactionEnabled] = useState(true);
   const [maxTokens, setMaxTokens] = useState(DEFAULT_MAX_TOKENS);
   /** 新对话默认执行模式（2026-11-04 第一步）：本机偏好（localStorage）——
    *  默认档是安全档（plan = 只产计划、不执行），随设备走会把一台机器的宽松
@@ -143,6 +152,7 @@ export function AISettings({ open, onClose, embedded = false }: AISettingsProps)
         setRedaction(s.redaction);
         setEnabled(s.enabled);
         setSummaryEnabled(s.summaryEnabled);
+        setCompactionEnabled(s.compactionEnabled);
         setMaxTokens(s.maxTokens);
         setExecTimeoutSecs(s.execTimeoutSecs);
         setAutoMaxSteps(s.autoMaxSteps);
@@ -169,6 +179,16 @@ export function AISettings({ open, onClose, embedded = false }: AISettingsProps)
     if (d.baseURL.trim() === "") return t("ai.settings.errBaseUrl");
     if (!/^https?:\/\//.test(d.baseURL.trim())) return t("ai.settings.errBaseUrlFormat");
     if (d.model.trim() === "") return t("ai.settings.errModel");
+    // 上下文长度（可选）：填了必须在合法区间内。
+    if (d.contextWindow.trim() !== "") {
+      const n = Number(d.contextWindow.trim());
+      if (!Number.isInteger(n) || n < PROVIDER_CONTEXT_MIN || n > PROVIDER_CONTEXT_LIMIT) {
+        return t("ai.settings.errContextWindowRange", {
+          min: PROVIDER_CONTEXT_MIN,
+          max: PROVIDER_CONTEXT_LIMIT,
+        });
+      }
+    }
     // 按 Provider 精配的回复上限（可选）：填了必须在合法区间内。
     if (d.maxTokens.trim() !== "") {
       const n = Number(d.maxTokens.trim());
@@ -211,6 +231,10 @@ export function AISettings({ open, onClose, embedded = false }: AISettingsProps)
       ...(prev?.enabled !== undefined ? { enabled: prev.enabled } : {}),
       // 「支持图片」只在打开时落字段（关着 = 缺省，旧数据零迁移）。
       ...(draft.supportsImages ? { supportsImages: true } : {}),
+      // 上下文长度只在填了时落字段（没填 = 按 32K 算）。
+      ...(draft.contextWindow.trim() !== ""
+        ? { contextWindow: Number(draft.contextWindow.trim()) }
+        : {}),
     };
     try {
       if (draft.apiKey !== "") {
@@ -340,6 +364,19 @@ export function AISettings({ open, onClose, embedded = false }: AISettingsProps)
                 const v = e.currentTarget.checked;
                 setSummaryEnabled(v);
                 void saveAiSummaryEnabled(v).catch((err) => setFormError(String(err)));
+              }}
+            />
+          </label>
+          <label className="settings-row">
+            <span className="settings-label">{t("ai.settings.compaction")}</span>
+            <InfoHint text={t("ai.settings.compactionHint")} />
+            <Switch
+              testid="ai-compaction-enabled"
+              checked={compactionEnabled}
+              onChange={(e) => {
+                const v = e.currentTarget.checked;
+                setCompactionEnabled(v);
+                void saveAiCompactionEnabled(v).catch((err) => setFormError(String(err)));
               }}
             />
           </label>
@@ -533,6 +570,7 @@ export function AISettings({ open, onClose, embedded = false }: AISettingsProps)
                         apiKey: "",
                         maxTokens: p.maxTokens != null ? String(p.maxTokens) : "",
                         supportsImages: p.supportsImages === true,
+                        contextWindow: p.contextWindow != null ? String(p.contextWindow) : "",
                       });
                     }}
                   >
@@ -654,6 +692,19 @@ export function AISettings({ open, onClose, embedded = false }: AISettingsProps)
                     value={draft.maxTokens}
                     placeholder={t("ai.settings.maxTokensPlaceholder")}
                     onChange={(e) => setDraft({ ...draft, maxTokens: e.currentTarget.value })}
+                  />
+                </label>
+                <label>
+                  <span>{t("ai.settings.fieldContextWindow")}</span>
+                  <InfoHint text={t("ai.settings.contextWindowHint")} />
+                  <input
+                    type="number"
+                    min={PROVIDER_CONTEXT_MIN}
+                    max={PROVIDER_CONTEXT_LIMIT}
+                    data-testid="ai-field-context-window"
+                    value={draft.contextWindow}
+                    placeholder={t("ai.settings.contextWindowPlaceholder")}
+                    onChange={(e) => setDraft({ ...draft, contextWindow: e.currentTarget.value })}
                   />
                 </label>
                 {/* 支持图片（2026-12-18 附件功能）：模型能看图时打开——带图片的请求被

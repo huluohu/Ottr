@@ -44,6 +44,7 @@ import { fileExt, pathBaseName, summarizeDroppedPaths } from "./attachments";
 import { addClipboardImage, addDroppedPaths, addFiles } from "./attachActions";
 import { subscribeFileDrop } from "./fileDrop";
 import { AttachmentPicker, AttachmentStrip, BubbleAttachments, DropOverlay, type DropHoverInfo } from "./attachmentsUi";
+import { CompactionDivider } from "./CompactionDivider";
 
 /** 工具返回文本在面板里的显示上限（**发给模型的完整文本不截断**——
  *  截断只发生在渲染面；MCP 侧本身有 1 MiB 上限）。 */
@@ -466,6 +467,12 @@ export function DiagnosePanel({
     if (!m) return p.name;
     return (modelCounts.get(m) ?? 0) > 1 && p.name ? `${m} (${p.name})` : m;
   };
+  // 上下文压缩的交界（2026-12-18）：第一条「前面已有被压缩轮」的保留原文的轮——
+  // 分隔行画在它前面。被压缩的轮本身照旧显示。
+  const compaction = slice.compaction ?? null;
+  const compactionBoundary = compaction
+    ? messages.findIndex((m, i) => !m.compacted && messages.slice(0, i).some((x) => x.compacted))
+    : -1;
   // 插入绑定随轮（scopeId/runId 落在 assistant 轮上）；无 scope 的轮回落
   // legacy 通道（诊断 = 请求的 rustId；绑定目标在场却无 scope → 不回退直写，
   // 避免 Bypass 一次性动作账本）。
@@ -918,7 +925,11 @@ export function DiagnosePanel({
           }
           if (m.role === "user") {
             return (
-              <div key={`u${i}`} className="ai-bubble ai-bubble-user" data-testid="ai-msg-user">
+              <Fragment key={`u${i}`}>
+              {i === compactionBoundary && (
+                <CompactionDivider turns={compaction?.turns ?? 0} summary={compaction?.summary ?? ""} />
+              )}
+              <div className="ai-bubble ai-bubble-user" data-testid="ai-msg-user">
                 {/* Ask 轮只显示用户的问题（2026-11-08 审计 A2）：首轮 content =
                     问题 + 输出尾 + 主机备注（给模型的装配面，输出尾可达 8KB），
                     整段渲染会把第一屏淹没。retryContent 挂着已脱敏的原问题
@@ -931,6 +942,7 @@ export function DiagnosePanel({
                   return shown.trim() === "" ? null : shown;
                 })()}
               </div>
+              </Fragment>
             );
           }
           const attachedSteps = stepsByTurn.get(i) ?? [];
@@ -939,6 +951,9 @@ export function DiagnosePanel({
             hasText || (attachedSteps.length === 0 && !(m.toolCalls && m.toolCalls.length > 0));
           return (
             <Fragment key={`a${i}`}>
+              {i === compactionBoundary && (
+                <CompactionDivider turns={compaction?.turns ?? 0} summary={compaction?.summary ?? ""} />
+              )}
               {showAssistantBubble && (
                 <div className="ai-bubble ai-bubble-assistant" data-testid="ai-msg-assistant">
                   <AnswerView
@@ -1077,9 +1092,16 @@ export function DiagnosePanel({
               {status === "running" && answer === "" && (
                 // aria-live=polite：只播状态短语，**不把流式正文塞进 live 区**——
                 // 否则读屏会随着每个 token 反复播报正文（更糟）。
-                <p className="ai-thinking" data-testid="ai-thinking" role="status" aria-live="polite">
-                  {t("ai.thinking")}
-                </p>
+                // 压缩进行中（2026-12-18 上下文压缩）：说明这一步在干什么，别让人以为卡住了
+                slice.compacting ? (
+                  <p className="ai-thinking" data-testid="ai-compacting" role="status" aria-live="polite">
+                    {t("ai.compact.running")}
+                  </p>
+                ) : (
+                  <p className="ai-thinking" data-testid="ai-thinking" role="status" aria-live="polite">
+                    {t("ai.thinking")}
+                  </p>
+                )
               )}
               {running && (
                 <button className="ai-stop" data-testid="ai-stop" onClick={() => abort(sessionId)}>

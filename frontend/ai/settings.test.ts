@@ -13,6 +13,7 @@ import {
   apiKeySecretKey,
   loadAiSettings,
   saveAiSummaryEnabled,
+  saveAiCompactionEnabled,
 } from "./settings";
 import type { ProviderMeta } from "./openai";
 
@@ -42,6 +43,7 @@ describe("loadAiSettings", () => {
       execTimeoutSecs: DEFAULT_EXEC_TIMEOUT_SECS,
       autoMaxSteps: DEFAULT_AUTO_MAX_STEPS,
       autoMaxDurationSecs: DEFAULT_AUTO_MAX_DURATION_SECS,
+      compactionEnabled: true, // 2026-12-18：对话过长时自动压缩上下文，默认开
     });
   });
 
@@ -76,6 +78,20 @@ describe("loadAiSettings", () => {
     await saveAiSummaryEnabled(false);
     const call = mockedInvoke.mock.calls.find(([c]) => c === "settings_set");
     expect(call?.[1]).toMatchObject({ key: "ai.summary.enabled", value: false });
+  });
+
+  it("ai.compaction.enabled 键读写（2026-12-18 上下文压缩）：false 生效 / 坏值回落默认开", async () => {
+    settingForKey("ai.compaction.enabled", false);
+    expect((await loadAiSettings()).compactionEnabled).toBe(false);
+    for (const bad of ["no", 0, null]) {
+      settingForKey("ai.compaction.enabled", bad);
+      expect((await loadAiSettings()).compactionEnabled).toBe(true);
+    }
+    mockedInvoke.mockReset();
+    await saveAiCompactionEnabled(false);
+    const call = mockedInvoke.mock.calls[0];
+    expect(call?.[0]).toBe("settings_set");
+    expect(call?.[1]).toMatchObject({ key: "ai.compaction.enabled", value: false });
   });
 
   it("maxTokens 钳制：>8192/负值/非数 → 默认", async () => {

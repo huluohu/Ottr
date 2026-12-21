@@ -548,6 +548,7 @@ async function renderShot(): Promise<void> {
     shotMode === "ai-panel-tall" ||
     shotMode === "ai-panel-timeline" ||
     shotMode === "ai-panel-attach" ||
+    shotMode === "ai-panel-compact" ||
     shotMode === "ai-ask" ||
     shotMode === "prompt-dialog" ||
     shotMode === "ask-orb" ||
@@ -899,6 +900,7 @@ async function renderShot(): Promise<void> {
             execTimeoutSecs: 30,
             autoMaxSteps: 10,
             autoMaxDurationSecs: 300,
+            compactionEnabled: true,
             providers: [
               { id: "p1", name: "智谱", kind: "openai-compatible", baseURL: "https://z/v1", model: "glm-4.6v" },
             ],
@@ -949,6 +951,62 @@ async function renderShot(): Promise<void> {
       },
     });
   }
+  // 压缩形态（2026-12-18「聊天要支持自动压缩上下文」）：早先 4 轮已压成摘要、最近两轮
+  // 保留原文——时间线交界处有「已压缩早先 4 轮对话」分隔行（可展开摘要），输入条仍
+  // 贴底可点（scripts/verify-views.mjs 的 ai-compact 断言）。
+  if (shotMode === "ai-panel-compact") {
+    const { useAiStore } = await import("./../ai/aiStore");
+    useAiStore.setState({
+      sessions: {
+        "shot-tab": {
+          request: { kind: "ask", sessionId: "shot-tab", rustId: "pty-shot", hostId: 1, hostName: "9.58" },
+          status: "done",
+          answer: "",
+          errorKind: null,
+          error: null,
+          redactions: [],
+          settingsUsed: {
+            enabled: true,
+            summaryEnabled: true,
+            maxTokens: 1024,
+            redaction: { hostname: true, custom: [] },
+            execTimeoutSecs: 30,
+            autoMaxSteps: 10,
+            autoMaxDurationSecs: 300,
+            compactionEnabled: true,
+            providers: [
+              { id: "p1", name: "智谱", kind: "openai-compatible", baseURL: "https://z/v1", model: "glm-4.6" },
+            ],
+          },
+          seen: true,
+          usage: { inputTokens: 2310, outputTokens: 120 },
+          modelUsed: "ottr-verify-model",
+          elapsedMs: 820,
+          conversationId: "conv-compact",
+          target: null,
+          scope: null,
+          runId: "run-1",
+          draft: "",
+          conversationReadonly: false,
+          mode: "manual",
+          compaction: {
+            summary:
+              "目标与背景：排查 api 命名空间里 Pod 起不来的原因。\n已确认的事实：服务账号没有 pods 资源的 list 权限；节点上有 3 台磁盘可用。\n已执行的操作及结果：kubectl get pods 返回 Forbidden；kubectl describe sa api 显示未绑定角色。\n未解决的事项：还没有给账号补角色绑定。\n用户提出的要求：不要动生产环境。",
+            turns: 4,
+          },
+          messages: [
+            { role: "user", content: "这个报错是什么原因？", retryContent: "这个报错是什么原因？", compacted: true },
+            { role: "assistant", content: "服务账号没有 `pods` 资源的 `list` 权限。", compacted: true },
+            { role: "user", content: "节点上还有多少磁盘？", retryContent: "节点上还有多少磁盘？", compacted: true },
+            { role: "assistant", content: "还有 3 台磁盘可用。", compacted: true },
+            { role: "user", content: "那要先做什么？", retryContent: "那要先做什么？" },
+            { role: "assistant", content: "先给服务账号补一条角色绑定，再重新拉起 Pod。" },
+          ],
+          plan: [],
+        },
+      },
+    });
+  }
   if (shotMode === "ai-panel-timeline") {
     const { useAiStore } = await import("./../ai/aiStore");
     useAiStore.setState({
@@ -974,6 +1032,7 @@ async function renderShot(): Promise<void> {
             execTimeoutSecs: 30,
             autoMaxSteps: 10,
             autoMaxDurationSecs: 300,
+            compactionEnabled: true,
             providers: [
               { id: "p1", name: "智谱", kind: "openai-compatible", baseURL: "https://z/v1", model: "glm-5.3-flash" },
               { id: "p2", name: "DeepSeek", kind: "openai-compatible", baseURL: "https://d/v1", model: "deepseek-chat" },

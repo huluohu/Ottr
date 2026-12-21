@@ -53,6 +53,13 @@ function mockBackend() {
   mockedInvoke.mockImplementation(backendInvoke);
 }
 
+/** 最近一次 settings_set 落库的 provider 列表里第二个（新建的那个）的 id。 */
+function getLastProviderId(): string {
+  const calls = mockedInvoke.mock.calls.filter(([c]) => c === "settings_set");
+  const last = calls[calls.length - 1]?.[1] as { value: { id: string }[] } | undefined;
+  return last?.value[last.value.length - 1].id ?? "";
+}
+
 afterEach(() => cleanup());
 beforeEach(async () => {
   mockedInvoke.mockReset();
@@ -214,6 +221,59 @@ describe("provider 列表与 CRUD", () => {
     render(<AISettings open onClose={() => {}} />);
     const toggle = await screen.findByTestId("ai-provider-enabled-p1");
     expect(toggle.getAttribute("aria-label")).toBe("启用 DeepSeek");
+  });
+
+  // 2026-12-18 上下文压缩：自动压缩开关 + 每个模型的上下文长度。
+  it("「对话过长时自动压缩上下文」开关：默认开，关掉落库 ai.compaction.enabled=false", async () => {
+    render(<AISettings open onClose={() => {}} />);
+    const box = (await screen.findByTestId("ai-compaction-enabled")) as HTMLInputElement;
+    expect(box.getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(box);
+    await waitFor(() => {
+      const call = mockedInvoke.mock.calls.find(([c]) => c === "settings_set");
+      expect(call?.[1]).toMatchObject({ key: "ai.compaction.enabled", value: false });
+    });
+  });
+
+  it("「上下文长度」留空 = 不落该字段（按 32K 算）；填了随 provider 落库", async () => {
+    render(<AISettings open onClose={() => {}} />);
+    fireEvent.click(await screen.findByTestId("ai-add-provider"));
+    fireEvent.change(screen.getByTestId("ai-field-name"), { target: { value: "GLM" } });
+    fireEvent.click(screen.getByTestId("ai-preset-zhipu"));
+    fireEvent.change(screen.getByTestId("ai-field-model"), { target: { value: "glm-4.6" } });
+    fireEvent.click(screen.getByTestId("ai-form-save"));
+    await waitFor(() => {
+      const calls = mockedInvoke.mock.calls.filter(([c]) => c === "settings_set");
+      const last = calls[calls.length - 1]?.[1] as { value: Record<string, unknown>[] };
+      expect(last?.value[1]).toBeDefined();
+      expect(last?.value[1]).not.toHaveProperty("contextWindow");
+    });
+    // 编辑：填 200000 保存
+    fireEvent.click(await screen.findByTestId("ai-provider-edit-" + getLastProviderId()));
+    fireEvent.change(screen.getByTestId("ai-field-context-window"), { target: { value: "200000" } });
+    fireEvent.click(screen.getByTestId("ai-form-save"));
+    await waitFor(() => {
+      const calls = mockedInvoke.mock.calls.filter(([c]) => c === "settings_set");
+      const last = calls[calls.length - 1]?.[1] as { value: Record<string, unknown>[] };
+      expect(last?.value[1]).toMatchObject({ name: "GLM", contextWindow: 200000 });
+    });
+  });
+
+  it("「上下文长度」越界保存被拒并报区间错误；回显已保存的值", async () => {
+    mockedInvoke.mockImplementation((cmd: string, args?: { key?: string }) => {
+      if (cmd === "settings_get" && args?.key === "ai_providers") {
+        return Promise.resolve([{ ...EXISTING[0], contextWindow: 200000 }]);
+      }
+      return backendInvoke(cmd, args);
+    });
+    render(<AISettings open onClose={() => {}} />);
+    fireEvent.click(await screen.findByTestId("ai-provider-edit-p1"));
+    expect((screen.getByTestId("ai-field-context-window") as HTMLInputElement).value).toBe("200000");
+    fireEvent.change(screen.getByTestId("ai-field-context-window"), { target: { value: "10" } });
+    fireEvent.click(screen.getByTestId("ai-form-save"));
+    await waitFor(() => {
+      expect(screen.getByTestId("ai-form-error").textContent).toContain("1024");
+    });
   });
 
   // 2026-12-18 附件功能：每个模型一个「支持图片」开关（只影响报错的解释，不影响能否加入图片）。

@@ -51,6 +51,9 @@ const VIEWS = [
   // AI 面板「带附件」形态（2026-12-18 附件功能）：待发区 + 提示条在场时输入条仍
   // 贴底可点、回形针菜单可点且不出面板、对话流不被挤没、面板不横向溢出。
   { name: "ai-panel-attach", kind: "ai-attach", url: "?shot=ai-panel-attach" },
+  // AI 面板「上下文压缩」形态（2026-12-18）：压缩分隔行在时间线交界处，可展开摘要；
+  // 展开后输入条仍贴底可点、对话流不被挤没。
+  { name: "ai-panel-compact", kind: "ai-compact", url: "?shot=ai-panel-compact" },
   // AI 设置的模型配置表单（2026-12-21 真机走查）：表单沿用的「标签纵排」规则不得把
   // 横排的「支持图片」一行压成居中的一摞。
   { name: "settings-ai-form", kind: "settings-ai-form", url: "?settings=ai" },
@@ -780,6 +783,91 @@ const CHECKS = {
     }
     if (label && r(sw).left < r(label).right) failures.push("「支持图片」的开关没有排在标签右侧");
     if (hint && r(hint).left < r(label).right) failures.push("「支持图片」的提示钮没有排在标签右侧");
+    // 「上下文长度」字段（2026-12-18 上下文压缩）：在表单里、数字输入、带占位说明；
+    // 排在「单次回复上限」之后、「支持图片」之前；与「单次回复上限」左右缘对齐。
+    const cw = document.querySelector('[data-testid="ai-field-context-window"]');
+    const maxT = document.querySelector('[data-testid="ai-field-maxtokens"]');
+    const form = document.querySelector('[data-testid="ai-provider-form"]');
+    if (!cw) failures.push("「上下文长度」字段缺失");
+    else if (form) {
+      if (!form.contains(cw)) failures.push("「上下文长度」字段不在模型配置表单里");
+      if (cw.type !== "number") failures.push("「上下文长度」字段不是数字输入");
+      if (!/留空按 32768/.test(cw.placeholder)) failures.push("「上下文长度」字段没有占位说明（留空按 32768）");
+      if (maxT) {
+        if (r(cw).top < r(maxT).bottom - 1) failures.push("「上下文长度」没有排在「单次回复上限」之后");
+        if (Math.abs(r(cw).left - r(maxT).left) > 1 || Math.abs(r(cw).right - r(maxT).right) > 1) {
+          failures.push("「上下文长度」与「单次回复上限」左右缘没对齐");
+        }
+      }
+      if (r(cw).top > r(sw).top) failures.push("「上下文长度」排到了「支持图片」之后");
+    }
+    return failures;
+  },
+
+  "ai-compact": async () => {
+    const failures = [];
+    const r = (el) => el.getBoundingClientRect();
+    const panel = document.querySelector('[data-testid="ai-panel"]');
+    const thread = document.querySelector(".ai-thread");
+    if (!panel || !thread) {
+      failures.push("AI 面板 / 对话流缺失");
+      return failures;
+    }
+    const pr = r(panel);
+    const divider = document.querySelector('[data-testid="ai-compact-divider"]');
+    if (!divider) {
+      failures.push("压缩分隔行缺失（已压缩过却没有「已压缩早先 N 轮对话」）");
+      return failures;
+    }
+    if (!/已压缩早先 4 轮对话/.test(divider.textContent ?? "")) failures.push("分隔行没写明压缩的轮数");
+    // 分隔行在对话流里、位于面板内
+    if (!thread.contains(divider)) failures.push("分隔行不在对话流里");
+    const dr = r(divider);
+    if (dr.top < pr.top - 1 || dr.bottom > pr.bottom + 1) failures.push(`分隔行落在面板外 ${Math.round(dr.top)}–${Math.round(dr.bottom)}（面板 ${Math.round(pr.top)}–${Math.round(pr.bottom)}）`);
+    // 分隔行在第一条保留原文的用户气泡之前
+    const users = [...document.querySelectorAll('[data-testid="ai-msg-user"]')];
+    if (users.length !== 3) failures.push(`用户气泡应有 3 条（被压缩的照旧显示），实际 ${users.length}`);
+    else if (!(divider.compareDocumentPosition(users[2]) & Node.DOCUMENT_POSITION_FOLLOWING)) failures.push("分隔行没有排在保留原文的轮之前");
+    // 摘要默认收起（同一页面会复测两遍：上一遍展开过的话先收起，再验「默认收起」）
+    const alreadyOpen = document.querySelector('[data-testid="ai-compact-summary"]') != null;
+    if (alreadyOpen) {
+      document.querySelector('[data-testid="ai-compact-toggle"]').click();
+      await new Promise((resolve) => setTimeout(resolve, 120));
+    }
+    if (document.querySelector('[data-testid="ai-compact-summary"]')) failures.push("摘要默认应收起");
+    // 输入条与回形针可点
+    for (const sel of ['[data-testid="ai-followup-input"]', '[data-testid="ai-followup-send"]', '[data-testid="ai-attach-add"]']) {
+      const el = document.querySelector(sel);
+      if (!el) {
+        failures.push(`输入条元素缺失 ${sel}`);
+        continue;
+      }
+      const b = r(el);
+      if (b.bottom > pr.bottom + 1) failures.push(`${sel} 被挤出面板底`);
+      const hit = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
+      if (!hit || !(hit === el || el.contains(hit))) failures.push(`${sel} 点不到`);
+    }
+    // 展开摘要：摘要在面板内；输入条仍贴底可点；对话流仍占面板高度的两成以上
+    const toggle = document.querySelector('[data-testid="ai-compact-toggle"]');
+    toggle.click();
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    const summary = document.querySelector('[data-testid="ai-compact-summary"]');
+    if (!summary) failures.push("点「查看摘要」后摘要没有出现");
+    else {
+      const sr = r(summary);
+      if (sr.top < pr.top - 1 || sr.bottom > pr.bottom + 1) failures.push("摘要落在面板外");
+      if (sr.height > pr.height * 0.6) failures.push(`摘要占了面板的 ${Math.round((sr.height / pr.height) * 100)}%——长摘要应在摘要框内部滚动`);
+      if (!/用户提出的要求/.test(summary.textContent ?? "")) failures.push("摘要正文没有显示出来");
+    }
+    const tr = r(thread);
+    if (tr.height < pr.height * 0.2) failures.push(`展开摘要后对话流被挤没（对话 ${Math.round(tr.height)} / 面板 ${Math.round(pr.height)}）`);
+    const send = document.querySelector('[data-testid="ai-followup-send"]');
+    const sb = r(send);
+    if (sb.bottom > pr.bottom + 1) failures.push("展开摘要后发送钮被挤出面板底");
+    const hit = document.elementFromPoint(sb.left + sb.width / 2, sb.top + sb.height / 2);
+    if (!hit || !(hit === send || send.contains(hit))) failures.push("展开摘要后发送钮点不到");
+    if (panel.scrollWidth > panel.clientWidth + 1) failures.push("面板横向溢出");
+    // 分隔行与摘要的截图证据留在默认窗宽那张里
     return failures;
   },
 
@@ -1084,6 +1172,7 @@ async function main() {
           view.kind === "library" ||
           view.kind === "ai-live" ||
           view.kind === "ai-attach" ||
+          view.kind === "ai-compact" ||
           view.kind === "settings-ai-form"
         ) {
           await page.setViewportSize({ width: 900, height: 720 });

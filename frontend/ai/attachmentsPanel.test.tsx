@@ -377,6 +377,7 @@ describe("模型不支持看图", () => {
         execTimeoutSecs: 30,
         autoMaxSteps: 10,
         autoMaxDurationSecs: 300,
+        compactionEnabled: true,
       } as SessionAiState["settingsUsed"],
     });
     render(<DiagnosePanel sessionId="tab-1" onOpenSettings={onOpenSettings} />);

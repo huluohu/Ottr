@@ -352,7 +352,7 @@
 
 /* 分组卡片：小节标题（组名）+ 卡面（行集合），行间发丝线 */
 .settings-group {
-  margin: 0 0 var(--space-5);
+  margin: 0 0 var(--space-4);
 }
 .settings-group-title {
   margin: 0 0 var(--space-2);
@@ -371,14 +371,35 @@
   margin: 0;
   padding: var(--space-2) var(--space-3);
 }
-.settings-card > .settings-row + .settings-row,
-.settings-card > .settings-hint + .settings-row,
-.settings-card > .settings-row + .settings-hint {
+/* 行间发丝线：卡片的直接子元素相邻即画；隶属上一行的状态行（.settings-sub）
+ * 紧贴所属行，不画。 */
+.settings-card > * + *:not(.settings-sub) {
   border-top: 1px solid var(--border-subtle);
 }
 /* 卡内标签与控件间的弹性：标签列占满，控件右靠（对齐参考图的右缘栅格） */
 .settings-card > .settings-row > .settings-label {
   flex: 1 1 auto;
+}
+/* 行里的取值文字（录制目录等）不带外边距，过长时在卡片内断行 */
+.settings-card > .settings-row > .settings-hint {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+/* 名称与 ⓘ 同组（SettingsRow）：ⓘ 紧跟名称文字；名称组仍占满、控件右靠 */
+.settings-row > .settings-label:has(> .info-hint) {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+}
+/* 卡片里的向导步骤面板：不自带外框与外边距，作为卡片的一段 */
+.settings-card > .wizard-step {
+  margin: 0;
+  border-left: none;
+  border-right: none;
+  border-bottom: none;
+  border-radius: 0;
 }
 /* ⓘ 徽标紧跟标签文字（label 与徽标同组时不再各自撑开） */
 .settings-row > .settings-label + .info-hint {
@@ -393,4 +414,236 @@
 }
 .settings-head > h3 {
   margin: 0;
+}
+
+/* --- 设置页统一版式（2026-12-21 用户需求「每个页签下的设置项合理分组、优化
+ * 样式，现在看着很乱」）：此前只有「通用」一个页签用分组卡片，其余各写各的。
+ * 九个页签共用下面这一套——
+ *   分组 = 小标题行（组名 + ⓘ + 右侧动作）+ 卡片，行间发丝线；
+ *   行 = 名称（可带 ⓘ）在左、控件在右；表单类分组名称列定宽、输入框撑满；
+ *   按钮：实心 accent 只给表单保存；分组动作 .btn-tonal；次要动作 .btn；
+ *         条目内操作 .btn.btn-ghost.btn-sm（删除再加 .danger）；
+ *   状态 .settings-status（圆点 + 文字）；模式 / 取值 .settings-tag；
+ *   「默认」.settings-pill；数字框后的单位 .settings-unit。
+ * 组件在 ui/SettingsGroup.tsx。--------------------------------------------------- */
+.settings-group-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--space-6);
+  margin-bottom: var(--space-2);
+}
+.settings-group-head > .settings-group-title {
+  margin: 0;
+}
+.settings-group-title > .info-hint {
+  margin-left: var(--space-1);
+}
+.settings-group-actions {
+  margin-left: auto;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.settings-group-desc {
+  margin: 0 0 var(--space-2);
+  font-size: var(--text-xs);
+  line-height: 1.5;
+  color: var(--fg-muted);
+}
+/* 卡内控件比表单里紧凑一档（行高才压得下来）；图标钮自带尺寸，不在此列。 */
+.settings-card
+  :is(button, select, input):not([type="checkbox"]):not([type="radio"]):not(.icon-btn) {
+  padding: var(--space-1) var(--space-3);
+}
+/* 表单类分组的行：名称列定宽，右侧输入框撑满。 */
+.settings-card > .settings-row.form-row > .settings-label {
+  flex: 0 0 112px;
+  white-space: normal;
+}
+.settings-card > .settings-row.form-row > .ctl-grow {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.settings-card > .settings-row.form-row > .ctl-grow > input {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: 0;
+}
+/* 隶属上一行的状态行：不另起一条设置，右缘可放动作钮 */
+.settings-sub {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0 var(--space-3) var(--space-2);
+  font-size: var(--text-xs);
+  line-height: 1.5;
+  color: var(--fg-muted);
+}
+.settings-sub > .spacer {
+  flex: 1 1 auto;
+}
+.settings-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+}
+.settings-empty {
+  display: flex;
+  align-items: center;
+  margin: 0;
+  min-height: var(--space-7);
+  padding: var(--space-2) var(--space-3);
+  font-size: var(--text-sm);
+  color: var(--fg-muted);
+}
+.settings-unit {
+  flex: none;
+  font-size: var(--text-xs);
+  color: var(--fg-muted);
+}
+.settings-status {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  font-size: var(--text-sm);
+  color: var(--fg-muted);
+  white-space: nowrap;
+}
+.settings-status::before {
+  content: "";
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: currentColor;
+}
+.settings-status[data-tone="ok"] {
+  color: var(--color-success);
+}
+.settings-status[data-tone="danger"] {
+  color: var(--color-danger);
+}
+.settings-tag {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  height: 22px;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
+.settings-pill {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  height: 18px;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-pill);
+  background: var(--color-accent);
+  color: var(--color-on-accent);
+  font-size: var(--text-2xs);
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+}
+/* 列表条目（渠道 / 规则 / 模型服务 / 服务器）：第一行名称与操作，第二行灰字
+ * 说明；只有说明列可收缩，开关与操作都不收缩、不换行。 */
+.settings-item {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  column-gap: var(--space-2);
+  align-items: center;
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+}
+.settings-item > .ui-switch,
+.settings-item > .ui-checkbox {
+  grid-column: 1;
+  grid-row: 1 / span 2;
+}
+.settings-item > .settings-item-name {
+  grid-column: 2;
+  grid-row: 1;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.settings-item > .settings-item-meta {
+  grid-column: 2;
+  grid-row: 2;
+  font-size: var(--text-xs);
+  color: var(--fg-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.settings-item > .settings-item-actions {
+  grid-column: 3;
+  grid-row: 1 / span 2;
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex: none;
+}
+.settings-item.no-leading {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.settings-item.no-leading > .settings-item-name,
+.settings-item.no-leading > .settings-item-meta {
+  grid-column: 1;
+}
+.settings-item.no-leading > .settings-item-actions {
+  grid-column: 2;
+}
+.settings-item.wide-meta > .settings-item-meta {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  white-space: normal;
+  overflow: visible;
+}
+.settings-item.wide-meta > .settings-item-actions {
+  grid-row: 1;
+}
+.settings-item-name > code,
+.settings-item-meta > code {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+/* 分组动作（添加 / 立即同步 / 检查更新）：浅青底 + 青字，比实心 accent 低一档。 */
+.btn-tonal {
+  background: color-mix(in srgb, var(--color-accent) 10%, transparent);
+  border-color: color-mix(in srgb, var(--color-accent) 45%, transparent);
+  color: var(--color-accent-text);
+  font-weight: 600;
+}
+.btn-tonal:hover {
+  background: color-mix(in srgb, var(--color-accent) 16%, transparent);
+  border-color: color-mix(in srgb, var(--color-accent) 60%, transparent);
+}
+/* 小一号的按钮：列表条目里与状态行里的操作。 */
+.btn-sm {
+  font-size: var(--text-sm);
+  padding: 0.25em var(--space-2);
+}
+.btn-ghost.danger,
+.btn-ghost.danger:hover {
+  color: var(--color-danger);
+}
+.btn-ghost.danger:hover {
+  background: color-mix(in srgb, var(--color-danger) 10%, transparent);
 }

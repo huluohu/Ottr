@@ -988,3 +988,91 @@ describe("SecuritySettings：Ask Ottr 悬浮球行（ask-ottr-orb Task 4）", ()
     expect(useOrbStore.getState().resetPosition as unknown as Mock).toHaveBeenCalledTimes(1);
   });
 });
+
+// --- 设置页统一版式（2026-12-21 用户需求「每个页签下的设置项合理分组、优化
+// 样式，现在看着很乱」）：通用与安全两个页签先做样板——每个页签由若干分组
+// 组成，分组 = 小标题行 + 卡片；原来单摆浮搁的按钮并进所属的行或小标题。 ---
+describe("设置页统一版式：通用与安全", () => {
+  // 未选中的页签带 hidden 属性，按角色查不到——直接数分组小标题
+  const groupTitles = (sectionTestId: string) =>
+    Array.from(
+      screen
+        .getByTestId(sectionTestId)
+        .querySelectorAll(".settings-group-title"),
+    ).map((h) => h.textContent?.trim());
+  it("通用页分成三组：语言 / 窗口 / 终端；开关各归其组", async () => {
+    renderDialog();
+    await waitFor(() => expect(screen.getByTestId("clipboard-select")).toBeTruthy());
+    expect(groupTitles("general-section")).toEqual(["语言", "窗口", "终端"]);
+    expect(screen.getByTestId("general-group-language").contains(screen.getByTestId("language-select"))).toBe(true);
+    const windowGroup = screen.getByTestId("general-group-window");
+    expect(windowGroup.contains(screen.getByTestId("close-to-tray-row"))).toBe(true);
+    expect(windowGroup.contains(screen.getByTestId("window-remember-row"))).toBe(true);
+    expect(windowGroup.contains(screen.getByTestId("shell-integration-row"))).toBe(false);
+    const terminalGroup = screen.getByTestId("general-group-terminal");
+    expect(terminalGroup.contains(screen.getByTestId("shell-integration-row"))).toBe(true);
+    expect(terminalGroup.contains(screen.getByTestId("recording-save-dir-row"))).toBe(true);
+  });
+
+  it("安全页分成三组：锁定 / 指纹巡检 / 密码与剪贴板；升级入口并入「密钥模式」一行", async () => {
+    seedMode("keyring");
+    renderDialog();
+    await waitFor(() => expect(screen.getByTestId("vault-mode").textContent).toContain("系统钥匙链"));
+    expect(groupTitles("security-section")).toEqual(["锁定", "指纹巡检", "密码与剪贴板"]);
+    const modeRow = screen.getByTestId("vault-mode");
+    expect(modeRow.contains(screen.getByTestId("start-upgrade"))).toBe(true);
+    const lockGroup = screen.getByTestId("security-group-lock");
+    expect(lockGroup.contains(modeRow)).toBe(true);
+    const auditGroup = screen.getByTestId("security-group-hostkey");
+    expect(auditGroup.contains(screen.getByTestId("hostkey-audit-row"))).toBe(true);
+    expect(auditGroup.contains(screen.getByTestId("hostkey-audit-status"))).toBe(true);
+    expect(screen.getByTestId("security-group-secrets").contains(screen.getByTestId("clipboard-select"))).toBe(true);
+  });
+
+  it("主密码模式：「立即锁定」在「锁定」组的小标题右侧，降级入口并入「密钥模式」一行，自动锁定与 sudo 各归其组", async () => {
+    seedMode("password");
+    mockedInvoke.mockImplementation((cmd: string) => {
+      if (cmd === "settings_get") return Promise.resolve(null);
+      return Promise.reject(new Error(cmd));
+    });
+    renderDialog();
+    await waitFor(() => expect(screen.getByTestId("lock-now")).toBeTruthy());
+    const lockGroup = screen.getByTestId("security-group-lock");
+    expect(lockGroup.querySelector(".settings-group-actions")?.contains(screen.getByTestId("lock-now"))).toBe(true);
+    expect(screen.getByTestId("vault-mode").contains(screen.getByTestId("start-downgrade"))).toBe(true);
+    expect(lockGroup.contains(screen.getByTestId("autolock-select"))).toBe(true);
+    await waitFor(() => expect(screen.getByTestId("sudo-autofill-row")).toBeTruthy());
+    expect(screen.getByTestId("security-group-secrets").contains(screen.getByTestId("sudo-autofill-row"))).toBe(true);
+  });
+
+  it("巡检状态行隶属巡检开关行：紧跟其后、不另起一条设置", async () => {
+    seedMode("keyring");
+    renderDialog();
+    const status = await screen.findByTestId("hostkey-audit-status");
+    expect(status.classList.contains("settings-sub")).toBe(true);
+    expect(status.previousElementSibling?.getAttribute("data-testid")).toBe("hostkey-audit-row");
+    expect(status.contains(screen.getByTestId("hostkey-audit-run"))).toBe(true);
+  });
+});
+
+describe("定向打开时的落焦（2026-12-21 设置页统一版式走查时发现）", () => {
+  it("initialPane=ai：焦点落在「智能」导航项，而不是第一项「通用」", async () => {
+    render(
+      <ThemeProvider>
+        <SecuritySettings open initialPane="ai" onClose={() => {}} />
+      </ThemeProvider>,
+    );
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("settings-nav-ai")));
+  });
+
+  it("普通打开（initialPane=null）：焦点仍在第一项「通用」", async () => {
+    render(
+      <ThemeProvider>
+        <SecuritySettings open initialPane={null} onClose={() => {}} />
+      </ThemeProvider>,
+    );
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByTestId("settings-nav-general")),
+    );
+  });
+});

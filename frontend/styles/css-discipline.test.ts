@@ -311,4 +311,47 @@ describe("CSS 纪律守卫（评审整改防复发）", () => {
       expect(css).toMatch(/\.update-status-row > \.form-error \{[^}]*overflow-wrap: anywhere/s);
     });
   });
+
+  // 2026-12-21 设置页统一版式（用户需求「每个页签下的设置项合理分组、优化样式，
+  // 现在看着很乱」）：此前只有「通用」一个页签用分组卡片，其余各写各的。九个
+  // 页签共用一套后，把最容易走样的几处结构钉死。
+  describe("设置页统一版式（2026-12-21）", () => {
+    const css = allAppCss();
+
+    it("分组的动作槽靠右贴卡片右缘，且不参与收缩", () => {
+      expect(css).toMatch(/\.settings-group-actions \{[^}]*margin-left: auto/s);
+      expect(css).toMatch(/\.settings-group-actions \{[^}]*flex: none/s);
+    });
+
+    it("列表条目的操作区不换行：只有说明列可收缩，开关与操作都不收缩", () => {
+      expect(css).toMatch(/\.settings-item \{[^}]*grid-template-columns: auto minmax\(0, 1fr\) auto/s);
+      expect(css).toMatch(/\.settings-item > \.settings-item-actions \{[^}]*flex: none/s);
+      expect(css).toMatch(/\.settings-item > \.settings-item-name \{[^}]*min-width: 0/s);
+    });
+
+    it("卡内行不带外边距（行间只有发丝线，间距靠内边距）", () => {
+      expect(css).toMatch(/\.settings-card > \.settings-row \{[^}]*margin: 0/s);
+    });
+
+    it("运行状态的圆点跟随文字色，正常态用 success 文字键（accent 实底色不作文字）", () => {
+      expect(css).toMatch(/\.settings-status\[data-tone="ok"\] \{[^}]*color: var\(--color-success\)/s);
+      expect(css).not.toMatch(/\.settings-status[^{]*\{[^}]*color: var\(--color-accent\)/s);
+    });
+
+    it("分组动作的浅青按钮：文字用 accent-text，底色是 accent 的半透明混合", () => {
+      expect(css).toMatch(/\.btn-tonal \{[^}]*color: var\(--color-accent-text\)/s);
+      expect(css).toMatch(
+        /\.btn-tonal \{[^}]*background: color-mix\(in srgb, var\(--color-accent\) 10%, transparent\)/s,
+      );
+    });
+
+    it("左侧导航选中项的文字用 on-accent（白字压青绿在深色主题下看不清）", () => {
+      expect(css).toMatch(/\.settings-nav button\[aria-selected="true"\] \{[^}]*color: var\(--color-on-accent\)/s);
+      expect(css).not.toMatch(/\.settings-nav button\[aria-selected="true"\] \{[^}]*#ffffff/s);
+    });
+
+    it("页签标题不再带下划分隔线（分组卡片已经分出层次）", () => {
+      expect(css).toMatch(/\.settings-dialog h3\.settings-pane-title \{[^}]*border-bottom: none/s);
+    });
+  });
 });

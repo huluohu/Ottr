@@ -371,7 +371,7 @@
   line-height: 1.1;
 }
 .brand-version {
-  font-size: var(--text-2xs);
+  font-size: var(--text-xs);
   color: var(--fg-muted);
   display: flex;
   align-items: center;
@@ -402,7 +402,9 @@
   background: var(--surface-raised);
 }
 .settings-nav button[aria-selected="true"] {
-  color: #ffffff;
+  /* 文字用 on-accent（2026-12-21 设置页统一版式）：原白字压在 accent 实底上，
+   * 深色主题的 accent 是浅青，白字几乎看不清。 */
+  color: var(--color-on-accent);
   background: var(--color-accent);
   font-weight: 600;
 }
@@ -436,6 +438,9 @@
   /* 底部内边距（2026-10-15 用户反馈）：滚到底时末行（取消/保存）不贴容器
      底缘「半裁」。 */
   padding-bottom: var(--space-4);
+  /* 滚动条占位固定（2026-12-21 设置页统一版式）：滚动条自身占宽的平台
+   * （Windows / Linux）上，内容长短不同的页签切换时右缘不再左右跳。 */
+  scrollbar-gutter: stable;
 }
 .settings-panes [hidden] {
   display: none !important;
@@ -467,6 +472,13 @@
   font-weight: 600;
   border-bottom: 1px solid var(--border-subtle);
   padding-bottom: var(--space-2);
+}
+/* 页签标题（2026-12-21 设置页统一版式）：与左侧导航同名，只作定位；层次由
+ * 下面的分组卡片承担，不再画下划分隔线。 */
+.settings-dialog h3.settings-pane-title {
+  margin: var(--space-1) 0 var(--space-3);
+  padding-bottom: 0;
+  border-bottom: none;
 }
 .settings-row {
   display: flex;

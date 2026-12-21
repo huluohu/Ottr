@@ -187,10 +187,15 @@ pub fn run() {
             // AI 附件（2026-12-18）：记录系统拖放进主窗的文件路径——**只旁观**，不改变
             // 拖放行为（框架默认的拖放处理照旧把事件发给网页）。ai_attach_read_image
             // 只认这里记下的路径，网页无从伪造授权。
+            //
+            // 必须挂**窗口事件**（2026-12-21 Linux 真机抓到）：主窗口是「整个窗口就是
+            // 网页」的形态，框架把系统拖放作为窗口事件派发（框架自己也是在窗口事件里
+            // 才转成网页事件发给前端）；on_webview_event 只对子网页生效，首版挂错了
+            // 地方 → 拖放从不记账、读取一律被拒。契约测试钉住这条。
             if let Some(win) = app.get_webview_window("main") {
                 let drop_win = win.clone();
-                win.on_webview_event(move |event| {
-                    if let tauri::WebviewEvent::DragDrop(tauri::DragDropEvent::Drop {
+                win.on_window_event(move |event| {
+                    if let tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop {
                         paths, ..
                     }) = event
                     {

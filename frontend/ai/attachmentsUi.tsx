@@ -264,6 +264,8 @@ export interface DropHoverInfo {
   title: string;
   /** 不会加入的文件（已经拼好、本地化）；没有则 null。 */
   skip: string | null;
+  /** 这次有没有图片可加入——「图片不经过脱敏」的提醒只在有图片时才说。 */
+  images: boolean;
 }
 
 /** 拖到面板上时的悬停层（不接鼠标事件）。 */
@@ -274,7 +276,7 @@ export function DropOverlay({ info }: { info: DropHoverInfo }) {
       <div className="ai-drop-card">
         <b>{info.title}</b>
         {info.skip && <span>{info.skip}</span>}
-        <span className="ai-drop-hint">{t("ai.attach.dropHint")}</span>
+        {info.images && <span className="ai-drop-hint">{t("ai.attach.dropHint")}</span>}
       </div>
     </div>
   );

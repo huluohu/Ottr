@@ -307,6 +307,23 @@ describe("拖入", () => {
     const overlay = screen.getByTestId("ai-drop-overlay");
     expect(overlay.textContent).toContain("1 张图片");
     expect(overlay.textContent).toContain("b.log");
+    // 有图片要加入时才提醒「图片不经过脱敏」
+    expect(overlay.textContent).toContain("不经过脱敏");
+  });
+
+  it("只拖了文本文件：提示没有可加入的图片、说明去哪加，不再多说图片脱敏", async () => {
+    reset(ASK);
+    render(<DiagnosePanel sessionId="tab-1" onOpenSettings={() => {}} />);
+    await waitFor(() => expect(dropHandlers).toHaveLength(1));
+    elementAt(screen.getByTestId("ai-panel"));
+    const h = dropHandlers[0];
+    act(() => {
+      h({ payload: { type: "enter", paths: ["/tmp/server.log"], position: { x: 300, y: 200 } } });
+    });
+    const overlay = screen.getByTestId("ai-drop-overlay");
+    expect(overlay.textContent).toContain("没有可加入的图片");
+    expect(overlay.textContent).toContain("server.log");
+    expect(overlay.textContent).not.toContain("不经过脱敏");
   });
 
   it("落在面板外的拖入不接", async () => {

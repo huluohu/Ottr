@@ -214,6 +214,7 @@ export function DiagnosePanel({
             ? t("ai.attach.dropTitle", { n: summary.images.length })
             : t("ai.attach.dropNone"),
         skip: skipped.length > 0 ? t("ai.attach.dropSkip", { names: names(skipped) }) : null,
+        images: summary.images.length > 0,
       });
     }).then((unlisten) => {
       if (disposed) unlisten();

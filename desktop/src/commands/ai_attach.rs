@@ -192,6 +192,11 @@ pub async fn ai_attach_read_image(
     tokio::task::spawn_blocking(move || read_image_inner(&drops, &path, Instant::now()))
         .await
         .map_err(|e| format!("read task failed: {e}"))?
+        .inspect_err(|err| {
+            // 前端把失败显示成「读取失败」——具体原因（多半是路径不在刚拖入的记账里）
+            // 留在这里，真机排障有据可查。
+            eprintln!("[ai-attach] dropped image not read: {err}");
+        })
 }
 
 // --- 剪贴板图片（2026-12-18）：Linux 的 WebKitGTK 触发 paste 事件但不把图片数据交给

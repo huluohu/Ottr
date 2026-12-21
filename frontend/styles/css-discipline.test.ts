@@ -304,11 +304,78 @@ describe("CSS 纪律守卫（评审整改防复发）", () => {
       expect(css).not.toMatch(/var\(--radius-[a-z]+,/);
     });
 
-    it("更新状态行的动作钮不参与收缩、错误文案可断行（2026-11-03 用户反馈「按钮都变形了」：reqwest 原始报错是一整句带 URL 的长串，在 flex 行里把「检查更新」按钮压到文字宽度不足 → 文字竖排成两行；同 MCP 授权行「勾选文字被挤成竖排」的同一病根）", () => {
-      expect(css).toMatch(/\.update-status-row > button \{[^}]*flex: none/s);
-      expect(css).toMatch(/\.update-status-row > button \{[^}]*white-space: nowrap/s);
-      expect(css).toMatch(/\.update-status-row > \.form-error \{[^}]*min-width: 0/s);
-      expect(css).toMatch(/\.update-status-row > \.form-error \{[^}]*overflow-wrap: anywhere/s);
+    it("状态行（.settings-sub，更新检查的出错重试 / 立即重启在此）的动作钮不参与收缩、错误文案可断行（2026-11-03 用户反馈「按钮都变形了」：reqwest 原始报错是一整句带 URL 的长串，在 flex 行里把「检查更新」按钮压到文字宽度不足 → 文字竖排成两行；同 MCP 授权行「勾选文字被挤成竖排」的同一病根）", () => {
+      expect(css).toMatch(/\.settings-sub > button \{[^}]*flex: none/s);
+      expect(css).toMatch(/\.settings-sub > button \{[^}]*white-space: nowrap/s);
+      expect(css).toMatch(/\.settings-sub > \.form-error \{[^}]*min-width: 0/s);
+      expect(css).toMatch(/\.settings-sub > \.form-error \{[^}]*overflow-wrap: anywhere/s);
+    });
+
+    it("关于页外链四行在卡片里：行间线与内边距落在格子上一份（2026-12-21）", () => {
+      // 行壳是 display: contents，线与内边距只能画在格子（标签 / 链接）上。
+      expect(css).toMatch(/^\.about-links > \.about-link-line \+ \.about-link-line > \* \{$/m);
+      expect(css).toMatch(/^\.about-links > \.about-link-line > \* \{$/m);
+      // 两格之间不留列间距，上下两格的线才首尾相接成一条。
+      expect(css).not.toMatch(/\.about-links \{[^}]*gap:/s);
+    });
+  });
+
+  // 2026-12-21 设置页统一版式（用户需求「每个页签下的设置项合理分组、优化样式，
+  // 现在看着很乱」）：此前只有「通用」一个页签用分组卡片，其余各写各的。九个
+  // 页签共用一套后，把最容易走样的几处结构钉死。
+  describe("设置页统一版式（2026-12-21）", () => {
+    const css = allAppCss();
+
+    it("分组的动作槽靠右贴卡片右缘，且不参与收缩", () => {
+      expect(css).toMatch(/\.settings-group-actions \{[^}]*margin-left: auto/s);
+      expect(css).toMatch(/\.settings-group-actions \{[^}]*flex: none/s);
+    });
+
+    it("隶属行里的状态文字必须能折行，行内的短状态才不折行（2026-12-21 真机：「测试连接」的报错是一整句带地址的长文案，不折行时右侧被裁掉、整页多出横向滚动条）", () => {
+      expect(css).not.toMatch(/^\.settings-status \{[^}]*white-space/ms);
+      expect(css).toMatch(/^\.settings-sub > \.settings-status \{[^}]*white-space: normal/ms);
+      expect(css).toMatch(/^\.settings-sub > \.settings-status \{[^}]*overflow-wrap: anywhere/ms);
+      expect(css).toMatch(/^\.settings-row > \.settings-status \{[^}]*white-space: nowrap/ms);
+    });
+
+    it("表单行里的「控件撑满」规则不含单选 / 勾选框（2026-12-21 真机：WebKitGTK 把单选框的 width:100% 当成「最小宽度 = 所在标签的宽度」，圆点压到选项文字上；Chromium 把它当 0，浏览器预览里看不出来）", () => {
+      // 行首锚定：只认不带 :not(...) 的旧写法
+      expect(css).not.toMatch(/^\.form-row input,\s*$/m);
+      expect(css).not.toMatch(/^\.form-row input \{/m);
+      expect(css).toMatch(
+        /^\.form-row input:not\(\[type="radio"\]\):not\(\[type="checkbox"\]\),\s*$/m,
+      );
+    });
+
+    it("列表条目的操作区不换行：只有说明列可收缩，开关与操作都不收缩", () => {
+      expect(css).toMatch(/\.settings-item \{[^}]*grid-template-columns: auto minmax\(0, 1fr\) auto/s);
+      expect(css).toMatch(/\.settings-item > \.settings-item-actions \{[^}]*flex: none/s);
+      expect(css).toMatch(/\.settings-item > \.settings-item-name \{[^}]*min-width: 0/s);
+    });
+
+    it("卡内行不带外边距（行间只有发丝线，间距靠内边距）", () => {
+      expect(css).toMatch(/\.settings-card > \.settings-row \{[^}]*margin: 0/s);
+    });
+
+    it("运行状态的圆点跟随文字色，正常态用 success 文字键（accent 实底色不作文字）", () => {
+      expect(css).toMatch(/\.settings-status\[data-tone="ok"\] \{[^}]*color: var\(--color-success\)/s);
+      expect(css).not.toMatch(/\.settings-status[^{]*\{[^}]*color: var\(--color-accent\)/s);
+    });
+
+    it("分组动作的浅青按钮：文字用 accent-text，底色是 accent 的半透明混合", () => {
+      expect(css).toMatch(/\.btn-tonal \{[^}]*color: var\(--color-accent-text\)/s);
+      expect(css).toMatch(
+        /\.btn-tonal \{[^}]*background: color-mix\(in srgb, var\(--color-accent\) 10%, transparent\)/s,
+      );
+    });
+
+    it("左侧导航选中项的文字用 on-accent（白字压青绿在深色主题下看不清）", () => {
+      expect(css).toMatch(/\.settings-nav button\[aria-selected="true"\] \{[^}]*color: var\(--color-on-accent\)/s);
+      expect(css).not.toMatch(/\.settings-nav button\[aria-selected="true"\] \{[^}]*#ffffff/s);
+    });
+
+    it("页签标题不再带下划分隔线（分组卡片已经分出层次）", () => {
+      expect(css).toMatch(/\.settings-dialog h3\.settings-pane-title \{[^}]*border-bottom: none/s);
     });
   });
 });

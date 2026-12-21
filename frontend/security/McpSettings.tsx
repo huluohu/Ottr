@@ -1,8 +1,8 @@
-// McpSettings（Phase 4 Task 3，C1；UI 批次一 Task 4 迁右侧 dock）：MCP server
-// 设置面板（工具菜单 → workspace/ToolDialog 弹框承载，开合由 toolDialog 单槽驱动；
-// 组件逻辑零改动，仅外壳从 overlay 对话框换为 dock 内容形态）。
+// McpSettings（Phase 4 Task 3，C1；UI 批次一 Task 4 迁右侧 dock；
+// 2026-12-21 设置页统一版式：外壳改页标题 + SettingsGroup 分组卡片，
+// 命令与参数、禁用条件、保存时机均不变）。
 // * 总开关（settings mcp.enabled；Rust 侧同步起/停 UDS listener，改设即生效）；
-// * 运行状态行：监听中/已停止 + socket 绝对路径（客户端接入配置说明用）；
+// * 运行状态行：监听中/已停止 + socket 绝对路径并入同一行（客户端接入配置说明用）；
 // * 接入片段：`ottr-mcp` relay 子进程的标准 mcpServers 配置形态
 //   （socket 路径经 --socket 显式传入，完整文档见 docs/mcp.md）；
 // * 授权矩阵：主机粒度 can_list / can_exec / exec_approval 三个开关 +
@@ -21,6 +21,13 @@ import {
 import { Switch } from "../ui/Switch";
 import { Checkbox } from "../ui/Checkbox";
 import { InfoHint } from "../ui/InfoHint";
+import {
+  SettingsGroup,
+  SettingsRow,
+  SettingsItem,
+  SettingsEmpty,
+  StatusText,
+} from "../ui/SettingsGroup";
 import { McpClientSettings } from "./McpClientSettings";
 
 export interface McpSettingsProps {
@@ -178,184 +185,212 @@ export function McpSettings({ open }: McpSettingsProps) {
     : null;
 
   return (
-    // dock 内容形态（T4）：标题由 dock 壳供给；底部关闭按钮保留（长内容
-    // 滚动后无需回到 dock 头部即可关闭）。
-    <div className="dock-entity settings-dialog" role="region" aria-label={t("mcp.title")} data-testid="mcp-settings">
-        <section aria-label={t("mcp.serverSection")} data-testid="mcp-server-section">
-          <h3>{t("mcp.serverSection")}</h3>
-          {/* 开关行 div 包行（2026-10-16 用户反馈：label 包行全行可点命中面过大），
-              可访问名经 Switch label prop 补回。 */}
-          <div className="settings-row" data-testid="mcp-enabled-row">
-            <span className="settings-label">{t("mcp.enabled")}</span>
-            <InfoHint text={t("mcp.enabledHint")} />
-            <Switch
-              testid="mcp-enabled-toggle"
-              label={t("mcp.enabled")}
-              checked={status?.enabled ?? false}
-              onChange={(e) => toggleEnabled(e.currentTarget.checked)}
-            />
-          </div>
-          <div className="settings-row" data-testid="mcp-listening">
-            <span className="settings-label">{t("mcp.listening")}</span>
-            <span className={`vault-mode-badge ${status?.listening ? "vault-mode-keyring" : ""}`}>
-              {status?.listening ? t("mcp.listeningOn") : t("mcp.listeningOff")}
-            </span>
-          </div>
-          {/* 审批超时可配（2026-10-13「MCP 深化」）：改配 = 落盘 + 监听中重启
-              listener（新引擎新超时即时生效；在途审批随重启清空——开关翻转同
-              语义）。范围 10-600s 由 Rust 注册表拒绝，UI 给四档常用值。 */}
-          <label className="settings-row" data-testid="mcp-approval-timeout-row">
-            <span className="settings-label">{t("mcp.approvalTimeout")}</span>
-            <InfoHint text={t("mcp.approvalTimeoutHint")} />
-            <select
-              data-testid="mcp-approval-timeout"
-              value={status?.approval_timeout ?? 60}
-              onChange={(e) => setApprovalTimeout(Number(e.currentTarget.value))}
-            >
-              {[30, 60, 120, 300].map((secs) => (
-                <option key={secs} value={secs}>
-                  {t("mcp.approvalTimeoutSecs", { count: secs })}
-                </option>
-              ))}
-            </select>
-          </label>
-          {socket && (
-            <p className="settings-hint" data-testid="mcp-socket-path">
-              {t("mcp.socketPath")}: <code>{socket}</code>
-            </p>
-          )}
-          <div className="settings-row">
-            <span className="settings-label">{t("mcp.snippetToggle")}</span>
-            <InfoHint text={t("mcp.snippetHint")} />
-            <button type="button" data-testid="mcp-toggle-snippet" onClick={() => setShowSnippet((v) => !v)}>
-              {t("mcp.snippetToggle")}
-            </button>
-          </div>
-          {showSnippet && (
-            <div data-testid="mcp-snippet">
-              <InfoHint text={t("mcp.snippetDocs")} />
-              {socket && !relayPath && (
-                <p className="form-error" data-testid="mcp-relay-missing">
-                  {t("mcp.relayMissing")}
-                </p>
-              )}
-              {/* 代码块自带右上角复制钮（2026-10-31 用户需求）：pre 横向滚动
-                  兜底长路径——不再把设置页撑出横向滚动条。 */}
-              {snippet && (
-                <div className="mcp-snippet">
-                  <button
-                    type="button"
-                    className="mcp-snippet-copy"
-                    data-testid="mcp-copy-snippet"
-                    onClick={() => void copySnippet()}
-                  >
-                    {snippetCopied ? t("mcp.snippetCopied") : t("mcp.snippetCopy")}
-                  </button>
-                  <pre className="mcp-snippet-pre">
-                    <code>{snippet}</code>
-                  </pre>
-                </div>
-              )}
-              {!snippet && (
-                <pre className="mcp-snippet-pre">
-                  <code>{t("mcp.snippetUnavailable")}</code>
-                </pre>
-              )}
-            </div>
-          )}
-        </section>
+    // 2026-12-21 设置页统一版式：页标题 + 「MCP 服务」「主机授权」两组（旧
+    // dock 内容外壳类名已去，版式组件见 ui/SettingsGroup）。
+    <div role="region" aria-label={t("mcp.title")} data-testid="mcp-settings">
+      <h3 className="settings-pane-title">{t("settings.sectionMcp")}</h3>
 
-        <section aria-label={t("mcp.grantsSection")} data-testid="mcp-grants-section">
-          <div className="settings-head">
-            <h3>{t("mcp.grantsSection")}</h3>
-            <InfoHint text={t("mcp.grantsHint")} />
+      <SettingsGroup title={t("mcp.serverSection")} testid="mcp-server-group">
+        {/* 开关行 div 包行（2026-10-16 用户反馈：label 包行全行可点命中面过大），
+            可访问名经 Switch label prop 补回。 */}
+        <SettingsRow label={t("mcp.enabled")} hint={t("mcp.enabledHint")} testid="mcp-enabled-row">
+          <Switch
+            testid="mcp-enabled-toggle"
+            label={t("mcp.enabled")}
+            checked={status?.enabled ?? false}
+            onChange={(e) => toggleEnabled(e.currentTarget.checked)}
+          />
+        </SettingsRow>
+        {/* 运行状态（圆点 + 文字）：监听中把 socket 路径并入同一行（内联
+            code），不再单独渲染「Socket: 路径」提示行。 */}
+        <SettingsRow label={t("mcp.listening")} testid="mcp-listening">
+          <StatusText tone={status?.listening ? "ok" : undefined}>
+            {status?.listening ? (
+              <>
+                {t("mcp.listeningOn")}
+                {socket && (
+                  <>
+                    {" · "}
+                    <code data-testid="mcp-socket-path">{socket}</code>
+                  </>
+                )}
+              </>
+            ) : (
+              t("mcp.listeningOff")
+            )}
+          </StatusText>
+        </SettingsRow>
+        {/* 审批超时可配（2026-10-13「MCP 深化」）：改配 = 落盘 + 监听中重启
+            listener（新引擎新超时即时生效；在途审批随重启清空——开关翻转同
+            语义）。范围 10-600s 由 Rust 注册表拒绝，UI 给四档常用值。 */}
+        <SettingsRow
+          label={t("mcp.approvalTimeout")}
+          hint={t("mcp.approvalTimeoutHint")}
+          testid="mcp-approval-timeout-row"
+        >
+          {/* 行改 div 版式后可访问名由 aria-label 补回（原 label 包行的隐式关联） */}
+          <select
+            data-testid="mcp-approval-timeout"
+            aria-label={t("mcp.approvalTimeout")}
+            value={status?.approval_timeout ?? 60}
+            onChange={(e) => setApprovalTimeout(Number(e.currentTarget.value))}
+          >
+            {[30, 60, 120, 300].map((secs) => (
+              <option key={secs} value={secs}>
+                {t("mcp.approvalTimeoutSecs", { count: secs })}
+              </option>
+            ))}
+          </select>
+        </SettingsRow>
+        <SettingsRow label={t("mcp.snippetToggle")} hint={t("mcp.snippetHint")}>
+          <button
+            type="button"
+            className="btn"
+            data-testid="mcp-toggle-snippet"
+            aria-expanded={showSnippet}
+            onClick={() => setShowSnippet((v) => !v)}
+          >
+            {showSnippet ? t("mcp.snippetHide") : t("mcp.snippetShow")}
+          </button>
+        </SettingsRow>
+        {showSnippet && (
+          <div className="settings-card-pad" data-testid="mcp-snippet">
+            <InfoHint text={t("mcp.snippetDocs")} />
+            {socket && !relayPath && (
+              <p className="form-error" data-testid="mcp-relay-missing">
+                {t("mcp.relayMissing")}
+              </p>
+            )}
+            {/* 代码块自带右上角复制钮（2026-10-31 用户需求）：pre 横向滚动
+                兜底长路径——不再把设置页撑出横向滚动条。 */}
+            {snippet && (
+              <div className="mcp-snippet">
+                <button
+                  type="button"
+                  className="mcp-snippet-copy"
+                  data-testid="mcp-copy-snippet"
+                  onClick={() => void copySnippet()}
+                >
+                  {snippetCopied ? t("mcp.snippetCopied") : t("mcp.snippetCopy")}
+                </button>
+                <pre className="mcp-snippet-pre">
+                  <code>{snippet}</code>
+                </pre>
+              </div>
+            )}
+            {!snippet && (
+              <pre className="mcp-snippet-pre">
+                <code>{t("mcp.snippetUnavailable")}</code>
+              </pre>
+            )}
           </div>
-          {grants.length === 0 && (
-            <p className="settings-hint" data-testid="mcp-no-grants">
-              {t("mcp.noGrants")}
-            </p>
-          )}
-          {grants.map((g) => (
-            <div key={g.id} className="settings-row mcp-grant-row" data-testid={`mcp-grant-${g.host_id}`}>
-              <span className="settings-label">{hostName(g.host_id)}</span>
-              <label>
-                <Checkbox
-                  testid={`mcp-can-list-${g.host_id}`}
-                  checked={g.can_list}
-                  onChange={(e) => flipGrant(g, { can_list: e.currentTarget.checked })}
-                />{" "}
-                {t("mcp.canList")}
-              </label>
-              <label>
-                <Checkbox
-                  testid={`mcp-can-exec-${g.host_id}`}
-                  checked={g.can_exec}
-                  onChange={(e) => flipGrant(g, { can_exec: e.currentTarget.checked })}
-                />{" "}
-                {t("mcp.canExec")}
-              </label>
-              <label>
-                <Checkbox
-                  testid={`mcp-approval-${g.host_id}`}
-                  checked={g.exec_approval}
-                  onChange={(e) => flipGrant(g, { exec_approval: e.currentTarget.checked })}
-                />{" "}
-                {t("mcp.approval")}
-              </label>
-              <input
-                type="text"
-                data-testid={`mcp-read-paths-${g.host_id}`}
-                placeholder={t("mcp.readPathsPlaceholder")}
-                value={pathsDraft[g.id] ?? g.read_paths.join(", ")}
-                onChange={(e) => {
-                  // currentTarget 在事件派发结束后即被 React 置空——先取值再进 updater。
-                  const v = e.currentTarget.value;
-                  setPathsDraft((d) => ({ ...d, [g.id]: v }));
-                }}
-                onBlur={() => savePaths(g)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") savePaths(g);
-                }}
-              />
+        )}
+      </SettingsGroup>
+
+      <SettingsGroup
+        title={t("mcp.grantsSection")}
+        hint={t("mcp.grantsHint")}
+        description={t("mcp.execNote")}
+        testid="mcp-grants-group"
+      >
+        {grants.length === 0 && (
+          <SettingsEmpty>
+            <span data-testid="mcp-no-grants">{t("mcp.noGrants")}</span>
+          </SettingsEmpty>
+        )}
+        {/* 授权条目（列表一行一条）：第一行主机名 + 删除，第二行（wide-meta）
+            三个权限勾选 + read_paths 白名单输入框（撑满余下宽度）。 */}
+        {grants.map((g) => (
+          <SettingsItem
+            key={g.id}
+            wideMeta
+            name={hostName(g.host_id)}
+            testid={`mcp-grant-${g.host_id}`}
+            actions={
               <button
                 type="button"
+                className="btn btn-ghost btn-sm danger"
                 data-testid={`mcp-grant-delete-${g.host_id}`}
                 onClick={() => void run(() => vaultApi.mcp.grantsDelete(g.id))}
               >
                 {t("common.delete")}
               </button>
-            </div>
-          ))}
-          {addable.length > 0 && (
-            <label className="settings-row" data-testid="mcp-add-row">
-              <span className="settings-label">{t("mcp.add")}</span>
-              <select
-                data-testid="mcp-add-select"
-                value={0}
-                onChange={(e) => addGrant(Number(e.currentTarget.value))}
-              >
-                <option value={0}>{t("mcp.addPick")}</option>
-                {addable.map((h) => (
-                  <option key={h.id} value={h.id}>
-                    {h.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-          <p className="settings-hint">{t("mcp.execNote")}</p>
-        </section>
-
-        {error && (
-          <p className="form-error" data-testid="mcp-error">
-            {error}
-          </p>
+            }
+            meta={
+              <>
+                <label>
+                  <Checkbox
+                    testid={`mcp-can-list-${g.host_id}`}
+                    checked={g.can_list}
+                    onChange={(e) => flipGrant(g, { can_list: e.currentTarget.checked })}
+                  />{" "}
+                  {t("mcp.canList")}
+                </label>
+                <label>
+                  <Checkbox
+                    testid={`mcp-can-exec-${g.host_id}`}
+                    checked={g.can_exec}
+                    onChange={(e) => flipGrant(g, { can_exec: e.currentTarget.checked })}
+                  />{" "}
+                  {t("mcp.canExec")}
+                </label>
+                <label>
+                  <Checkbox
+                    testid={`mcp-approval-${g.host_id}`}
+                    checked={g.exec_approval}
+                    onChange={(e) => flipGrant(g, { exec_approval: e.currentTarget.checked })}
+                  />{" "}
+                  {t("mcp.approval")}
+                </label>
+                <input
+                  type="text"
+                  data-testid={`mcp-read-paths-${g.host_id}`}
+                  placeholder={t("mcp.readPathsPlaceholder")}
+                  value={pathsDraft[g.id] ?? g.read_paths.join(", ")}
+                  onChange={(e) => {
+                    // currentTarget 在事件派发结束后即被 React 置空——先取值再进 updater。
+                    const v = e.currentTarget.value;
+                    setPathsDraft((d) => ({ ...d, [g.id]: v }));
+                  }}
+                  onBlur={() => savePaths(g)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") savePaths(g);
+                  }}
+                />
+              </>
+            }
+          />
+        ))}
+        {addable.length > 0 && (
+          <SettingsRow label={t("mcp.add")} testid="mcp-add-row">
+            {/* 行改 div 版式后可访问名由 aria-label 补回（原 label 包行的隐式关联） */}
+            <select
+              data-testid="mcp-add-select"
+              aria-label={t("mcp.add")}
+              value={0}
+              onChange={(e) => addGrant(Number(e.currentTarget.value))}
+            >
+              <option value={0}>{t("mcp.addPick")}</option>
+              {addable.map((h) => (
+                <option key={h.id} value={h.id}>
+                  {h.name}
+                </option>
+              ))}
+            </select>
+          </SettingsRow>
         )}
+      </SettingsGroup>
 
-        {/* --- 客户端侧（Ottr 作为 MCP 客户端：连外部 MCP server）---
-            与上面的 server 侧分区同域（MCP 配置面），组件自持清单/工具/调用
-            三块子面板。 */}
-        <McpClientSettings />
+      {error && (
+        <p className="form-error" data-testid="mcp-error">
+          {error}
+        </p>
+      )}
+
+      {/* --- 客户端侧（Ottr 作为 MCP 客户端：连外部 MCP server）---
+          与上面的 server 侧分组同域（MCP 配置面），组件自持清单/工具/调用
+          三块子面板。 */}
+      <McpClientSettings />
 
     </div>
   );

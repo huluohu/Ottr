@@ -500,125 +500,6 @@
   max-height: 88vh;
   overflow-y: auto;
 }
-/* 告警规则列表（旧形态保留：小卡纵排） */
-.ai-rule-list {
-  list-style: none;
-  margin: 0 0 8px;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-/* Provider 列表重排（2026-10-16 用户反馈「布局有点紧」，参照 Workbuddy
- * 自定义模型卡片）：单卡承载全部行、行间发丝线分隔；行内 = 名称（+徽标）
- * · 类型·模型（弱化、可截断）· 动作右对齐；行高有呼吸感。 */
-.ai-provider-list {
-  list-style: none;
-  margin: 0 0 var(--space-3);
-  padding: 0;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-lg);
-  background: var(--surface-raised);
-  overflow: hidden;
-}
-.ai-provider-row {
-  display: flex;
-  flex-wrap: wrap; /* 测试结果行（flex-basis:100%）换行独占 */
-  align-items: center;
-  gap: var(--space-1) var(--space-3);
-  padding: var(--space-2) var(--space-3);
-  border-bottom: 1px solid var(--border-subtle);
-}
-.ai-provider-row:last-child {
-  border-bottom: none;
-}
-.ai-provider-name {
-  font-weight: 600;
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.ai-default-badge {
-  font-size: var(--text-2xs);
-  background: var(--color-accent);
-  color: var(--color-on-accent);
-  border-radius: var(--radius-sm);
-  padding: 0 6px;
-}
-/* Mock provider「测试用」徽标（批次三 T3，审计 16）：与默认徽标同形，警示色相 */
-.ai-mock-badge {
-  font-size: var(--text-2xs);
-  border: 1px solid var(--color-warning);
-  color: var(--color-warning);
-  border-radius: var(--radius-sm);
-  padding: 0 6px;
-}
-/* 启用/禁用（2026-10-16）：行首开关 + 禁用行弱化 + 「已禁用」弱化徽标 */
-.ai-provider-row > .ui-switch {
-  flex: none;
-}
-/* 自动档授权面（2026-11-04 第三步）：逐主机的写类别勾选组。
-   勾选框用原生 checkbox——设置页的类别是多选控件（段控是单选，不适用）；
-   样式与本仓既有 checkbox 一致（见 06-import-dialog.css 同款）。 */
-.ai-auto-categories {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-1) var(--space-3);
-  flex: 1 1 100%;
-}
-.ai-auto-category {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: var(--text-xs);
-  color: var(--fg-muted);
-}
-.ai-auto-category input[type="checkbox"] {
-  accent-color: var(--color-accent);
-}
-.ai-provider-row[data-enabled="false"] .ai-auto-categories {
-  opacity: 0.55;
-}
-.ai-provider-row[data-disabled="true"] .ai-provider-name,
-.ai-provider-row[data-disabled="true"] .ai-provider-meta {
-  opacity: 0.55;
-}
-.ai-disabled-badge {
-  font-size: var(--text-2xs);
-  border: 1px solid var(--fg-muted);
-  color: var(--fg-muted);
-  border-radius: var(--radius-sm);
-  padding: 0 6px;
-}
-.ai-provider-meta {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: var(--text-xs);
-  color: var(--fg-muted);
-}
-.ai-provider-actions {
-  display: flex;
-  gap: 6px;
-  flex: none;
-}
-.ai-provider-actions button {
-  font-size: var(--text-xs);
-  padding: 0.1em 0.6em;
-  box-shadow: none;
-}
-/* 测试结果独占一行（flex 换行基线） */
-.ai-provider-row .settings-hint {
-  flex-basis: 100%;
-  margin: 0;
-}
-.ai-test-ok {
-  color: var(--color-success);
-}
 .ai-presets {
   display: flex;
   gap: 6px;
@@ -628,27 +509,6 @@
 .ai-preset {
   font-size: var(--text-2xs);
   padding: 1px 8px;
-}
-.ai-rule-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: var(--text-xs);
-}
-.ai-rule-pattern {
-  flex: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  opacity: 0.75;
-}
-.ai-rule-add {
-  display: flex;
-  gap: 6px;
-}
-.ai-rule-add input {
-  flex: 1;
-  min-width: 0;
 }
 
 /* 端口转发中心（Phase 2 Task 1，B7 上半；T4 迁 dock）：容器样式
@@ -920,16 +780,6 @@
   font-size: var(--text-xs);
   font-weight: 600;
   opacity: 0.85;
-}
-
-
-/* Provider 标题行（2026-10-21 用户反馈）：「添加 Provider」从列表下方移到
- * 标题右侧——添加入口与所添加的目标同位，滚动到脱敏区不再被按钮打断。 */
-.ai-providers-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
 }
 
 /* --- 工具调用（批次五 P2）：待确认卡片 + 工具返回 ---------------------- */

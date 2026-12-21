@@ -1,12 +1,15 @@
-// 设置 → 快捷键（改键）——参考外部设计稿的表格式布局：
-// 工具行（全部恢复默认 | 搜索）→ 表（命令 | 按键绑定 | 作用域 | 操作）。
+// 设置 → 快捷键（改键）——表格式布局（2026-12-21 设置页统一版式：参照原型
+// 「设置页-改版示意」按类别分组）：页标题 → 工具行（全部恢复默认 | 搜索）→
+// 表（表头「命令 | 按键绑定 | 操作」吸顶；每组一行组名行，组内动作保持
+// registry 顺序；「作用域」列整列同值已移除）。
 // 按键绑定以键帽芯片逐键呈现，铅笔进入行内捕获；捕获期冲突**不退出**——
 // 行内报「与「X」冲突」并保持监听，直接重按新组合即可；Backspace 恢复该行
 // 默认；Esc 取消。恢复默认 = 删除覆盖条目（trash 图标，仅覆盖行显示）。
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   ACTIONS,
+  SHORTCUT_GROUPS,
   acceleratorParts,
   findConflictGroups,
   platform as detectPlatform,
@@ -163,8 +166,9 @@ export function ShortcutSettings() {
 
   return (
     <div className="shortcut-settings" data-testid="shortcuts-pane-content" role="region" aria-label={t("settings.sectionShortcuts")}>
+      <h3 className="settings-pane-title">{t("settings.sectionShortcuts")}</h3>
       <div className="shortcut-toolbar">
-        <button className="btn-compact shortcut-reset-all" data-testid="shortcuts-reset-all" onClick={() => void resetEverything()}>
+        <button className="btn btn-compact shortcut-reset-all" data-testid="shortcuts-reset-all" onClick={() => void resetEverything()}>
           <UndoIcon />
           {t("settings.shortcuts.resetAll")}
         </button>
@@ -180,100 +184,113 @@ export function ShortcutSettings() {
         </div>
       </div>
 
-      <div className="shortcut-table" data-testid="shortcuts-list" role="table" aria-label={t("settings.sectionShortcuts")}>
-        <div className="shortcut-tr shortcut-head" role="row">
-          <span role="columnheader">{t("settings.shortcuts.colCommand")}</span>
-          <span role="columnheader">{t("settings.shortcuts.colBinding")}</span>
-          <span role="columnheader">{t("settings.shortcuts.colScope")}</span>
-          <span role="columnheader">{t("settings.shortcuts.colAction")}</span>
-        </div>
-        {rows.map((def) => {
-          const id = def.id;
-          const overridden = overrides[id] != null;
-          const accel = shortcutLabel(id, plat);
-          const chips = overridden
-            ? acceleratorParts(overrides[id]!, plat)
-            : accel
-              ? acceleratorParts(accel, plat)
-              : null;
-          const isCapturing = capturingId === id;
-          return (
-            <div className="shortcut-tr shortcut-row" data-testid={`shortcut-row-${id}`} role="row" key={id}>
-              <span className="shortcut-cmd" role="cell">
-                {t(def.labelKey)}
-              </span>
-              <span className="shortcut-binding" role="cell" data-testid={`shortcut-binding-${id}`}>
-                {isCapturing ? (
-                  <div
-                    className="shortcut-capture"
-                    data-testid={`shortcut-capture-${id}`}
-                    ref={captureRef}
-                    tabIndex={0}
-                    onKeyDown={(e) => onCaptureKeyDown(e, id)}
-                    onBlur={() => {
-                      // 失焦退出捕获（点击表格其他处 = 放弃本轮改键）
-                      setCapturingId(null);
-                      setCaptureError(null);
-                    }}
-                  >
-                    <span className="shortcut-capture-input">{t("settings.shortcuts.capturing")}</span>
-                    {captureError ? (
-                      <span className="shortcut-capture-err">{captureError}</span>
-                    ) : (
-                      <span className="shortcut-capture-hint">{t("settings.shortcuts.captureHint")}</span>
-                    )}
-                  </div>
-                ) : (
-                  <>
-                    <span className="shortcut-keys" data-testid={`shortcut-keys-${id}`}>
-                      {(chips ?? []).map((chip, i) => (
-                        <kbd className="shortcut-kbd" key={`${id}-${i}`}>
-                          {chip}
-                        </kbd>
-                      ))}
-                      {chips == null && <span className="settings-hint">—</span>}
-                      <button
-                        className="shortcut-icon-btn"
-                        data-testid={`shortcut-edit-${id}`}
-                        aria-label={t("settings.shortcuts.edit")}
-                        title={t("settings.shortcuts.edit")}
-                        onClick={() => {
-                          setResetError(null);
-                          setCaptureError(null);
-                          setCapturingId(id);
-                        }}
-                      >
-                        <PencilIcon />
-                      </button>
-                    </span>
-                  </>
-                )}
-              </span>
-              <span className="shortcut-scope" role="cell">
-                {t("settings.shortcuts.scopeGlobal")}
-              </span>
-              <span className="shortcut-act" role="cell">
-                {overridden && (
-                  <button
-                    className="shortcut-icon-btn"
-                    data-testid={`shortcut-reset-${id}`}
-                    aria-label={t("settings.shortcuts.reset")}
-                    title={t("settings.shortcuts.reset")}
-                    onClick={() => void resetOne(id)}
-                  >
-                    <TrashIcon />
-                  </button>
-                )}
-              </span>
-            </div>
-          );
-        })}
-        {rows.length === 0 && (
-          <div className="shortcut-tr">
-            <span className="settings-hint">{t("settings.shortcuts.noMatch")}</span>
-          </div>
-        )}
-      </div>
+      <table className="shortcut-table" data-testid="shortcuts-list" aria-label={t("settings.sectionShortcuts")}>
+        <thead>
+          <tr className="shortcut-head">
+            <th scope="col">{t("settings.shortcuts.colCommand")}</th>
+            <th scope="col">{t("settings.shortcuts.colBinding")}</th>
+            <th scope="col">{t("settings.shortcuts.colAction")}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {/* 组名行 + 组内动作行（动作行保持 registry 顺序）；搜索后空的小组
+              整组隐藏（组名行一并消失），全空时只出「没有匹配的动作」行。 */}
+          {SHORTCUT_GROUPS.map((group) => {
+            const groupRows = rows.filter((def) => def.group === group.id);
+            if (groupRows.length === 0) return null;
+            return (
+              <Fragment key={group.id}>
+                <tr className="shortcut-group" data-testid={`shortcut-group-${group.id}`}>
+                  <td colSpan={3}>{t(group.labelKey)}</td>
+                </tr>
+                {groupRows.map((def) => {
+                  const id = def.id;
+                  const overridden = overrides[id] != null;
+                  const accel = shortcutLabel(id, plat);
+                  const chips = overridden
+                    ? acceleratorParts(overrides[id]!, plat)
+                    : accel
+                      ? acceleratorParts(accel, plat)
+                      : null;
+                  const isCapturing = capturingId === id;
+                  return (
+                    <tr className="shortcut-row" data-testid={`shortcut-row-${id}`} key={id}>
+                      <td className="shortcut-cmd">{t(def.labelKey)}</td>
+                      <td className="shortcut-binding" data-testid={`shortcut-binding-${id}`}>
+                        {isCapturing ? (
+                          <div
+                            className="shortcut-capture"
+                            data-testid={`shortcut-capture-${id}`}
+                            ref={captureRef}
+                            tabIndex={0}
+                            onKeyDown={(e) => onCaptureKeyDown(e, id)}
+                            onBlur={() => {
+                              // 失焦退出捕获（点击表格其他处 = 放弃本轮改键）
+                              setCapturingId(null);
+                              setCaptureError(null);
+                            }}
+                          >
+                            <span className="shortcut-capture-input">{t("settings.shortcuts.capturing")}</span>
+                            {captureError ? (
+                              <span className="shortcut-capture-err">{captureError}</span>
+                            ) : (
+                              <span className="shortcut-capture-hint">{t("settings.shortcuts.captureHint")}</span>
+                            )}
+                          </div>
+                        ) : (
+                          <>
+                            <span className="shortcut-keys" data-testid={`shortcut-keys-${id}`}>
+                              {(chips ?? []).map((chip, i) => (
+                                <kbd className="shortcut-kbd" key={`${id}-${i}`}>
+                                  {chip}
+                                </kbd>
+                              ))}
+                              {chips == null && <span className="settings-hint">—</span>}
+                              <button
+                                className="shortcut-icon-btn"
+                                data-testid={`shortcut-edit-${id}`}
+                                aria-label={t("settings.shortcuts.edit")}
+                                title={t("settings.shortcuts.edit")}
+                                onClick={() => {
+                                  setResetError(null);
+                                  setCaptureError(null);
+                                  setCapturingId(id);
+                                }}
+                              >
+                                <PencilIcon />
+                              </button>
+                            </span>
+                          </>
+                        )}
+                      </td>
+                      <td className="shortcut-act">
+                        {overridden && (
+                          <button
+                            className="shortcut-icon-btn"
+                            data-testid={`shortcut-reset-${id}`}
+                            aria-label={t("settings.shortcuts.reset")}
+                            title={t("settings.shortcuts.reset")}
+                            onClick={() => void resetOne(id)}
+                          >
+                            <TrashIcon />
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </Fragment>
+            );
+          })}
+          {rows.length === 0 && (
+            <tr className="shortcut-empty">
+              <td colSpan={3}>
+                <span className="settings-hint">{t("settings.shortcuts.noMatch")}</span>
+              </td>
+            </tr>
+          )}
+        </tbody>
+      </table>
       {resetError && (
         <p className="form-error" data-testid="shortcuts-reset-error">
           {resetError}

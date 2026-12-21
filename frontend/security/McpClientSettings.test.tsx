@@ -282,3 +282,70 @@ describe("McpClientSettings", () => {
     );
   });
 });
+
+// --- 设置页统一版式（2026-12-21 用户需求「每个页签下的设置项合理分组、优化
+// 样式，现在看着很乱」）：外部 MCP 服务器并入分组卡片——小标题右侧放
+// 「添加服务器」，服务器一行一条（开关 / 名称 / 命令 / env / 操作）。 ---
+describe("设置页统一版式：外部 MCP 服务器组", () => {
+  it("分组：小标题 + 右侧「添加服务器」tonal 钮；空态提示落在卡片内", async () => {
+    seedInvoke({ servers: [] });
+    render(<McpClientSettings />);
+    const group = await screen.findByTestId("mcp-client-section");
+    // 组标题 h4 的首个子节点是标题文字（ⓘ 说明的「i」在后面的子节点里）。
+    expect(group.querySelector(".settings-group-title")?.childNodes[0]?.textContent).toBe(
+      "外部 MCP 服务器",
+    );
+    const add = screen.getByTestId("mcp-client-add");
+    expect(group.querySelector(".settings-group-actions")?.contains(add)).toBe(true);
+    expect(add.className).toBe("btn btn-tonal");
+    expect(add.textContent).toBe("添加服务器");
+    const empty = screen.getByTestId("mcp-client-empty");
+    expect(empty.closest(".settings-empty")).toBeTruthy();
+    expect(group.querySelector(".settings-card")?.contains(empty)).toBe(true);
+    expect(empty.textContent).toBe("还没有配置外部 MCP 服务器。");
+  });
+
+  it("服务器条目：leading 开关 / 名称 / meta（code 命令 + env 提示）/ ghost 操作 + danger 删除", async () => {
+    seedInvoke();
+    render(<McpClientSettings />);
+    const item = await screen.findByTestId("mcp-client-row-srv-1");
+    expect(item.className).toBe("settings-item");
+    // leading 启用开关（既有 testid 与无障碍名不变）。
+    const sw = screen.getByTestId("mcp-client-enabled-srv-1");
+    expect(item.contains(sw)).toBe(true);
+    expect(sw.classList.contains("ui-switch")).toBe(true);
+    expect(item.querySelector(".settings-item-name")?.textContent).toBe("文件系统");
+    // meta：命令与参数以内联 code 呈现（过长随说明行省略），env 变量名提示沿用既有键。
+    const cmd = screen.getByTestId("mcp-client-cmd-srv-1");
+    expect(cmd.tagName).toBe("CODE");
+    expect(cmd.textContent).toBe("npx -y @modelcontextprotocol/server-filesystem");
+    const meta = item.querySelector(".settings-item-meta");
+    expect(meta?.contains(cmd)).toBe(true);
+    const env = screen.getByTestId("mcp-client-env-srv-1");
+    expect(meta?.contains(env)).toBe(true);
+    expect(env.textContent).toBe("环境变量：API_TOKEN");
+    // 操作：查看工具 / 调用 / 编辑（ghost 小钮），删除再加 danger。
+    const actions = item.querySelector(".settings-item-actions");
+    for (const id of ["mcp-client-tools-srv-1", "mcp-client-call-srv-1", "mcp-client-edit-srv-1"]) {
+      const b = screen.getByTestId(id);
+      expect(actions?.contains(b)).toBe(true);
+      expect(b.className).toBe("btn btn-ghost btn-sm");
+    }
+    const del = screen.getByTestId("mcp-client-delete-srv-1");
+    expect(actions?.contains(del)).toBe(true);
+    expect(del.className).toBe("btn btn-ghost btn-sm danger");
+  });
+
+  it("调用失败标记：danger 状态行呈现（不再用 vault-mode-badge 徽标）", async () => {
+    seedInvoke();
+    render(<McpClientSettings />);
+    fireEvent.click(await screen.findByTestId("mcp-client-tools-srv-1"));
+    fireEvent.click(await screen.findByTestId("mcp-client-tool-call-boom"));
+    fireEvent.click(screen.getByTestId("mcp-client-call-run"));
+    const marker = await screen.findByTestId("mcp-client-call-iserror");
+    const st = marker.closest(".settings-status");
+    expect(st?.getAttribute("data-tone")).toBe("danger");
+    expect(st?.className).not.toContain("vault-mode-badge");
+    expect(marker.textContent).toContain("调用失败");
+  });
+});

@@ -14,12 +14,15 @@
 //   * 库级视图壳铺满主区
 //   * 无横向溢出
 //   * 设置模态盖住顶栏（z 刻度错序即红）
+//   * 设置页九个页签：页标题一行、分组动作贴卡片右缘、同一卡片各行控件右缘
+//     对齐、名称不折行（浅色 / 深色 / 窗口最小宽度各跑一遍）
 // 任何一条不满足 → 非零退出并列出每条失败。
 //
 // 用法：
 //   node scripts/verify-views.mjs                # 自起 vite（1420）→ 跑完即关
 //   OTTR_VIEWS_URL=http://localhost:1420 node scripts/verify-views.mjs
 //   node scripts/verify-views.mjs --out verify/views   # 截图输出目录
+//   node scripts/verify-views.mjs --only settings-      # 只跑名字含该片段的视图（改版时快速复测）
 //
 // 截图落在 --out（默认 verify/views，gitignore）：作为人工复核证据留存；
 // 与上一发布版的同名截图并排对比，任何肉眼可见的差异都该能被上面某条几何
@@ -70,10 +73,25 @@ const VIEWS = [
   { name: "jumpchains", kind: "library", url: "?view=jumpchains" },
   // 模态遮罩必须盖住顶栏（z 刻度：--z-overlay > --z-topbar）
   { name: "settings", kind: "modal", url: "?settings=general" },
+  // 设置页九个页签（2026-12-21 设置页统一版式）：每个页签浅色 / 深色各跑一遍。
+  // 放在清单末尾——它们靠 window.name 带主题，跑完清掉，不影响前面的视图。
+  ...[
+    "general",
+    "security",
+    "sync",
+    "alerts",
+    "mcp",
+    "appearance",
+    "shortcuts",
+    "ai",
+    "about",
+  ].map((pane) => ({ name: `settings-${pane}`, kind: "settings-pane", url: `?settings=${pane}` })),
 ];
 
 const BASE_URL = process.env.OTTR_VIEWS_URL ?? "";
 const OUT_DIR = path.resolve(process.cwd(), arg("out") ?? "verify/views");
+/** 只跑名字含该片段的视图（缺省全跑）。 */
+const ONLY = arg("only") ?? "";
 const VIEWPORT = { width: 1280, height: 896 };
 
 function arg(name) {
@@ -751,6 +769,100 @@ const CHECKS = {
     return failures;
   },
 
+  // 设置页的一个页签（2026-12-21 设置页统一版式）：九个页签共用一套版式——
+  // 页标题一行；分组 = 小标题行 + 卡片；行 = 名称在左、控件右靠。钉住：
+  //   * 页标题有且只有一行，文字与左侧选中的导航项一致；
+  //   * 内容不横向溢出；
+  //   * 小标题与卡片左缘对齐；分组动作贴卡片右缘、与小标题同行、按钮文字不折行；
+  //   * 行的名称不折成多行（表单类的定宽名称列允许折行）；
+  //   * 同一张卡片里各行的控件右缘一致（控件被挤歪 / 悬空即红）。
+  "settings-pane": () => {
+    const failures = [];
+    const r = (el) => el.getBoundingClientRect();
+    const shown = (el) => {
+      const b = r(el);
+      return b.width > 0 && b.height > 0;
+    };
+    const dlg = document.querySelector(".settings-dialog");
+    const panes = document.querySelector(".settings-panes");
+    if (!dlg || !panes) return ["设置对话框未渲染"];
+    const paneId = new URLSearchParams(location.search).get("settings");
+    const pane = paneId ? document.getElementById(`settings-pane-${paneId}`) : null;
+    if (!pane || pane.hidden) return ["当前页签没有渲染或没有显示"];
+    // 页标题
+    const titles = [...pane.querySelectorAll("h3.settings-pane-title")].filter(shown);
+    if (titles.length !== 1) failures.push(`页标题应有且只有一行，实际 ${titles.length} 行`);
+    const navSel = document.querySelector('.settings-nav button[aria-selected="true"]');
+    if (titles.length === 1 && navSel && titles[0].textContent.trim() !== navSel.textContent.trim()) {
+      failures.push(`页标题「${titles[0].textContent.trim()}」与选中的导航项「${navSel.textContent.trim()}」不一致`);
+    }
+    // 横向不溢出
+    if (panes.scrollWidth > panes.clientWidth + 1) {
+      failures.push(`页签内容横向溢出（内容 ${panes.scrollWidth} > 可视 ${panes.clientWidth}）`);
+    }
+    // 报错里引用的名称：去掉组名旁 ⓘ 的无障碍文字（一个 i）
+    const name = (el) => {
+      if (!el) return "";
+      const copy = el.cloneNode(true);
+      copy.querySelectorAll(".info-hint").forEach((x) => x.remove());
+      return (copy.textContent || "").trim().replace(/\s+/g, " ").slice(0, 14);
+    };
+    // 分组小标题行
+    for (const group of pane.querySelectorAll(".settings-group")) {
+      if (!shown(group)) continue;
+      const card = group.querySelector(".settings-card");
+      const head = group.querySelector(".settings-group-head");
+      const title = head?.querySelector(".settings-group-title");
+      if (!card || !head || !title) {
+        failures.push("分组缺小标题行或卡片");
+        continue;
+      }
+      const label = name(title);
+      if (Math.abs(r(title).left - r(card).left) > 1) failures.push(`「${label}」小标题与卡片左缘没对齐`);
+      const actions = head.querySelector(".settings-group-actions");
+      if (actions) {
+        const ar = r(actions);
+        const tr = r(title);
+        if (Math.abs(ar.right - r(card).right) > 1) {
+          failures.push(`「${label}」的分组动作没有贴到卡片右缘（差 ${Math.round(ar.right - r(card).right)}px）`);
+        }
+        if (Math.abs(ar.top + ar.height / 2 - (tr.top + tr.height / 2)) > 6) {
+          failures.push(`「${label}」的分组动作与小标题不在同一行`);
+        }
+        for (const b of actions.querySelectorAll("button")) {
+          if (r(b).height > 40) failures.push(`「${label}」的分组动作「${name(b)}」文字折成多行`);
+        }
+      }
+    }
+    // 行
+    for (const card of pane.querySelectorAll(".settings-card")) {
+      if (!shown(card)) continue;
+      const cardRight = r(card).right;
+      let edge = null;
+      const rows = card.querySelectorAll(
+        ":scope > .settings-row, :scope > .settings-item, :scope > .settings-foot, :scope > form > .settings-row, :scope > form > .settings-foot",
+      );
+      for (const row of rows) {
+        if (!shown(row)) continue;
+        const label = row.querySelector(":scope > .settings-label, :scope > .settings-item-name");
+        if (label && !row.classList.contains("form-row") && !row.querySelector(":scope > .settings-item-name")) {
+          const lh = parseFloat(getComputedStyle(label).lineHeight) || 20;
+          if (r(label).height > lh * 1.6) failures.push(`行「${name(label)}」的名称折成多行`);
+        }
+        const tail = row.lastElementChild;
+        if (!tail || tail === label) continue;
+        const k = r(tail).right;
+        const who = `行「${name(label) || name(tail) || tail.className || tail.tagName.toLowerCase()}」`;
+        if (k > cardRight - 4) failures.push(`${who}的控件顶到了卡片边上`);
+        if (edge === null) edge = k;
+        else if (Math.abs(k - edge) > 1) {
+          failures.push(`${who}的控件右缘与同卡片其它行不齐（差 ${Math.round(k - edge)}px）`);
+        }
+      }
+    }
+    return failures;
+  },
+
   "settings-ai-form": async () => {
     const failures = [];
     const r = (el) => el.getBoundingClientRect();
@@ -1138,6 +1250,18 @@ async function main() {
       deviceScaleFactor: 1,
       locale: "zh-CN",
     });
+    // 设置页签的主题带入：window.name 形如 ottr-theme:dark 时，在页面脚本启动前
+    // 写入主题键（与 README 配图脚本同一把钥匙）。window.name 跨导航保留，所以
+    // 每轮设置页签跑完要清掉，免得后面的视图被带着深色跑。
+    await context.addInitScript(() => {
+      const m = /^ottr-theme:(light|dark)$/.exec(window.name);
+      if (!m) return;
+      try {
+        localStorage.setItem("ottr.settings.theme", m[1]);
+      } catch {
+        /* 隐私模式等写不进去：这一轮会在上面的「主题没带上」检查里现形 */
+      }
+    });
     const page = await context.newPage();
     page.on("pageerror", (e) => {
       hadPageError = true;
@@ -1145,24 +1269,83 @@ async function main() {
     });
 
     for (const view of VIEWS) {
+      if (ONLY && !view.name.includes(ONLY)) continue;
       // 库级视图跑两轮（2026-11-12 补强）：空态（?empty=1）与有内容态。
       // 空态看不出列表密度下的排版问题，有内容态看不出空态的按钮悬空问题。
       const modes =
-        view.kind === "library" ? ["data", "empty"] : ["data"];
+        view.kind === "library"
+          ? ["data", "empty"]
+          : view.kind === "settings-pane"
+            ? ["light", "dark"]
+            : ["data"];
       for (const mode of modes) {
         const query = mode === "empty" ? "&empty=1" : "";
+        // 设置页签的主题经 window.name 带入（页面脚本启动前写入主题键，见 main 里登记的启动脚本）
+        if (view.kind === "settings-pane") {
+          await page.evaluate((m) => {
+            window.name = `ottr-theme:${m}`;
+          }, mode);
+        }
         const url = `${server.url}/dev-preview.html${view.url}${query}&lang=zh-CN`;
         await page.goto(url, { waitUntil: "domcontentloaded" });
         await page.waitForFunction(() => window.__shotReady__ === true, null, {
           timeout: 20000,
         });
         await page.waitForTimeout(500); // 字体/布局落定
-        const failures = await page.evaluate(CHECKS[view.kind]);
-        const tag0 = mode === "empty" ? "空态" : "有数据";
-        failures.push(...failures.map((f) => `${tag0}: ${f}`));
+        let failures = await page.evaluate(CHECKS[view.kind]);
+        const tag0 =
+          mode === "empty" ? "空态" : mode === "dark" ? "深色" : mode === "light" ? "浅色" : "有数据";
+        if (view.kind === "settings-pane") {
+          // 主题没带上 = 这一轮白跑：必须亲眼确认页面确实是深色 / 浅色
+          const applied = await page.evaluate(() => document.documentElement.getAttribute("data-theme") ?? "");
+          const want = mode === "dark" ? "dark" : null;
+          if (want !== null && applied !== want) failures.push(`主题没有切到深色（data-theme=${applied || "(无)"}）`);
+        }
+        // 智能页：点一次「测试连接」，等结果行出现后再查一遍（结果行可能是一整句带
+        // 地址的报错：不折行就会右侧被裁、整页多出横向滚动条——2026-12-21 真机）。
+        if (view.name === "settings-ai") {
+          await page.evaluate(() => {
+            document.querySelector('[data-testid^="ai-provider-test-"]')?.click();
+          });
+          const appeared = await page
+            .waitForFunction(
+              () => document.querySelector('[data-testid^="ai-test-result-"]') !== null,
+              null,
+              { timeout: 8000 },
+            )
+            .then(() => true)
+            .catch(() => false);
+          const after = appeared
+            ? await page.evaluate(CHECKS[view.kind])
+            : ["点「测试连接」后没有出现结果行"];
+          failures.push(...after.map((f) => `测试连接后: ${f}`));
+          if (appeared) {
+            // 预览里的结果只有一句短话（Failed to fetch），撑不出问题——换成真机上那句带
+            // 地址的长报错再量：不许把页签撑出横向滚动，也不许在卡片右侧被裁掉。
+            const fit = await page.evaluate(() => {
+              const row = document.querySelector('[data-testid^="ai-test-result-"]');
+              const st = row?.querySelector(".settings-status");
+              if (!st) return "结果行里没有状态文字";
+              const node = [...st.childNodes].find((n) => n.nodeType === Node.TEXT_NODE && n.textContent.trim());
+              if (!node) return "状态文字不是文本节点";
+              node.textContent =
+                "无法连接到 http://127.0.0.1:18080：error sending request for url (http://127.0.0.1:18080/v1/chat/completions)";
+              const card = row.closest(".settings-card");
+              const panes = document.querySelector(".settings-panes");
+              if (panes.scrollWidth > panes.clientWidth + 1) return "长报错把页签内容撑出了横向滚动";
+              if (st.getBoundingClientRect().right > card.getBoundingClientRect().right - 4) {
+                return "长报错在卡片右侧被裁掉";
+              }
+              return "";
+            });
+            if (fit) failures.push(`测试连接后: ${fit}`);
+          }
+        }
+        // 每条失败只列一次（带这一轮的标签）——此前未带标签的原句也会再列一遍
+        failures = failures.map((f) => `${tag0}: ${f}`);
         if (view.kind === "ai-attach") {
           const picker = await attachPickerChecks(page);
-          failures.push(...picker, ...picker.map((f) => `${tag0}: ${f}`));
+          failures.push(...picker.map((f) => `${tag0}: ${f}`));
         }
         // AI 面板在场的窄窗复测（2026-11-10 审计：38vw 口径在默认窗宽 1280 下
         // 不触发，窗口收窄后视图切换钮被推出可视区）：900px 宽重跑一遍会话断言。
@@ -1173,21 +1356,32 @@ async function main() {
           view.kind === "ai-live" ||
           view.kind === "ai-attach" ||
           view.kind === "ai-compact" ||
-          view.kind === "settings-ai-form"
+          view.kind === "settings-ai-form" ||
+          view.kind === "settings-pane"
         ) {
-          await page.setViewportSize({ width: 900, height: 720 });
+          // 设置页按窗口最小宽度（720）留边后复测：窄了名称折行、控件被挤歪都会在这里现形
+          await page.setViewportSize(
+            view.kind === "settings-pane" ? { width: 780, height: 720 } : { width: 900, height: 720 },
+          );
           await page.waitForTimeout(400);
           const narrow = await page.evaluate(CHECKS[view.kind]);
-          failures.push(...narrow.map((f) => `窄窗(900px): ${f}`));
+          failures.push(...narrow.map((f) => `窄窗(${view.kind === "settings-pane" ? 780 : 900}px): ${f}`));
           await page.setViewportSize(VIEWPORT);
           await page.waitForTimeout(300);
         }
-        const shot = path.join(OUT_DIR, `${view.name}${mode === "empty" ? "-empty" : ""}.png`);
+        const suffix =
+          mode === "empty" ? "-empty" : view.kind === "settings-pane" ? `-${mode}` : "";
+        const shot = path.join(OUT_DIR, `${view.name}${suffix}.png`);
         await page.screenshot({ path: shot });
         results.push({ view: `${view.name}/${mode}`, failures, shot });
         const tag = failures.length === 0 ? "PASS" : "FAIL";
         process.stdout.write(`${tag}  ${view.name}/${mode}\n`);
         for (const f of failures) process.stdout.write(`      ✗ ${f}\n`);
+      }
+      if (view.kind === "settings-pane") {
+        await page.evaluate(() => {
+          window.name = "";
+        });
       }
     }
   } finally {

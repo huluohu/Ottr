@@ -26,13 +26,13 @@ import type { AlertRule, NotifyChannel } from "../vault/api";
 
 const mockedInvoke = invoke as unknown as Mock;
 
-// T4 分区化：渠道/规则独占切换（SegmentedControl）——规则区用例先切分区。
-function showRulesSection() {
-  const switcher = screen.getByTestId("alert-section-switch");
-  const rulesBtn = Array.from(switcher.querySelectorAll("button")).find(
-    (b) => b.textContent === "Rules",
-  );
-  fireEvent.click(rulesBtn!);
+// 设置页统一版式（2026-12-21）：渠道/规则分段切换已移除，两组上下排开、同时可见
+// ——规则区用例不再需要先切分区。
+function seedEmptyInvoke() {
+  mockedInvoke.mockImplementation(async (cmd: string) => {
+    if (cmd === "nc_list" || cmd === "ar_list") return [];
+    throw new Error(`unexpected: ${cmd}`);
+  });
 }
 
 const channelRow: NotifyChannel = {
@@ -113,7 +113,6 @@ describe("AlertSettings 渠道区", () => {
     await waitFor(() => expect(screen.getByTestId("alert-channel-3")).toBeDefined());
     expect(mockedInvoke).toHaveBeenCalledWith("nc_list");
     expect(mockedInvoke).toHaveBeenCalledWith("ar_list"); // 挂载即拉两区数据
-    showRulesSection(); // 规则分区独占挂载后可见
     expect(screen.getByTestId("alert-rule-9")).toBeDefined();
   });
 
@@ -162,17 +161,19 @@ describe("AlertSettings 渠道区", () => {
     }));
   });
 
-  it("发送测试：真发成功 ✓ / 失败 ✗（错误原文上屏）", async () => {
+  it("发送测试：真发成功 / 失败（错误原文上屏），结果行靠状态点着色", async () => {
     render(<AlertSettings open={true} />);
     vi.mocked(testChannel).mockResolvedValueOnce(undefined);
     fireEvent.click(await screen.findByTestId("alert-channel-test-3"));
     const okRow = await screen.findByTestId("alert-channel-result-3");
-    await waitFor(() => expect(okRow.textContent).toContain("✓"));
+    // 成功 = 绿色状态点（与智能页的「测试连接」结果同款，不再带 ✓ / ✗ 字面前缀）
+    const tone = (el: HTMLElement) => el.querySelector(".settings-status")?.getAttribute("data-tone");
+    await waitFor(() => expect(tone(okRow)).toBe("ok"));
     vi.mocked(testChannel).mockRejectedValueOnce(new Error("HTTP 401: bad token"));
     fireEvent.click(screen.getByTestId("alert-channel-test-3"));
     const row = await screen.findByTestId("alert-channel-result-3");
     await waitFor(() => {
-      expect(row.textContent).toContain("✗");
+      expect(tone(row)).toBe("danger");
       expect(row.textContent).toContain("HTTP 401");
     });
     expect(testChannel).toHaveBeenCalledWith("telegram", { bot_token: "OLD", chat_id: "-100" });
@@ -190,11 +191,10 @@ describe("AlertSettings 渠道区", () => {
   });
 });
 
-// T4 分区化：本组用例先切到规则分区（showRulesSection）再操作。
+// 设置页统一版式后渠道/规则两区同屏：本组用例直接操作规则区。
 describe("AlertSettings 规则区", () => {
   it("添加规则：主机/类型/参数/渠道多选→保存（ar_create）+ 引擎 reload", async () => {
     render(<AlertSettings open={true} />);
-    showRulesSection();
     fireEvent.click(await screen.findByTestId("alert-add-rule"));
     fireEvent.change(screen.getByTestId("alert-rule-host"), { target: { value: "1" } });
     fireEvent.change(screen.getByTestId("alert-rule-kind"), { target: { value: "cpu" } });
@@ -216,7 +216,6 @@ describe("AlertSettings 规则区", () => {
   // 0024 本机规则：选「本机」（哨兵 -1）→ ar_create 载荷 host_id = null。
   it("本机规则：host 选 -1 保存为 null", async () => {
     render(<AlertSettings open={true} />);
-    showRulesSection();
     fireEvent.click(await screen.findByTestId("alert-add-rule"));
     fireEvent.change(screen.getByTestId("alert-rule-host"), { target: { value: "-1" } });
     fireEvent.change(screen.getByTestId("alert-rule-kind"), { target: { value: "cpu" } });
@@ -231,7 +230,6 @@ describe("AlertSettings 规则区", () => {
 
   it("主机必选：不选保存报错", async () => {
     render(<AlertSettings open={true} />);
-    showRulesSection();
     fireEvent.click(await screen.findByTestId("alert-add-rule"));
     fireEvent.click(screen.getByTestId("alert-rule-save"));
     expect(await screen.findByTestId("alert-form-error")).toBeDefined();
@@ -240,7 +238,6 @@ describe("AlertSettings 规则区", () => {
 
   it("静音窗与 rate_limit 透传（空静音窗 → null）", async () => {
     render(<AlertSettings open={true} />);
-    showRulesSection();
     fireEvent.click(await screen.findByTestId("alert-add-rule"));
     fireEvent.change(screen.getByTestId("alert-rule-host"), { target: { value: "1" } });
     fireEvent.change(screen.getByTestId("alert-rule-ratelimit"), { target: { value: "300" } });
@@ -253,7 +250,6 @@ describe("AlertSettings 规则区", () => {
 
   it("删除规则：ar_delete + 引擎 reload", async () => {
     render(<AlertSettings open={true} />);
-    showRulesSection();
     fireEvent.click(await screen.findByTestId("alert-rule-delete-9"));
     await waitFor(() => expect(engine.reload).toHaveBeenCalled());
     expect(mockedInvoke).toHaveBeenCalledWith("ar_delete", { id: 9 });
@@ -261,7 +257,6 @@ describe("AlertSettings 规则区", () => {
 
   it("log 规则（Phase 4 T2 解禁）：类型可选 + 路径/关键字/间隔表单 → ar_create 载荷", async () => {
     render(<AlertSettings open={true} />);
-    showRulesSection();
     fireEvent.click(await screen.findByTestId("alert-add-rule"));
     fireEvent.change(screen.getByTestId("alert-rule-host"), { target: { value: "1" } });
     const kindSelect = screen.getByTestId("alert-rule-kind") as HTMLSelectElement;
@@ -285,7 +280,6 @@ describe("AlertSettings 规则区", () => {
 
   it("log 规则校验：非法正则/越白名单路径报错不落库；间隔下限收敛 5", async () => {
     render(<AlertSettings open={true} />);
-    showRulesSection();
     fireEvent.click(await screen.findByTestId("alert-add-rule"));
     fireEvent.change(screen.getByTestId("alert-rule-host"), { target: { value: "1" } });
     fireEvent.change(screen.getByTestId("alert-rule-kind"), { target: { value: "log" } });
@@ -323,13 +317,136 @@ describe("AlertSettings 规则区", () => {
     await waitFor(() => expect(document.body.querySelector('[data-testid="alert-channel-dialog"]')).toBeNull());
 
     // 规则弹框
-    showRulesSection();
     expect(document.body.querySelector('[data-testid="alert-rule-dialog"]')).toBeNull();
     fireEvent.click(await screen.findByTestId("alert-add-rule"));
     expect(document.body.querySelector('[data-testid="alert-rule-dialog"]')).toBeTruthy();
     expect(screen.getByTestId("alert-rule-form")).toBeTruthy();
     fireEvent.click(screen.getByTestId("alert-rule-cancel"));
     await waitFor(() => expect(document.body.querySelector('[data-testid="alert-rule-dialog"]')).toBeNull());
+  });
+});
+
+// --- 设置页统一版式（2026-12-21 用户需求「每个页签下的设置项合理分组、优化
+// 样式，现在看着很乱」）：告警页 = 页标题 + 「通知类型」「通知渠道」「告警规则」
+// 三组上下排开；渠道/规则一条一条（SettingsItem），组动作（添加…）在小标题右侧，
+// 空态行与隶属行收进卡片。 ---
+describe("设置页统一版式：告警", () => {
+  // 组名与 ⓘ 同在 h4 里；只取首个文本节点（ⓘ 的「i」不算组名）。
+  const groupTitles = (scopeTestId: string) =>
+    Array.from(
+      screen.getByTestId(scopeTestId).querySelectorAll(".settings-group-title"),
+    ).map((h) => (h.firstChild?.textContent ?? "").trim());
+
+  it("页分成三组：通知类型 / 通知渠道 / 告警规则；分段切换移除、两区同屏", async () => {
+    render(<AlertSettings open={true} />);
+    await waitFor(() => expect(screen.getByTestId("alert-channel-3")).toBeDefined());
+    expect(screen.queryByTestId("alert-section-switch")).toBeNull();
+    expect(groupTitles("alert-settings")).toEqual(["Notification types", "Channels", "Rules"]);
+    expect(screen.getByTestId("alert-channels-section").contains(screen.getByTestId("alert-channel-3"))).toBe(true);
+    expect(screen.getByTestId("alert-rules-section").contains(screen.getByTestId("alert-rule-9"))).toBe(true);
+  });
+
+  it("通知类型勾选项落在「通知类型」组的勾选网格里（六个类别、键不变）", async () => {
+    render(<AlertSettings open={true} />);
+    const section = await screen.findByTestId("notify-kinds-section");
+    const grid = section.querySelector(".settings-check-grid");
+    expect(grid).toBeTruthy();
+    for (const kind of ["transfer", "session", "ai", "alert", "security", "cron"]) {
+      expect(grid?.querySelector(`[data-testid="notify-mute-${kind}"]`)).toBeTruthy();
+    }
+    // 分组小标题带 ⓘ（notify.muteHint）
+    expect(section.querySelector(".settings-group-title .info-hint")).toBeTruthy();
+  });
+
+  it("「添加渠道」「添加规则」各在所属组的小标题右侧（tonal 档）", async () => {
+    render(<AlertSettings open={true} />);
+    await waitFor(() => expect(screen.getByTestId("alert-channel-3")).toBeDefined());
+    const addChannel = screen.getByTestId("alert-add-channel");
+    expect(screen.getByTestId("alert-channels-section").querySelector(".settings-group-actions")?.contains(addChannel)).toBe(true);
+    expect(addChannel.classList.contains("btn-tonal")).toBe(true);
+    const addRule = screen.getByTestId("alert-add-rule");
+    expect(screen.getByTestId("alert-rules-section").querySelector(".settings-group-actions")?.contains(addRule)).toBe(true);
+    expect(addRule.classList.contains("btn-tonal")).toBe(true);
+  });
+
+  it("渠道条目：启用开关在最左（leading），发送测试/编辑/删除在右侧（ghost sm，删除 danger）", async () => {
+    render(<AlertSettings open={true} />);
+    const item = await screen.findByTestId("alert-channel-3");
+    expect(item.classList.contains("settings-item")).toBe(true);
+    const sw = screen.getByTestId("alert-channel-enabled-3") as HTMLInputElement;
+    expect(sw.checked).toBe(true);
+    expect(item.contains(sw)).toBe(true);
+    const actions = item.querySelector(".settings-item-actions");
+    expect(actions?.contains(screen.getByTestId("alert-channel-test-3"))).toBe(true);
+    expect(actions?.contains(screen.getByTestId("alert-channel-edit-3"))).toBe(true);
+    expect(actions?.contains(screen.getByTestId("alert-channel-delete-3"))).toBe(true);
+    for (const part of ["test", "edit", "delete"]) {
+      const b = screen.getByTestId(`alert-channel-${part}-3`);
+      expect(b.classList.contains("btn-ghost")).toBe(true);
+      expect(b.classList.contains("btn-sm")).toBe(true);
+    }
+    expect(screen.getByTestId("alert-channel-delete-3").classList.contains("danger")).toBe(true);
+    expect(screen.getByTestId("alert-channel-test-3").classList.contains("danger")).toBe(false);
+  });
+
+  it("启用开关：翻转即 nc_update（enabled 翻转、kind/config 传 null = 保留现值）+ 重挂载", async () => {
+    render(<AlertSettings open={true} />);
+    const sw = (await screen.findByTestId("alert-channel-enabled-3")) as HTMLInputElement;
+    fireEvent.click(sw);
+    await waitFor(() =>
+      expect(mockedInvoke).toHaveBeenCalledWith("nc_update", {
+        id: 3,
+        patch: { kind: null, config: null, template_overrides: null, enabled: false },
+      }),
+    );
+    expect(remountChannels).toHaveBeenCalled();
+  });
+
+  it("删除两步确认与发送测试结果行隶属该条目（settings-sub，不在卡片外）", async () => {
+    render(<AlertSettings open={true} />);
+    vi.mocked(testChannel).mockResolvedValueOnce(undefined);
+    fireEvent.click(await screen.findByTestId("alert-channel-delete-3"));
+    // 第一击只出确认框（隶属条目的状态行），不落库
+    const confirm = screen.getByTestId("alert-channel-confirm-3");
+    expect(confirm.classList.contains("settings-sub")).toBe(true);
+    expect(confirm.contains(screen.getByTestId("alert-channel-confirm-delete-3"))).toBe(true);
+    expect(mockedInvoke).not.toHaveBeenCalledWith("nc_delete", { id: 3 });
+    fireEvent.click(screen.getByTestId("alert-channel-confirm-delete-3"));
+    await waitFor(() => expect(mockedInvoke).toHaveBeenCalledWith("nc_delete", { id: 3 }));
+
+    // 发送测试成功 → 结果行也是隶属行，成功由绿色状态点表示
+    vi.mocked(testChannel).mockResolvedValueOnce(undefined);
+    fireEvent.click(await screen.findByTestId("alert-channel-test-3"));
+    const result = await screen.findByTestId("alert-channel-result-3");
+    expect(result.classList.contains("settings-sub")).toBe(true);
+    await waitFor(() =>
+      expect(result.querySelector(".settings-status")?.getAttribute("data-tone")).toBe("ok"),
+    );
+  });
+
+  it("规则条目：名称=主机 · 类型，meta=上次触发；无 leading 开关；编辑/删除 ghost sm（删除 danger）", async () => {
+    render(<AlertSettings open={true} />);
+    const item = await screen.findByTestId("alert-rule-9");
+    expect(item.classList.contains("settings-item")).toBe(true);
+    expect(item.classList.contains("no-leading")).toBe(true);
+    expect(item.querySelector(".settings-item-name")?.textContent).toContain("web-01 · Disk usage alert");
+    expect(item.querySelector(".settings-item-meta")?.textContent).toContain("Last fired");
+    expect(item.querySelector(".ui-switch")).toBeNull();
+    expect(screen.getByTestId("alert-rule-edit-9").classList.contains("btn-ghost")).toBe(true);
+    const del = screen.getByTestId("alert-rule-delete-9");
+    expect(del.classList.contains("btn-ghost")).toBe(true);
+    expect(del.classList.contains("danger")).toBe(true);
+  });
+
+  it("没有渠道/规则时：空态行落在各自卡片里（settings-empty）", async () => {
+    seedEmptyInvoke();
+    render(<AlertSettings open={true} />);
+    await waitFor(() => expect(screen.getByTestId("alert-channels-empty")).toBeTruthy());
+    expect(screen.getByTestId("alert-channels-empty").closest(".settings-empty")).toBeTruthy();
+    expect(screen.getByTestId("alert-channels-empty").textContent).toContain("No channels yet");
+    await waitFor(() => expect(screen.getByTestId("alert-rules-empty")).toBeTruthy());
+    expect(screen.getByTestId("alert-rules-empty").closest(".settings-empty")).toBeTruthy();
+    expect(screen.getByTestId("alert-rules-empty").textContent).toContain("No rules yet");
   });
 });
 

@@ -22,6 +22,12 @@ import {
 } from "../vault/api";
 import { Switch } from "../ui/Switch";
 import { InfoHint } from "../ui/InfoHint";
+import {
+  SettingsGroup,
+  SettingsItem,
+  SettingsEmpty,
+  StatusText,
+} from "../ui/SettingsGroup";
 import { FormDialog } from "../ui/FormDialog";
 import { useEscClose } from "../ui/useEscClose";
 
@@ -207,77 +213,97 @@ export function McpClientSettings() {
   }
 
   return (
-    <section
-      aria-label={t("mcpClient.section")}
-      data-testid="mcp-client-section"
-      className="mcp-client-section"
-    >
-      <div className="settings-head">
-        <h3>{t("mcpClient.section")}</h3>
-        <InfoHint text={t("mcpClient.sectionHint")} />
-      </div>
-      {servers.length === 0 && (
-        <p className="settings-hint" data-testid="mcp-client-empty">
-          {t("mcpClient.empty")}
-        </p>
-      )}
-      {servers.map((s) => (
-        <div key={s.id} className="settings-row mcp-client-row" data-testid={`mcp-client-row-${s.id}`}>
-          <span className="settings-label">{s.name}</span>
-          <code className="mcp-client-cmd" data-testid={`mcp-client-cmd-${s.id}`}>
-            {[s.command, ...s.args].join(" ")}
-          </code>
-          <Switch
-            testid={`mcp-client-enabled-${s.id}`}
-            label={t("mcpClient.enabled")}
-            checked={s.enabled}
-            onChange={(e) => toggleEnabled(s, e.currentTarget.checked)}
+    // 2026-12-21 设置页统一版式：外部 MCP 服务器并入分组卡片——「添加服务器」
+    // 挪到小标题右侧，服务器一行一条（开关 / 名称 / 命令 / env / 操作）。
+    <>
+      <SettingsGroup
+        title={t("mcpClient.section")}
+        hint={t("mcpClient.sectionHint")}
+        actions={
+          <button
+            type="button"
+            className="btn btn-tonal"
+            data-testid="mcp-client-add"
+            onClick={() => openForm(null)}
+          >
+            {t("mcpClient.add")}
+          </button>
+        }
+        testid="mcp-client-section"
+      >
+        {servers.length === 0 && (
+          <SettingsEmpty>
+            <span data-testid="mcp-client-empty">{t("mcpClient.empty")}</span>
+          </SettingsEmpty>
+        )}
+        {servers.map((s) => (
+          <SettingsItem
+            key={s.id}
+            leading={
+              <Switch
+                testid={`mcp-client-enabled-${s.id}`}
+                label={t("mcpClient.enabled")}
+                checked={s.enabled}
+                onChange={(e) => toggleEnabled(s, e.currentTarget.checked)}
+              />
+            }
+            name={s.name}
+            testid={`mcp-client-row-${s.id}`}
+            actions={
+              <>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  data-testid={`mcp-client-tools-${s.id}`}
+                  onClick={() => void openTools(s)}
+                >
+                  {t("mcpClient.tools")}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  data-testid={`mcp-client-call-${s.id}`}
+                  onClick={() => openCall(s, "")}
+                >
+                  {t("mcpClient.call")}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  data-testid={`mcp-client-edit-${s.id}`}
+                  onClick={() => openForm(s)}
+                >
+                  {t("common.edit")}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm danger"
+                  data-testid={`mcp-client-delete-${s.id}`}
+                  onClick={() => setConfirmDelete(s)}
+                >
+                  {t("common.delete")}
+                </button>
+              </>
+            }
+            meta={
+              <>
+                {/* 命令与参数过长随说明行自动省略（.settings-item-meta） */}
+                <code data-testid={`mcp-client-cmd-${s.id}`}>
+                  {[s.command, ...s.args].join(" ")}
+                </code>
+                {s.envNames.length > 0 && (
+                  <>
+                    {" · "}
+                    <span data-testid={`mcp-client-env-${s.id}`}>
+                      {t("mcpClient.envNames", { names: s.envNames.join(", ") })}
+                    </span>
+                  </>
+                )}
+              </>
+            }
           />
-          {s.envNames.length > 0 && (
-            <span className="settings-hint" data-testid={`mcp-client-env-${s.id}`}>
-              {t("mcpClient.envNames", { names: s.envNames.join(", ") })}
-            </span>
-          )}
-          <button
-            type="button"
-            data-testid={`mcp-client-tools-${s.id}`}
-            onClick={() => void openTools(s)}
-          >
-            {t("mcpClient.tools")}
-          </button>
-          <button
-            type="button"
-            data-testid={`mcp-client-call-${s.id}`}
-            onClick={() => openCall(s, "")}
-          >
-            {t("mcpClient.call")}
-          </button>
-          <button
-            type="button"
-            data-testid={`mcp-client-edit-${s.id}`}
-            onClick={() => openForm(s)}
-          >
-            {t("common.edit")}
-          </button>
-          <button
-            type="button"
-            data-testid={`mcp-client-delete-${s.id}`}
-            onClick={() => setConfirmDelete(s)}
-          >
-            {t("common.delete")}
-          </button>
-        </div>
-      ))}
-      <div className="settings-row">
-        <button
-          type="button"
-          className="btn-accent"
-          data-testid="mcp-client-add"
-          onClick={() => openForm(null)}
-        >
-          {t("mcpClient.add")}
-        </button>
-      </div>
+        ))}
+      </SettingsGroup>
 
       {error && (
         <p className="form-error" data-testid="mcp-client-error">
@@ -543,9 +569,9 @@ export function McpClientSettings() {
             {call.result && (
               <div data-testid="mcp-client-call-result">
                 {call.result.isError && (
-                  <span className="vault-mode-badge vault-mode-password" data-testid="mcp-client-call-iserror">
-                    {t("mcpClient.callFailed")}
-                  </span>
+                  <StatusText tone="danger">
+                    <span data-testid="mcp-client-call-iserror">{t("mcpClient.callFailed")}</span>
+                  </StatusText>
                 )}
                 <pre className="mcp-client-result" data-testid="mcp-client-call-text">
                   <code>{call.result.text || t("mcpClient.callEmpty")}</code>
@@ -555,6 +581,6 @@ export function McpClientSettings() {
           </div>
         </div>
       )}
-    </section>
+    </>
   );
 }

@@ -221,3 +221,95 @@ describe("SyncSettings", () => {
     expect(screen.getByTestId("sync-passphrase-status").textContent).toContain("已存钥匙链");
   });
 });
+
+// --- 设置页统一版式（2026-12-21 用户需求「每个页签下的设置项合理分组、优化
+// 样式，现在看着很乱」）：同步页 = 页标题 + 「同步通道」「信封口令」两组——
+// 组动作（立即同步）在小标题右侧、表单按钮（测试连接/保存配置）在卡片底部，
+// 提示与结果行收进卡片，不再是卡片外的散行。 ---
+describe("设置页统一版式：同步", () => {
+  // 组名与 ⓘ 同在 h4 里；只取首个文本节点（ⓘ 的「i」不算组名）。
+  const groupTitles = (scopeTestId: string) =>
+    Array.from(
+      screen
+        .getByTestId(scopeTestId)
+        .querySelectorAll(".settings-group-title"),
+    ).map((h) => (h.firstChild?.textContent ?? "").trim());
+
+  const seedWebdav = () =>
+    seedSettings({
+      [SYNC_CHANNEL_KEY]: "webdav",
+      [syncConfigKey("webdav")]: { server: "https://dav.x", remotePath: "", username: "", password: "" },
+    });
+
+  it("页分成两组：同步通道 / 信封口令；「立即同步」在「同步通道」小标题右侧", async () => {
+    seedWebdav();
+    renderSection();
+    await waitFor(() => expect((screen.getByTestId("sync-webdav-server") as HTMLInputElement).value).toBe("https://dav.x"));
+    expect(groupTitles("sync-section")).toEqual(["同步通道", "信封口令"]);
+    const group = screen.getByTestId("sync-group-channel");
+    expect(group.querySelector(".settings-group-actions")?.contains(screen.getByTestId("sync-now"))).toBe(true);
+    expect(screen.getByTestId("sync-now").classList.contains("btn-tonal")).toBe(true);
+  });
+
+  it("通道单选与各字段行都落在「同步通道」卡片里；「测试连接」「保存配置」在卡片底部", async () => {
+    seedWebdav();
+    renderSection();
+    await waitFor(() => expect((screen.getByTestId("sync-webdav-server") as HTMLInputElement).value).toBe("https://dav.x"));
+    const card = screen.getByTestId("sync-group-channel").querySelector(".settings-card");
+    expect(card?.contains(screen.getByTestId("sync-channel-webdav"))).toBe(true);
+    expect(card?.contains(screen.getByTestId("sync-webdav-server"))).toBe(true);
+    const foot = card?.querySelector(".settings-foot");
+    expect(foot?.contains(screen.getByTestId("sync-test"))).toBe(true);
+    expect(foot?.contains(screen.getByTestId("sync-save"))).toBe(true);
+    // 档位：保存 = accent（本页唯一），测试连接 = 次要 btn
+    expect(screen.getByTestId("sync-save").classList.contains("btn-accent")).toBe(true);
+    expect(screen.getByTestId("sync-save").classList.contains("btn")).toBe(true);
+    expect(screen.getByTestId("sync-test").classList.contains("btn")).toBe(true);
+  });
+
+  it("「本地目录」行：目录显示与「选择目录…」按钮同一行（form-row，按钮为次要 btn）", async () => {
+    seedSettings({});
+    renderSection();
+    await waitFor(() => expect(screen.getByTestId("sync-channel-localdir")).toBeTruthy());
+    fireEvent.click(screen.getByTestId("sync-channel-localdir"));
+    const row = screen.getByTestId("sync-localdir-dir").closest(".settings-row");
+    expect(row?.classList.contains("form-row")).toBe(true);
+    expect(row?.contains(screen.getByTestId("sync-localdir-choose"))).toBe(true);
+    expect(screen.getByTestId("sync-localdir-choose").classList.contains("btn")).toBe(true);
+  });
+
+  it("提示与错误行收进「同步通道」卡片：请先保存提示、表单校验错误都不再是卡片外散行", async () => {
+    seedSettings({});
+    renderSection();
+    await waitFor(() => expect(screen.getByTestId("sync-need-channel")).toBeTruthy());
+    const group = screen.getByTestId("sync-group-channel");
+    expect(group.contains(screen.getByTestId("sync-need-channel"))).toBe(true);
+    // 选中通道并触发校验错误 → 错误行也在卡片里
+    fireEvent.click(screen.getByTestId("sync-channel-localdir"));
+    fireEvent.click(screen.getByTestId("sync-save"));
+    expect(group.contains(screen.getByTestId("sync-form-error"))).toBe(true);
+  });
+
+  it("信封口令组：徽标用描边小标签，设置/更换为次要动作，清除是危险 ghost 钮", async () => {
+    mockedInvoke.mockImplementation((cmd: string) => {
+      if (cmd === "sync_passphrase_get") return Promise.resolve("stored");
+      if (cmd === "settings_get") return Promise.resolve(null);
+      return Promise.reject(new Error(`unexpected ${cmd}`));
+    });
+    renderSection();
+    await waitFor(() => expect(screen.getByTestId("sync-passphrase-status").textContent).toContain("已存钥匙链"));
+    const group = screen.getByTestId("sync-group-passphrase");
+    expect(groupTitles("sync-section")).toContain("信封口令");
+    const status = screen.getByTestId("sync-passphrase-status");
+    expect(group.contains(status)).toBe(true);
+    expect(status.querySelector(".settings-tag")).toBeTruthy();
+    const toggle = screen.getByTestId("sync-passphrase-toggle");
+    expect(group.contains(toggle)).toBe(true);
+    expect(toggle.classList.contains("btn")).toBe(true);
+    expect(toggle.classList.contains("btn-accent")).toBe(false);
+    const forget = screen.getByTestId("sync-passphrase-forget");
+    expect(group.contains(forget)).toBe(true);
+    expect(forget.classList.contains("btn-ghost")).toBe(true);
+    expect(forget.classList.contains("danger")).toBe(true);
+  });
+});

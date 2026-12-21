@@ -43,8 +43,7 @@ import { ShortcutSettings } from "./ShortcutSettings";
 import { McpSettings } from "./McpSettings";
 import { useDelayedUnmount } from "../ui/useDelayedUnmount";
 import { DialogClose } from "../ui/DialogClose";
-import { InfoHint } from "../ui/InfoHint";
-import { SettingsGroup } from "../ui/SettingsGroup";
+import { SettingsGroup, SettingsRow, SettingsSub, SettingsTag } from "../ui/SettingsGroup";
 
 export interface SecuritySettingsProps {
   open: boolean;
@@ -344,6 +343,12 @@ export function SecuritySettings({
   }
 
 
+  // 打开时要落焦的导航项：由下面的「每次打开」效果按 initialPane 定好，落焦
+  // 效果读它。落焦效果不随分区变化重跑（见其注释），闭包里的 pane 是打开那一帧
+  // 的旧值——定向打开（工具菜单「AI 设置」等）时焦点会错落在「通用」上
+  // （2026-12-21 设置页统一版式走查时发现）。
+  const focusPaneRef = useRef<SettingsPane>("general");
+
   // 每次打开：拉配置 + 挂进度事件；关闭：清向导态。
   useEffect(() => {
     if (!open) {
@@ -361,6 +366,7 @@ export function SecuritySettings({
       setThemeImportedCount(null);
       setSudoConfirm(false);
       setPane("general");
+      focusPaneRef.current = "general";
       // 搜索词一并清（2026-11-08 审计）：残留词可能把「打开即落焦」的目标
       // 导航项 display:none 掉——el.focus() 对隐藏元素必失败，落焦静默失效、
       // ↑↓ 导航不可用。
@@ -376,6 +382,7 @@ export function SecuritySettings({
     // 「去设置」/同步「去设置」）都静默落在默认分区（用户截图实锤）。
     // null = 默认通用区（关闭时已重置，此处不额外翻页）。
     if (initialPane !== null) setPane(initialPane);
+    focusPaneRef.current = initialPane ?? "general";
     let disposed = false;
     let unlisten: (() => void) | undefined;
     void (async () => {
@@ -451,7 +458,7 @@ export function SecuritySettings({
     let raf = 0;
     let tries = 0;
     const tick = () => {
-      const el = navButtonRefs.current[pane];
+      const el = navButtonRefs.current[focusPaneRef.current];
       if (!el) return;
       if (document.activeElement === el) return;
       el.focus();
@@ -745,48 +752,53 @@ export function SecuritySettings({
               hidden={pane !== "security"}
               data-testid="security-section"
             >
-              <h3>{t("settings.sectionSecurity")}</h3>
+              <h3 className="settings-pane-title">{t("settings.sectionSecurity")}</h3>
+              {/* 2026-12-21 设置页统一版式：锁定 / 指纹巡检 / 密码与剪贴板 三组。
+                  原来单独占一行的「立即锁定」挪到小标题右侧，「升级到主密码」「切换
+                  到免密模式」并入「密钥模式」一行；向导步骤面板留在「锁定」卡片里。 */}
+              <SettingsGroup
+                title={t("security.groupLock")}
+                testid="security-group-lock"
+                actions={
+                  isPasswordMode ? (
+                    <button
+                      type="button"
+                      className="btn btn-tonal"
+                      data-testid="lock-now"
+                      onClick={() => void lock()}
+                    >
+                      {t("security.lockNow")}
+                    </button>
+                  ) : undefined
+                }
+              >
           {/* saveSetting 错误在向导外也可见（2026-10-16 全面评审 frontend-state-2：
               原来只在向导内渲染，向导未开时保存失败完全不可见） */}
           {wizardError && wizard === null && (
             <p className="form-error" data-testid="settings-save-error">{wizardError}</p>
           )}
 
-          <div className="settings-row" data-testid="vault-mode">
-            <span className="settings-label">{t("security.mode")}</span>
-            <InfoHint
-              text={
-                isPasswordMode ? t("security.modePasswordDesc") : t("security.modeKeyringDesc")
-              }
-            />
-            <span className={`vault-mode-badge vault-mode-${lockMode ?? "unknown"}`}>
+          <SettingsRow
+            label={t("security.mode")}
+            hint={isPasswordMode ? t("security.modePasswordDesc") : t("security.modeKeyringDesc")}
+            testid="vault-mode"
+          >
+            <SettingsTag>
               {isPasswordMode ? t("security.modePassword") : t("security.modeKeyring")}
-            </span>
-          </div>
-
-          {isPasswordMode ? (
-            <div className="settings-row">
-              <button type="button" data-testid="lock-now" onClick={() => void lock()}>
-                {t("security.lockNow")}
-              </button>
-            </div>
-          ) : wizard === null ? (
-            <div className="settings-row">
+            </SettingsTag>
+            {/* 升级入口（keyring → password）：向导展开后入口隐藏 */}
+            {!isPasswordMode && wizard === null && (
               <button
                 type="button"
-                className="btn-accent"
                 data-testid="start-upgrade"
                 onClick={() => setWizard("password")}
               >
                 {t("security.upgrade")}
               </button>
-            </div>
-          ) : null}
-
-          {/* 降级入口（no-lock 任务）：仅 password 模式显示——keyring 模式无可
-              降级，向导展开后入口隐藏（避免与步骤面板并列）。 */}
-          {isPasswordMode && downgradeStep === null && (
-            <div className="settings-row">
+            )}
+            {/* 降级入口（no-lock 任务）：仅 password 模式显示——keyring 模式无可
+                降级，向导展开后入口隐藏（避免与步骤面板并列）。 */}
+            {isPasswordMode && downgradeStep === null && (
               <button
                 type="button"
                 data-testid="start-downgrade"
@@ -794,8 +806,8 @@ export function SecuritySettings({
               >
                 {t("security.downgrade.start")}
               </button>
-            </div>
-          )}
+            )}
+          </SettingsRow>
 
           {downgradeStep === "confirm" && (
             <form
@@ -969,31 +981,17 @@ export function SecuritySettings({
             </label>
           )}
 
-          <label className="settings-row">
-            <span className="settings-label">{t("security.clipboardClear")}</span>
-            <select
-              data-testid="clipboard-select"
-              value={clipboard ?? 30}
-              onChange={(e) => {
-                const v = Number(e.currentTarget.value);
-                setClipboard(v);
-                void saveSetting("security.clipboard_clear_secs", v);
-              }}
-            >
-              {CLIPBOARD_CHOICES.map((s) => (
-                <option key={s} value={s}>
-                  {s === 0 ? t("security.off") : t("security.clipboardSeconds", { count: s })}
-                </option>
-              ))}
-            </select>
-          </label>
+          </SettingsGroup>
 
+          <SettingsGroup title={t("security.groupHostKey")} testid="security-group-hostkey">
           {/* B9（Task 6）：主机指纹巡检——默认关（主动出网行为），间隔可配。
               开关行用 div 包行（2026-10-16 用户反馈：label 包行 = 全行可点命中
               面过大）；可访问名经 Switch label prop 补回。 */}
-          <div className="settings-row" data-testid="hostkey-audit-row">
-            <span className="settings-label">{t("security.hostkeyAudit")}</span>
-            <InfoHint text={t("security.hostkeyAuditHint")} />
+          <SettingsRow
+            label={t("security.hostkeyAudit")}
+            hint={t("security.hostkeyAuditHint")}
+            testid="hostkey-audit-row"
+          >
             <Switch
               testid="hostkey-audit-toggle"
               label={t("security.hostkeyAudit")}
@@ -1005,13 +1003,12 @@ export function SecuritySettings({
                 if (on) void refreshHostkeyAuditStatus();
               }}
             />
-          </div>
+          </SettingsRow>
           {/* 巡检状态可见面（2026-10-13「Windows 静默空转」修复）：最近一轮
               快照 / 工具缺席提示 + 立即巡检（known_hosts_audit_run 同一命令核） */}
-          <div className="settings-row" data-testid="hostkey-audit-status">
-            <span className="settings-hint" data-testid="hostkey-audit-status-text">
-              {hostkeyStatusText}
-            </span>
+          <SettingsSub testid="hostkey-audit-status">
+            <span data-testid="hostkey-audit-status-text">{hostkeyStatusText}</span>
+            <span className="spacer" />
             <button
               type="button"
               data-testid="hostkey-audit-run"
@@ -1020,11 +1017,11 @@ export function SecuritySettings({
             >
               {hostkeyAuditRunning ? t("update.checking") : t("security.hostkeyAuditNow")}
             </button>
-          </div>
+          </SettingsSub>
           {!hostkeyStatus?.keyscan_available && (
-            <p className="settings-hint" data-testid="hostkey-audit-unavailable-hint">
+            <SettingsSub testid="hostkey-audit-unavailable-hint">
               {t("security.hostkeyAuditUnavailableHint")}
-            </p>
+            </SettingsSub>
           )}
           {hostkeyAudit && (
             <label className="settings-row" data-testid="hostkey-audit-interval-row">
@@ -1049,13 +1046,37 @@ export function SecuritySettings({
             </label>
           )}
 
+          </SettingsGroup>
+
+          <SettingsGroup title={t("security.groupSecrets")} testid="security-group-secrets">
+          <label className="settings-row">
+            <span className="settings-label">{t("security.clipboardClear")}</span>
+            <select
+              data-testid="clipboard-select"
+              value={clipboard ?? 30}
+              onChange={(e) => {
+                const v = Number(e.currentTarget.value);
+                setClipboard(v);
+                void saveSetting("security.clipboard_clear_secs", v);
+              }}
+            >
+              {CLIPBOARD_CHOICES.map((s) => (
+                <option key={s} value={s}>
+                  {s === 0 ? t("security.off") : t("security.clipboardSeconds", { count: s })}
+                </option>
+              ))}
+            </select>
+          </label>
+
           {/* B9（Task 6）：sudo 密码自动填充——安全敏感：默认关 + password
               （主密码）模式限定 + 开启须确认框说明风险（keyring 模式隐藏） */}
           {isPasswordMode && (
             <>
-              <div className="settings-row" data-testid="sudo-autofill-row">
-                <span className="settings-label">{t("security.sudoAutofill")}</span>
-                <InfoHint text={t("security.sudoAutofillHint")} />
+              <SettingsRow
+                label={t("security.sudoAutofill")}
+                hint={t("security.sudoAutofillHint")}
+                testid="sudo-autofill-row"
+              >
                 <Switch
                   testid="sudo-autofill-toggle"
                   label={t("security.sudoAutofill")}
@@ -1075,7 +1096,7 @@ export function SecuritySettings({
                     }
                   }}
                 />
-              </div>
+              </SettingsRow>
               {sudoConfirm && (
                 <div
                   ref={sudoConfirmRef}
@@ -1118,6 +1139,7 @@ export function SecuritySettings({
               )}
             </>
           )}
+          </SettingsGroup>
         </section>
 
             {/* --- 同步（Phase 5 Task 4）：通道三选一/信封口令/测试连接/立即同步 --- */}
@@ -1187,22 +1209,21 @@ export function SecuritySettings({
               hidden={pane !== "appearance"}
               data-testid="appearance-section"
             >
-              <h3>{t("settings.sectionAppearance")}</h3>
+              <h3 className="settings-pane-title">{t("settings.sectionAppearance")}</h3>
+              {/* 2026-12-21 设置页统一版式：主题 / 悬浮球 / 终端 三组。主题改名的
+                  过渡提示（旧名 → 新名，原定 2027-01-14 移除）一并去掉——说明
+                  本来就在 ⓘ 里，网格下不再留一行历史注记。 */}
+              <SettingsGroup
+                title={t("settings.theme")}
+                hint={t("settings.themeAmethystGlassHint")}
+                testid="appearance-group-theme"
+              >
           {/* theme-suite T2.4：主题网格卡片——每卡 = 主题名 + 迷你色板预览条
               （4 色块，aria-hidden）+ radio 选中态；「跟随系统」保留为一卡。
               radiogroup/radio 互斥单选语义（WAI-ARIA）。预览色块读真实令牌：
               预览条挂 data-theme 重定作用域（2026-10-18 注册表单源化）——
               新主题零 CSS 成本；system 卡保留分屏渐变静态样式。 */}
-          <div className="settings-row">
-            <span className="settings-label">{t("settings.theme")}</span>
-            <InfoHint text={t("settings.themeAmethystGlassHint")} />
-          </div>
-          {/* 水域家族更名映射提示（2026-10-16 视觉重设计）：旧名 → 新名 90 天
-              过渡（至 2027-01-14 后移除本行与 settings.themeRenameHint 双语键）。
-              属「迁移通告」而非选项解释——用户需要一眼看到，故不进 ⓘ 气泡。 */}
-          <p className="settings-hint" data-testid="theme-rename-hint">
-            {t("settings.themeRenameHint")}
-          </p>
+          <div className="settings-card-pad">
           <div className="theme-grid" role="radiogroup" aria-label={t("settings.theme")} data-testid="theme-grid">
             {THEME_CHOICES.map((m) => (
               <button
@@ -1228,31 +1249,37 @@ export function SecuritySettings({
               </button>
             ))}
           </div>
-          {/* 幻紫/雾镜（今夜光河/雨窗）同为暗色主题，选择卡看不出差别（2026-10-13
-              用户问询）：网格下一行说明差异本体（实色 vs 真透明）。 */}
+          </div>
           {/* Otty 情感时刻开关（2026-10-16 M3，报告红线②：默认开但必须可一键关）。
               div 包行沿 2026-10-16 用户反馈口径（label 包行命中面过大），可访问名
               走 Switch label prop；镜像面 = ottyStore，vault 真源由 setOttyEnabled
               异步落库（失败不回滚镜像，与 ui.theme 同口径）。 */}
-          <div className="settings-row" data-testid="otty-moments-row">
-            <span className="settings-label">{t("settings.ottyMoments")}</span>
-            <InfoHint text={t("settings.ottyMomentsHint")} />
+          <SettingsRow
+            label={t("settings.ottyMoments")}
+            hint={t("settings.ottyMomentsHint")}
+            testid="otty-moments-row"
+          >
             <Switch
               testid="otty-moments-toggle"
               label={t("settings.ottyMoments")}
               checked={ottyEnabled}
               onChange={(e) => setOttyEnabled(e.currentTarget.checked)}
             />
-          </div>
+          </SettingsRow>
+          </SettingsGroup>
+
+          <SettingsGroup title={t("settings.groupOrb")} testid="appearance-group-orb">
           {/* Ask Ottr 悬浮球开关（ask-ottr-orb Task 4）：与 otty 时刻行同款
               div 包行 + Switch label 可访问名 + InfoHint。enabled=null =
               vault 读取中——显示按默认开（checked ?? true）、交互暂禁
               （disabled），防「读取中先显示关」误导；镜像面 = ai/orbStore，
               vault 真源由 store.setEnabled 异步落库（失败不回滚镜像但 toast
               可见——「已生效但保存失败」）。独立于 otty 时刻与 ai.enabled。 */}
-          <div className="settings-row" data-testid="ask-ottr-orb-row">
-            <span className="settings-label">{t("settings.askOttrOrb")}</span>
-            <InfoHint text={t("settings.askOttrOrbHint")} />
+          <SettingsRow
+            label={t("settings.askOttrOrb")}
+            hint={t("settings.askOttrOrbHint")}
+            testid="ask-ottr-orb-row"
+          >
             <Switch
               testid="ask-ottr-orb-toggle"
               label={t("settings.askOttrOrb")}
@@ -1260,17 +1287,19 @@ export function SecuritySettings({
               disabled={orbEnabled === null}
               onChange={(e) => useOrbStore.getState().setEnabled(e.currentTarget.checked)}
             />
-          </div>
+          </SettingsRow>
           {/* 可见性诊断行（2026-11-28 用户报障「更新后球哪去了」）：开关开着
               但球被某扇门挡住时，在此显示第一扇关着的门——「显示开 + 球不在」
               从此可自查。 */}
           <OrbVisibilityHint />
-          {/* 重置悬浮球位置（ask-ottr-orb Task 4）：位置只存本机
-              （localStorage），清除即回默认右缘居中；行内小按钮沿 hostkey
-              巡检「立即巡检」同款裸 button 样式。 */}
-          <div className="settings-row" data-testid="orb-reset-row">
-            <span className="settings-label">{t("settings.orbResetPosition")}</span>
-            <InfoHint text={t("settings.orbResetPositionHint")} />
+          {/* 悬浮球位置（ask-ottr-orb Task 4）：位置只存本机（localStorage），
+              清除即回默认右缘居中。行名「位置」、按钮「重置位置」（2026-12-21
+              设置页统一版式：原来行名与按钮是同一句话）。 */}
+          <SettingsRow
+            label={t("settings.orbPosition")}
+            hint={t("settings.orbResetPositionHint")}
+            testid="orb-reset-row"
+          >
             <button
               type="button"
               data-testid="orb-reset-position"
@@ -1278,13 +1307,19 @@ export function SecuritySettings({
             >
               {t("settings.orbResetPosition")}
             </button>
-          </div>
+          </SettingsRow>
+          </SettingsGroup>
+
+          <SettingsGroup title={t("settings.groupTerminal")} testid="appearance-group-terminal">
           {/* --- 终端配色（B2 主题生态，Phase 2 Task 9）：auto 跟随界面 /
               内置画廊 / 自定义（iTerm2 .itermcolors 与 Windows Terminal .json
-              导入，vault settings 持久化）--- */}
-          <label className="settings-row" data-testid="terminal-theme-row">
-            <span className="settings-label">{t("settings.terminalTheme")}</span>
-            <InfoHint text={t("settings.terminalThemeHint")} />
+              导入，vault settings 持久化）。「导入配色文件…」与删除自定义配色
+              并入同一行（2026-12-21 设置页统一版式：原来另起一行、被挤到第二行）。--- */}
+          <SettingsRow
+            label={t("settings.terminalTheme")}
+            hint={t("settings.terminalThemeHint")}
+            testid="terminal-theme-row"
+          >
             <select
               data-testid="terminal-theme-select"
               value={terminalSelection}
@@ -1309,9 +1344,6 @@ export function SecuritySettings({
                 </optgroup>
               )}
             </select>
-          </label>
-          <div className="settings-row">
-            <span className="settings-label">{t("settings.terminalThemeImport")}</span>
             <input
               ref={themeFileRef}
               type="file"
@@ -1333,22 +1365,25 @@ export function SecuritySettings({
             {selectedCustomDef && (
               <button
                 type="button"
+                className="btn btn-ghost btn-sm danger"
                 data-testid="terminal-theme-delete"
                 onClick={() => removeTerminalTheme(selectedCustomDef.id)}
               >
                 {t("common.delete")}
               </button>
             )}
-          </div>
+          </SettingsRow>
           {themeImportError && (
-            <p className="form-error" data-testid="terminal-theme-error">
-              {t("settings.terminalThemeImportFailed", { message: themeImportError })}
-            </p>
+            <SettingsSub testid="terminal-theme-error">
+              <span className="form-error">
+                {t("settings.terminalThemeImportFailed", { message: themeImportError })}
+              </span>
+            </SettingsSub>
           )}
           {themeImportedCount != null && (
-            <p className="settings-hint" data-testid="terminal-theme-imported">
+            <SettingsSub testid="terminal-theme-imported">
               {t("settings.terminalThemeImported", { count: themeImportedCount })}
-            </p>
+            </SettingsSub>
           )}
           {/* 终端字体族/字号（2026-10-10 用户要求）：写终端本地设置并广播
               ottr://terminal-settings，活动终端即时应用。 */}
@@ -1391,9 +1426,11 @@ export function SecuritySettings({
           </label>
           {/* 读屏模式开关（2026-11 性能审计）：默认关。开启后 xterm 逐码点
               发 a11y 事件（输出洪流时可感知 CPU 上升）——读屏用户按需开。 */}
-          <div className="settings-row" data-testid="terminal-screen-reader-row">
-            <span className="settings-label">{t("settings.terminalScreenReader")}</span>
-            <InfoHint text={t("settings.terminalScreenReaderHint")} />
+          <SettingsRow
+            label={t("settings.terminalScreenReader")}
+            hint={t("settings.terminalScreenReaderHint")}
+            testid="terminal-screen-reader-row"
+          >
             <Switch
               testid="terminal-screen-reader-toggle"
               label={t("settings.terminalScreenReader")}
@@ -1405,10 +1442,11 @@ export function SecuritySettings({
                 window.dispatchEvent(new CustomEvent("ottr://terminal-settings"));
               }}
             />
-          </div>
+          </SettingsRow>
+          </SettingsGroup>
         </section>
 
-            {/* --- 通用：语言 + 行为开关（关窗到托盘 / shell 集成，自外观节归位）--- */}
+            {/* --- 通用（2026-12-21 设置页统一版式）：语言 / 窗口 / 终端 三组 --- */}
             <section
               role="tabpanel"
               id={`settings-pane-general`}
@@ -1417,31 +1455,31 @@ export function SecuritySettings({
               hidden={pane !== "general"}
               data-testid="general-section"
             >
-              <h3>{t("settings.sectionGeneral")}</h3>
-              {/* 分组卡片版式（2026-10-31 用户需求，参照系统设置类应用）：
-                  外观 / 启动 / 存储 三组，组内选项行以发丝线分隔。 */}
-              <SettingsGroup title={t("settings.sectionAppearance")} testid="general-group-appearance">
-              <label className="settings-row">
-                <span className="settings-label">{t("settings.language")}</span>
-                <select
-                  data-testid="language-select"
-                  value={lang}
-                  onChange={(e) => setLang(e.currentTarget.value as Lang)}
-                >
-                  {LANG_CHOICES.map((l) => (
-                    <option key={l} value={l}>
-                      {t(LANG_LABEL_KEY[l])}
-                    </option>
-                  ))}
-                </select>
-              </label>
+              <h3 className="settings-pane-title">{t("settings.sectionGeneral")}</h3>
+              <SettingsGroup title={t("settings.sectionLanguage")} testid="general-group-language">
+                <label className="settings-row">
+                  <span className="settings-label">{t("settings.language")}</span>
+                  <select
+                    data-testid="language-select"
+                    value={lang}
+                    onChange={(e) => setLang(e.currentTarget.value as Lang)}
+                  >
+                    {LANG_CHOICES.map((l) => (
+                      <option key={l} value={l}>
+                        {t(LANG_LABEL_KEY[l])}
+                      </option>
+                    ))}
+                  </select>
+                </label>
               </SettingsGroup>
+              <SettingsGroup title={t("settings.groupWindow")} testid="general-group-window">
               {/* A12（Task 14）：关窗到托盘（三端统一默认开，简报裁定）。开关行
                   div 包行 + Switch label 补可访问名（点击面收窄到控件本身）。 */}
-              <SettingsGroup title={t("settings.groupStartup")} testid="general-group-startup">
-              <div className="settings-row" data-testid="close-to-tray-row">
-                <span className="settings-label">{t("settings.closeToTray")}</span>
-                <InfoHint text={t("settings.closeToTrayHint")} />
+              <SettingsRow
+                label={t("settings.closeToTray")}
+                hint={t("settings.closeToTrayHint")}
+                testid="close-to-tray-row"
+              >
                 <Switch
                   testid="close-to-tray-toggle"
                   label={t("settings.closeToTray")}
@@ -1452,29 +1490,15 @@ export function SecuritySettings({
                     void saveSetting("ui.close_to_tray", on ? 1 : 0);
                   }}
                 />
-              </div>
-              {/* Task 15 fix 1/5：shell 集成自动注入（⌘R 历史搜索 / T13 报错即诊的
-                  数据源）。关 = attach 不探测不注入；已自带集成的远端自动跳过。 */}
-              <div className="settings-row" data-testid="shell-integration-row">
-                <span className="settings-label">{t("settings.shellIntegration")}</span>
-                <InfoHint text={t("settings.shellIntegrationHint")} />
-                <Switch
-                  testid="shell-integration-toggle"
-                  label={t("settings.shellIntegration")}
-                  checked={shellIntegration ?? true}
-                  onChange={(e) => {
-                    const on = e.currentTarget.checked;
-                    setShellIntegration(on);
-                    void saveSetting("shell.integration", on);
-                  }}
-                />
-              </div>
+              </SettingsRow>
               {/* 窗口状态记忆（2026-11-07 用户需求）：下次启动恢复上次的窗口
                   尺寸/位置/最大化。机器本地文件（不进 vault、不随设备同步），
                   启动恢复在 Rust setup（早于 vault 解锁，故不依赖 vault）。 */}
-              <div className="settings-row" data-testid="window-remember-row">
-                <span className="settings-label">{t("settings.rememberWindowSize")}</span>
-                <InfoHint text={t("settings.rememberWindowSizeHint")} />
+              <SettingsRow
+                label={t("settings.rememberWindowSize")}
+                hint={t("settings.rememberWindowSizeHint")}
+                testid="window-remember-row"
+              >
                 <Switch
                   testid="window-remember-toggle"
                   label={t("settings.rememberWindowSize")}
@@ -1487,14 +1511,34 @@ export function SecuritySettings({
                     );
                   }}
                 />
-              </div>
+              </SettingsRow>
               </SettingsGroup>
+              <SettingsGroup title={t("settings.groupTerminal")} testid="general-group-terminal">
+              {/* Task 15 fix 1/5：shell 集成自动注入（⌘R 历史搜索 / T13 报错即诊的
+                  数据源）。关 = attach 不探测不注入；已自带集成的远端自动跳过。 */}
+              <SettingsRow
+                label={t("settings.shellIntegration")}
+                hint={t("settings.shellIntegrationHint")}
+                testid="shell-integration-row"
+              >
+                <Switch
+                  testid="shell-integration-toggle"
+                  label={t("settings.shellIntegration")}
+                  checked={shellIntegration ?? true}
+                  onChange={(e) => {
+                    const on = e.currentTarget.checked;
+                    setShellIntegration(on);
+                    void saveSetting("shell.integration", on);
+                  }}
+                />
+              </SettingsRow>
               {/* 录制默认保存目录（2026-10-12 用户需求）：停录时 .cast 副本落盘位置；
                   空 = 下载目录/Ottr 录制 兜底。目录选择走 plugin-dialog。 */}
-              <SettingsGroup title={t("settings.groupStorage")} testid="general-group-storage">
-              <div className="settings-row" data-testid="recording-save-dir-row">
-                <span className="settings-label">{t("settings.recordingSaveDir")}</span>
-                <InfoHint text={t("settings.recordingSaveDirHint")} />
+              <SettingsRow
+                label={t("settings.recordingSaveDir")}
+                hint={t("settings.recordingSaveDirHint")}
+                testid="recording-save-dir-row"
+              >
                 <span className="settings-hint" data-testid="recording-save-dir-value">
                   {recordingSaveDir || t("settings.recordingSaveDirDefault")}
                 </span>
@@ -1517,7 +1561,7 @@ export function SecuritySettings({
                     {t("settings.recordingDirReset")}
                   </button>
                 )}
-              </div>
+              </SettingsRow>
               </SettingsGroup>
             </section>
 
@@ -1531,7 +1575,7 @@ export function SecuritySettings({
               hidden={pane !== "ai"}
               data-testid="ai-pane"
             >
-              <h3>{t("settings.sectionAi")}</h3>
+              <h3 className="settings-pane-title">{t("settings.sectionAi")}</h3>
               {/* 懒装载收口（同 alerts 分区注释）：AI Key 编辑面在此分区 */}
               <AISettings open={pane === "ai"} embedded />
             </section>
@@ -1549,41 +1593,46 @@ export function SecuritySettings({
               hidden={pane !== "about"}
               data-testid="about-section"
             >
-              <h3>{t("settings.sectionAbout")}</h3>
-              <div className="about-card" data-testid="about-card">
-                {/* 图标（2026-10-15 用户需求）：public/icon.svg = 品牌手册的
-                    App 图标源文件（Teal 底盘装版，明暗背景通用）；纯装饰，
-                    可访问名由旁边的产品名承担。版本带 v 前缀 = 与更新提示
-                    「发现新版本 v{{version}}」及 GitHub Release 命名同形。 */}
-                <div className="about-head">
-                  <img className="about-logo" src="/icon.svg" alt="" aria-hidden="true" />
-                  <div className="about-head-text">
-                    <div className="about-line">
-                      <span className="about-name">Ottr</span>
-                      {appVersion !== null && (
-                        <span className="about-version" data-testid="about-version">
-                          v{appVersion}
-                        </span>
-                      )}
+              <h3 className="settings-pane-title">{t("settings.sectionAbout")}</h3>
+              {/* 2026-12-21 设置页统一版式：整页是「品牌块 + 外链四行」一张卡片，
+                  下面接「更新」分组。外链仍是用户 2026-10-31 / 11-02 定的「标签
+                  在前、链接在后、各占一行，赞助独占一行带强调」。 */}
+              <div className="about-card settings-card" data-testid="about-card">
+                <div className="settings-card-pad">
+                  {/* 图标（2026-10-15 用户需求）：public/icon.svg = 品牌手册的
+                      App 图标源文件（Teal 底盘装版，明暗背景通用）；纯装饰，
+                      可访问名由旁边的产品名承担。版本带 v 前缀 = 与更新提示
+                      「发现新版本 v{{version}}」及 GitHub Release 命名同形。 */}
+                  <div className="about-head">
+                    <img className="about-logo" src="/icon.svg" alt="" aria-hidden="true" />
+                    <div className="about-head-text">
+                      <div className="about-line">
+                        <span className="about-name">Ottr</span>
+                        {appVersion !== null && (
+                          <span className="about-version" data-testid="about-version">
+                            v{appVersion}
+                          </span>
+                        )}
+                      </div>
+                      {/* Slogan（2026-10-16 用户需求）：brand.md 主口号双语。 */}
+                      <p className="about-slogan" data-testid="about-slogan">
+                        {t("settings.aboutSlogan")}
+                      </p>
+                      {/* 元信息（2026-10-31 用户需求：博客地址单独一行；同日跟进：
+                          分别标记博客/项目——两个裸 URL 并排无人知晓各是啥）。
+                          2026-12-21：并进名称 / 口号所在的文字列，与它们左对齐。 */}
+                      <div className="about-meta">
+                        <span>@huluohu</span>
+                        <span aria-hidden="true">·</span>
+                        <span>MIT</span>
+                      </div>
                     </div>
-                    {/* Slogan（2026-10-16 用户需求）：brand.md 主口号双语。 */}
-                    <p className="about-slogan" data-testid="about-slogan">
-                      {t("settings.aboutSlogan")}
-                    </p>
                   </div>
                 </div>
-                {/* 元信息（2026-10-31 用户需求：博客地址单独一行；同日跟进：
-                    分别标记博客/项目——两个裸 URL 并排无人知晓各是啥）。 */}
-                <div className="about-meta">
-                  <span>@huluohu</span>
-                  <span aria-hidden="true">·</span>
-                  <span>MIT</span>
-                </div>
                 {/* 外链区（2026-11-02 用户反馈「只是参考、没让你照抄」）：
-                    回到 Ottr 原生的「标签 + 值」左对齐行式语言——此前照抄外部
-                    应用的右对齐链接块，在 Ottr 的窄内容列里成了悬空孤块、
-                    左右失衡，且「报告错误」是从别人那儿抄来的入口。
-                    现为：赞助主入口独占一行并带品牌强调，其余次级入口横排一行。 */}
+                    Ottr 原生的「标签 + 值」左对齐行式语言——此前照抄外部应用的
+                    右对齐链接块，在 Ottr 的窄内容列里成了悬空孤块、左右失衡。
+                    现为四条各占一行：赞助主入口带品牌强调，其余三条是参考信息。 */}
                 <div className="about-links" data-testid="about-support-group">
                   <span className="about-link-line">
                     <span className="about-link-label">{t("settings.blogLabel")}</span>
@@ -1634,7 +1683,6 @@ export function SecuritySettings({
                   </span>
                 </div>
               </div>
-              <div className="form-section-title">{t("settings.softwareUpdate")}</div>
               <UpdateCheck />
             </section>
           </div>

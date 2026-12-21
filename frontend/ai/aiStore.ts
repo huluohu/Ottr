@@ -1833,6 +1833,12 @@ export const useAiStore = create<AiStore>((set, get) => {
       if (rollbackImageUnsupported(sessionId, ctx.baseTurns, ctx.meta, errText)) return;
       // 端点报「超长」（2026-12-18 上下文压缩）：本地估算可能偏小、或上下文长度没配对——
       // 不让用户吃这次失败，立即压缩并重发一次；重发还失败就照常报错。
+      //
+      // 顺序（2026-12-21 真机走查）：请求带工具时，400 先被 provider 的既有兜底接住——
+      // 按「端点不认 tools」去掉工具重发一次；真端点因超长拒绝时那次同样失败，错误才走到
+      // 这里。所以带工具的链路是「带工具 400 → 去工具 400 → 摘要 → 带工具重发」，多一次
+      // 失败请求（400 不计 token）。不调换这个顺序：边界上「去掉工具定义刚好放得下」
+      // 靠那次兜底就能答出来，压缩优先会把它变成报错。
       if (
         ctx.compaction?.enabled &&
         ctx.notify != null &&

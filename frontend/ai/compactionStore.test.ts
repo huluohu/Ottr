@@ -17,6 +17,7 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 import i18n from "../i18n";
 import { useAiStore, systemPrompt, type AskRequest } from "./aiStore";
 import { setNotifyPorts, resetRateLimiter } from "../notify/core";
+import { useSessionStore, type Session } from "../session/SessionStore";
 
 const mockedInvoke = invoke as unknown as Mock;
 const fetchMock = vi.fn();
@@ -71,8 +72,11 @@ const PROVIDER = {
 };
 const BIG_PROVIDER = { ...PROVIDER, contextWindow: 128000 };
 
+/** invoke 的入参（用到的几把键）。 */
+type InvokeArgs = { key?: string; target?: Record<string, unknown> };
+
 function mockBackend(providers: unknown[], over: Record<string, unknown> = {}) {
-  mockedInvoke.mockImplementation((cmd: string, args?: { key?: string }) => {
+  mockedInvoke.mockImplementation((cmd: string, args?: InvokeArgs) => {
     switch (cmd) {
       case "settings_get":
         if (args?.key === "ai_providers") return Promise.resolve(providers);
@@ -87,6 +91,18 @@ function mockBackend(providers: unknown[], over: Record<string, unknown> = {}) {
         return Promise.resolve("tail\n");
       case "hosts_get":
         return Promise.resolve(null);
+      // 带主机工具的提问（见「带工具时的真实顺序」）：目标会话打开诊断范围 + 取上下文
+      case "ai_scope_open":
+        return Promise.resolve({
+          ...args?.target,
+          scopeId: "scope-tab-1",
+          endpoint: "10.0.0.1:22",
+          username: "deploy",
+        });
+      case "ai_scope_context":
+        return Promise.resolve({ tail: "终端输出尾部", notes: null });
+      case "mcp_servers_list":
+        return Promise.resolve([]);
       default:
         return Promise.resolve(null);
     }
@@ -100,6 +116,47 @@ function openAsk() {
   useAiStore
     .getState()
     .openAsk({ kind: "ask", sessionId: "tab-1", rustId: "pty-1", hostId: 7, hostName: "web-01" });
+}
+
+/** 像真机上的主机 / 本地会话那样带着工具提问：会话在、目标在，请求里才有 tools。 */
+function openAskWithHostTools() {
+  const session: Session = {
+    id: "tab-1",
+    hostId: 7,
+    hostName: "web-01",
+    address: "10.0.0.1",
+    port: 22,
+    username: "deploy",
+    protocol: "ssh",
+    jumpChainId: null,
+    status: "connected",
+    rustId: "pty-1",
+    attempt: 0,
+    lastError: null,
+    nextRetryAt: null,
+    paneOf: null,
+    encoding: "utf-8",
+    encodingOverride: "utf-8",
+    encodingHint: null,
+    isProduction: false,
+    connectionEpoch: 1,
+  };
+  useSessionStore.setState({ sessions: [session], activeId: "tab-1", activePane: {} });
+  useAiStore.getState().openAsk({
+    kind: "ask",
+    sessionId: "tab-1",
+    rustId: "pty-1",
+    hostId: 7,
+    hostName: "web-01",
+    target: {
+      paneSessionId: "tab-1",
+      rootTabId: "tab-1",
+      rustId: "pty-1",
+      connectionEpoch: 1,
+      kind: "ssh",
+      hostId: 7,
+    },
+  });
 }
 
 async function waitForDone() {
@@ -326,6 +383,75 @@ describe("端点报「超长」", () => {
     await askExpectingError("你好");
     expect(summaryRequests(bodies)).toHaveLength(0);
     expect(mainRequests(bodies)).toHaveLength(1);
+  });
+});
+
+describe("带工具时的真实顺序（2026-12-21 真机走查）", () => {
+  // 真机上主机 / 本地会话的请求都带工具。带工具的请求被端点以 400 拒绝时，provider 先按
+  // 「端点不认 tools」降级重发一次（既有兜底，在本功能之前就有）；真端点因超长拒绝时，
+  // 去掉工具那次同样失败，然后才走到「压缩后重发」。这里钉住这条顺序与请求数，
+  // 免得兜底与压缩互相抢；也钉住边界情形不被改坏。
+  const toolStates = (bodies: Body[]) => mainRequests(bodies).map((b) => (b.tools ? "tools" : "no-tools"));
+
+  it("端点持续报超长：带工具 400 → 去工具 400 → 摘要 → 带摘要和工具重发成功", async () => {
+    mockBackend([BIG_PROVIDER]);
+    openAskWithHostTools();
+    let mainCalls = 0;
+    const bodies = endpoint({
+      main: () => {
+        mainCalls += 1;
+        // 前两问正常；第三问带工具、去工具各被拒一次，压缩后重发成功
+        return mainCalls === 3 || mainCalls === 4 ? error(400, "context_length_exceeded") : sse("好。");
+      },
+    });
+    await ask(say("a"));
+    await ask(say("b"));
+    await ask(say("c"));
+    expect(slice()?.status).toBe("done");
+    expect(summaryRequests(bodies)).toHaveLength(1);
+    expect(toolStates(bodies)).toEqual(["tools", "tools", "tools", "no-tools", "tools"]);
+    const retried = mainRequests(bodies)[4];
+    expect(retried.messages.find((m) => m.role === "system")?.content as string).toContain("此前对话摘要");
+    expect(JSON.stringify(retried.messages)).not.toContain(say("a"));
+    expect(slice()?.compaction).toEqual({ summary: SUM, turns: 2 });
+  });
+
+  it("压缩后重发仍报超长：带工具 400 → 去工具 400 → 摘要 → 带工具 400 → 去工具 400，报错收尾", async () => {
+    mockBackend([BIG_PROVIDER]);
+    openAskWithHostTools();
+    let mainCalls = 0;
+    const bodies = endpoint({
+      main: () => {
+        mainCalls += 1;
+        return mainCalls <= 2 ? sse("好。") : error(400, "context_length_exceeded");
+      },
+    });
+    await ask(say("a"));
+    await ask(say("b"));
+    await askExpectingError(say("c"));
+    expect(mainCalls).toBe(6);
+    expect(summaryRequests(bodies)).toHaveLength(1);
+    expect(toolStates(bodies)).toEqual(["tools", "tools", "tools", "no-tools", "tools", "no-tools"]);
+    expect(slice()?.error).toContain("context_length_exceeded");
+  });
+
+  it("边界：去掉工具后刚好放得下 → 走既有兜底，不压缩，本轮照常完成", async () => {
+    mockBackend([BIG_PROVIDER]);
+    openAskWithHostTools();
+    let mainCalls = 0;
+    const bodies = endpoint({
+      main: () => {
+        mainCalls += 1;
+        return mainCalls === 3 ? error(400, "context_length_exceeded") : sse("好。");
+      },
+    });
+    await ask(say("a"));
+    await ask(say("b"));
+    await ask(say("c"));
+    expect(slice()?.status).toBe("done");
+    expect(summaryRequests(bodies)).toHaveLength(0);
+    expect(slice()?.compaction).toBeNull();
+    expect(toolStates(bodies)).toEqual(["tools", "tools", "tools", "no-tools"]);
   });
 });
 

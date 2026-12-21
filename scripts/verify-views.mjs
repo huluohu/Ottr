@@ -783,6 +783,24 @@ const CHECKS = {
     }
     if (label && r(sw).left < r(label).right) failures.push("「支持图片」的开关没有排在标签右侧");
     if (hint && r(hint).left < r(label).right) failures.push("「支持图片」的提示钮没有排在标签右侧");
+    // 「上下文长度」字段（2026-12-18 上下文压缩）：在表单里、数字输入、带占位说明；
+    // 排在「单次回复上限」之后、「支持图片」之前；与「单次回复上限」左右缘对齐。
+    const cw = document.querySelector('[data-testid="ai-field-context-window"]');
+    const maxT = document.querySelector('[data-testid="ai-field-maxtokens"]');
+    const form = document.querySelector('[data-testid="ai-provider-form"]');
+    if (!cw) failures.push("「上下文长度」字段缺失");
+    else if (form) {
+      if (!form.contains(cw)) failures.push("「上下文长度」字段不在模型配置表单里");
+      if (cw.type !== "number") failures.push("「上下文长度」字段不是数字输入");
+      if (!/留空按 32768/.test(cw.placeholder)) failures.push("「上下文长度」字段没有占位说明（留空按 32768）");
+      if (maxT) {
+        if (r(cw).top < r(maxT).bottom - 1) failures.push("「上下文长度」没有排在「单次回复上限」之后");
+        if (Math.abs(r(cw).left - r(maxT).left) > 1 || Math.abs(r(cw).right - r(maxT).right) > 1) {
+          failures.push("「上下文长度」与「单次回复上限」左右缘没对齐");
+        }
+      }
+      if (r(cw).top > r(sw).top) failures.push("「上下文长度」排到了「支持图片」之后");
+    }
     return failures;
   },
 

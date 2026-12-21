@@ -13,8 +13,9 @@
 //   也不静默截断）。
 //
 // 两条读入路径：粘贴 / 选择拿到的是网页里的 File（本文件读）；拖入拿到的是文件
-// 路径（系统拖放事件只给路径），图片由 Rust 命令 ai_attach_read_image 读——它只认
-// 刚刚拖进窗口的路径（见 desktop/src/commands/ai_attach.rs）。按裁定拖入只接图片。
+// 路径（系统拖放事件只给路径），图片与文本文件由 Rust 命令读（ai_attach_read_image /
+// ai_attach_read_text_file）——它们只认刚刚拖进窗口的路径（见
+// desktop/src/commands/ai_attach.rs）。拖入文本文件是 2026-12-21 用户裁定放开的。
 
 /** 一次发送里图片的张数上限。 */
 export const MAX_IMAGES = 10;
@@ -67,8 +68,8 @@ export interface AttachmentDraft {
 /** 上限拒绝原因（面板据此挑文案）。 */
 export type AttachLimit = "imageCount" | "fileCount" | "imageBytes" | "fileBytes" | "totalBytes";
 
-/** 附件提示的种类：上限五种 + 类型不支持 / 读取失败 / 拖入了文本文件。 */
-export type AttachNoticeKey = AttachLimit | "type" | "read" | "dragText";
+/** 附件提示的种类：上限五种 + 类型不支持 / 读取失败。 */
+export type AttachNoticeKey = AttachLimit | "type" | "read";
 
 /** 输入框上方的附件提示（一条；面板按 key 挑文案，name 是涉及的文件名）。 */
 export interface AttachNotice {
@@ -237,7 +238,7 @@ export function isImageUnsupportedError(err: unknown): boolean {
   return IMAGE_ERROR_HINT.test(err);
 }
 
-/** 拖入预览：把一组路径分成「会加入的图片 / 文本文件 / 其它」。 */
+/** 拖入预览：把一组路径分成「会加入的图片 / 会加入的文本文件 / 其它」。 */
 export function summarizeDroppedPaths(paths: readonly string[]): {
   images: string[];
   textFiles: string[];

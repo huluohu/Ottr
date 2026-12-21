@@ -1,19 +1,25 @@
-//! AI 附件：读取用户**刚拖进主窗**的图片（2026-12-18「问 Ottr」支持拖入图片）。
+//! AI 附件：读取用户**刚拖进主窗**的图片与文本文件（2026-12-18「问 Ottr」支持
+//! 拖入图片；2026-12-21 用户裁定放开拖入文本文件）。
 //!
 //! 拖入走框架的拖放事件，拿到的是**文件路径**，网页读不了磁盘文件——由本模块的
-//! 命令读出 base64 交给前端。
+//! 命令读出来交给前端（图片 base64，文本文件 UTF-8 内容）。
 //!
 //! **路径管控（不是任意文件读取接口）**：
-//! * 记账只来自系统拖放事件：应用启动时把 [`record`] 挂在主窗的 webview 事件上
+//! * 记账只来自系统拖放事件：应用启动时把 [`record`] 挂在主窗的窗口事件上
 //!   （lib.rs），每次 Drop 把落下的路径 canonical 化后登记、带过期时间。网页没有
 //!   第二条登记入口——它无从伪造授权。
 //! * 读取只认**记账里还在有效期内的那一条**，且**一次性**（取走即删）：同一条
-//!   路径第二次读、过期后读、从未拖入的路径，一律显式拒绝。
+//!   路径第二次读、过期后读、从未拖入的路径，一律显式拒绝；图片命令与文本文件
+//!   命令共用这一份记账。
 //! * 请求的路径先 canonical 化再比对——`..`、符号链接、相对路径都解析到真实文件
-//!   后才和登记比对；类型只认四种图片扩展名，大小超过上限直接拒（先看 metadata，
-//!   再按上限 + 1 字节读，文件中途变大也读不进内存）。
+//!   后才和登记比对；大小超过上限直接拒（先看 metadata，再按上限 + 1 字节读，
+//!   文件中途变大也读不进内存）。
 //! * 有效期 60 秒：足够前端收到事件后发起读取；过期作废，拖完没读的路径不会
 //!   长期可读。
+//!
+//! 类型判定在哪：图片与文本文件的**扩展名**表在前端（attachments.ts——拖入预览
+//! 要在松手前就分好类），后端不重复一份；后端守的是授权、大小，以及文本文件的
+//! 「内容不是二进制」（前 8 KB 出现 NUL 字节就拒，扩展名骗人时不把乱码交给模型）。
 //!
 //! 另有一条**剪贴板图片**路（ai_attach_clipboard_image）：Linux 的 WebKitGTK 对图片
 //! 粘贴会触发事件但交出的数据是空的（真机探针实测），所以粘贴事件里既无文字也无
@@ -39,12 +45,18 @@ use tauri::{AppHandle, Manager, Runtime, State};
 /// 单张图片的字节数上限（与前端 attachments.ts 的 MAX_IMAGE_BYTES 同值）。
 pub const MAX_IMAGE_BYTES: u64 = 5 * 1024 * 1024;
 
+/// 单个文本文件的字节数上限（与前端 attachments.ts 的 MAX_FILE_BYTES 同值）。
+pub const MAX_FILE_BYTES: u64 = 512 * 1024;
+
+/// 判断文本文件是不是二进制时查看的开头字节数（与前端 readTextFile 同口径）。
+const TEXT_SNIFF_BYTES: usize = 8192;
+
 /// 拖入路径的记账有效期。
 const DROP_GRANT_TTL: Duration = Duration::from_secs(60);
 
 /// 刚拖进主窗的文件路径（canonical 形态 → 过期时刻）。内部字段仅本模块触碰。
 #[derive(Default)]
-pub struct DroppedImages(Mutex<Vec<(PathBuf, Instant)>>);
+pub struct DroppedFiles(Mutex<Vec<(PathBuf, Instant)>>);
 
 /// `ai_attach_read_image` 的回包（前端 attachApi.ts 的 DroppedImage 同构）。
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -63,7 +75,7 @@ pub struct AiAttachImage {
 /// 从系统拖放事件记账（挂在主窗 webview 事件上的回调调用）。目录不记——只有
 /// 文件才可能被读。
 pub fn record<R: Runtime>(app: &AppHandle<R>, paths: Vec<PathBuf>) {
-    let drops = app.state::<Arc<DroppedImages>>();
+    let drops = app.state::<Arc<DroppedFiles>>();
     record_inner(&drops, &paths, Instant::now());
 }
 
@@ -72,7 +84,7 @@ fn prune(grants: &mut Vec<(PathBuf, Instant)>, now: Instant) {
 }
 
 /// 记账：清掉过期的，再把这次落下的每个**存在的文件** canonical 化后登记。
-fn record_inner(drops: &DroppedImages, paths: &[PathBuf], now: Instant) -> usize {
+fn record_inner(drops: &DroppedFiles, paths: &[PathBuf], now: Instant) -> usize {
     let mut grants = drops.0.lock().unwrap_or_else(|e| e.into_inner());
     prune(&mut grants, now);
     let mut recorded = 0;
@@ -91,7 +103,7 @@ fn record_inner(drops: &DroppedImages, paths: &[PathBuf], now: Instant) -> usize
 }
 
 /// 取走一条授权：canonical 路径在记账里且未过期 → 删掉并返回 Ok。
-fn take_grant(drops: &DroppedImages, canonical: &Path, now: Instant) -> Result<(), String> {
+fn take_grant(drops: &DroppedFiles, canonical: &Path, now: Instant) -> Result<(), String> {
     let mut grants = drops.0.lock().unwrap_or_else(|e| e.into_inner());
     prune(&mut grants, now);
     let idx = grants.iter().position(|(p, _)| p == canonical);
@@ -123,7 +135,7 @@ fn image_mime(path: &Path) -> Option<&'static str> {
 }
 
 fn read_image_inner(
-    drops: &DroppedImages,
+    drops: &DroppedFiles,
     raw: &str,
     now: Instant,
 ) -> Result<AiAttachImage, String> {
@@ -186,7 +198,7 @@ pub async fn ai_attach_clipboard_image() -> Result<AiAttachImage, String> {
 #[tauri::command]
 pub async fn ai_attach_read_image(
     path: String,
-    drops: State<'_, Arc<DroppedImages>>,
+    drops: State<'_, Arc<DroppedFiles>>,
 ) -> Result<AiAttachImage, String> {
     let drops = drops.inner().clone();
     tokio::task::spawn_blocking(move || read_image_inner(&drops, &path, Instant::now()))
@@ -197,6 +209,98 @@ pub async fn ai_attach_read_image(
             // 留在这里，真机排障有据可查。
             eprintln!("[ai-attach] dropped image not read: {err}");
         })
+}
+
+/// `ai_attach_read_text_file` 的回包（前端 attachApi.ts 的 DroppedTextFile 同构）。
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiAttachTextFile {
+    /// 文件名（前端用它做显示名）。
+    pub name: String,
+    /// 原始字节数（上限按它算）。
+    pub size: u64,
+    /// 内容（UTF-8；解不出的字节换成替换字符，开头的 BOM 去掉——与选择 / 粘贴那条路
+    /// 由浏览器解码的结果一致）。
+    pub content: String,
+}
+
+/// `ai_attach_read_text_file` 的失败原因。**结构化**（不是一句字符串）：前端按
+/// reason 挑提示——tooLarge → 单个文件上限、binary → 类型不支持、other → 读取失败。
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase", tag = "reason")]
+pub enum AiAttachTextError {
+    TooLarge { size: u64, limit: u64 },
+    Binary,
+    Other { message: String },
+}
+
+/// 读一个刚拖入的文本文件：授权一次性；先按 metadata 拒超限的，再按上限 + 1 字节读；
+/// 开头 8 KB 有 NUL 字节 = 二进制 → 拒。
+fn read_text_inner(
+    drops: &DroppedFiles,
+    raw: &str,
+    now: Instant,
+) -> Result<AiAttachTextFile, AiAttachTextError> {
+    let other = |message: String| AiAttachTextError::Other { message };
+    let canonical = fs::canonicalize(raw).map_err(|_| other(format!("file not found: {raw}")))?;
+    take_grant(drops, &canonical, now).map_err(other)?;
+    let name = canonical
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+
+    let file = fs::File::open(&canonical).map_err(|e| other(format!("open failed: {e}")))?;
+    let size = file
+        .metadata()
+        .map_err(|e| other(format!("stat failed: {e}")))?
+        .len();
+    if size > MAX_FILE_BYTES {
+        return Err(AiAttachTextError::TooLarge {
+            size,
+            limit: MAX_FILE_BYTES,
+        });
+    }
+    // 读上限 + 1 字节：metadata 之后文件又变大，也不会把超限内容读进内存。
+    let mut bytes = Vec::with_capacity(size as usize);
+    let read = file
+        .take(MAX_FILE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| other(format!("read failed: {e}")))?;
+    if read as u64 > MAX_FILE_BYTES {
+        return Err(AiAttachTextError::TooLarge {
+            size: read as u64,
+            limit: MAX_FILE_BYTES,
+        });
+    }
+    let sniff = bytes.len().min(TEXT_SNIFF_BYTES);
+    if bytes[..sniff].contains(&0) {
+        return Err(AiAttachTextError::Binary);
+    }
+    let decoded = String::from_utf8_lossy(&bytes).into_owned();
+    let content = match decoded.strip_prefix('\u{FEFF}') {
+        Some(rest) => rest.to_string(),
+        None => decoded,
+    };
+    Ok(AiAttachTextFile {
+        name,
+        size: read as u64,
+        content,
+    })
+}
+
+/// 读取一个**刚拖进主窗**的文本文件。路径不在记账里 / 已过期 / 打不开 → other；
+/// 超过单个文件上限 → tooLarge；内容是二进制 → binary。阻塞 IO 放到阻塞线程池。
+#[tauri::command]
+pub async fn ai_attach_read_text_file(
+    path: String,
+    drops: State<'_, Arc<DroppedFiles>>,
+) -> Result<AiAttachTextFile, AiAttachTextError> {
+    let drops = drops.inner().clone();
+    tokio::task::spawn_blocking(move || read_text_inner(&drops, &path, Instant::now()))
+        .await
+        .map_err(|e| AiAttachTextError::Other {
+            message: format!("read task failed: {e}"),
+        })?
 }
 
 // --- 剪贴板图片（2026-12-18）：Linux 的 WebKitGTK 触发 paste 事件但不把图片数据交给
@@ -288,7 +392,7 @@ mod tests {
     fn recorded_image_can_be_read_once() {
         let dir = TempDir::new().unwrap();
         let path = write(dir.path(), "shot.png", PNG);
-        let drops = DroppedImages::default();
+        let drops = DroppedFiles::default();
         let now = Instant::now();
         assert_eq!(record_inner(&drops, std::slice::from_ref(&path), now), 1);
 
@@ -308,7 +412,7 @@ mod tests {
     fn grant_is_one_shot() {
         let dir = TempDir::new().unwrap();
         let path = write(dir.path(), "shot.png", PNG);
-        let drops = DroppedImages::default();
+        let drops = DroppedFiles::default();
         let now = Instant::now();
         record_inner(&drops, std::slice::from_ref(&path), now);
         assert!(read_image_inner(&drops, &path.to_string_lossy(), now).is_ok());
@@ -320,7 +424,7 @@ mod tests {
     fn path_never_dropped_is_rejected() {
         let dir = TempDir::new().unwrap();
         let path = write(dir.path(), "secret.png", PNG);
-        let drops = DroppedImages::default();
+        let drops = DroppedFiles::default();
         let err = read_image_inner(&drops, &path.to_string_lossy(), Instant::now()).unwrap_err();
         assert!(err.contains("not granted"), "{err}");
     }
@@ -329,7 +433,7 @@ mod tests {
     fn expired_grant_is_rejected() {
         let dir = TempDir::new().unwrap();
         let path = write(dir.path(), "shot.png", PNG);
-        let drops = DroppedImages::default();
+        let drops = DroppedFiles::default();
         let now = Instant::now();
         record_inner(&drops, std::slice::from_ref(&path), now);
         let err = read_image_inner(
@@ -345,7 +449,7 @@ mod tests {
     fn non_image_is_rejected() {
         let dir = TempDir::new().unwrap();
         let path = write(dir.path(), "notes.pdf", b"%PDF-1.7");
-        let drops = DroppedImages::default();
+        let drops = DroppedFiles::default();
         let now = Instant::now();
         record_inner(&drops, std::slice::from_ref(&path), now);
         let err = read_image_inner(&drops, &path.to_string_lossy(), now).unwrap_err();
@@ -360,7 +464,7 @@ mod tests {
             "big.png",
             &vec![0u8; MAX_IMAGE_BYTES as usize + 1],
         );
-        let drops = DroppedImages::default();
+        let drops = DroppedFiles::default();
         let now = Instant::now();
         record_inner(&drops, std::slice::from_ref(&path), now);
         let err = read_image_inner(&drops, &path.to_string_lossy(), now).unwrap_err();
@@ -372,7 +476,7 @@ mod tests {
         let dir = TempDir::new().unwrap();
         let sub = dir.path().join("pictures");
         fs::create_dir(&sub).unwrap();
-        let drops = DroppedImages::default();
+        let drops = DroppedFiles::default();
         let now = Instant::now();
         assert_eq!(record_inner(&drops, std::slice::from_ref(&sub), now), 0);
         assert!(read_image_inner(&drops, &sub.to_string_lossy(), now).is_err());
@@ -384,7 +488,7 @@ mod tests {
         let sub = dir.path().join("sub");
         fs::create_dir(&sub).unwrap();
         let path = write(&sub, "shot.png", PNG);
-        let drops = DroppedImages::default();
+        let drops = DroppedFiles::default();
         let now = Instant::now();
         record_inner(&drops, &[path], now);
         // `..` 绕一圈的别名
@@ -404,7 +508,7 @@ mod tests {
         let path = write(dir.path(), "shot.png", PNG);
         let link = dir.path().join("alias.png");
         std::os::unix::fs::symlink(&path, &link).unwrap();
-        let drops = DroppedImages::default();
+        let drops = DroppedFiles::default();
         let now = Instant::now();
         record_inner(&drops, &[path], now);
         assert!(read_image_inner(&drops, &link.to_string_lossy(), now).is_ok());
@@ -415,7 +519,7 @@ mod tests {
         let dir = TempDir::new().unwrap();
         let granted = write(dir.path(), "a.png", PNG);
         let other = write(dir.path(), "a.png.bak", PNG);
-        let drops = DroppedImages::default();
+        let drops = DroppedFiles::default();
         let now = Instant::now();
         record_inner(&drops, std::slice::from_ref(&granted), now);
         // 授权的那条还在（未被别名读走），邻居读不了
@@ -500,7 +604,7 @@ mod tests {
     fn redropping_refreshes_the_grant() {
         let dir = TempDir::new().unwrap();
         let path = write(dir.path(), "shot.png", PNG);
-        let drops = DroppedImages::default();
+        let drops = DroppedFiles::default();
         let now = Instant::now();
         record_inner(&drops, std::slice::from_ref(&path), now);
         let err = read_image_inner(
@@ -513,5 +617,198 @@ mod tests {
         // 再拖一次 → 又能读
         record_inner(&drops, std::slice::from_ref(&path), now);
         assert!(read_image_inner(&drops, &path.to_string_lossy(), now).is_ok());
+    }
+
+    // --- 拖入的文本文件（2026-12-21 用户裁定「放开」：此前拖入只接图片）---
+
+    const LOG: &[u8] = b"line one\nline two\n";
+
+    #[test]
+    fn recorded_text_file_can_be_read_once() {
+        let dir = TempDir::new().unwrap();
+        let path = write(dir.path(), "server.log", LOG);
+        let drops = DroppedFiles::default();
+        let now = Instant::now();
+        record_inner(&drops, std::slice::from_ref(&path), now);
+
+        let file = read_text_inner(&drops, &path.to_string_lossy(), now).unwrap();
+        assert_eq!(file.name, "server.log");
+        assert_eq!(file.size, LOG.len() as u64);
+        assert_eq!(file.content, "line one\nline two\n");
+        // 与图片同一条规矩：授权一次性，同一条路径第二次读被拒
+        let err = read_text_inner(&drops, &path.to_string_lossy(), now).unwrap_err();
+        assert!(
+            matches!(err, AiAttachTextError::Other { message: ref e } if e.contains("not granted")),
+            "{err:?}"
+        );
+    }
+
+    #[test]
+    fn text_file_with_nul_bytes_is_rejected_as_binary() {
+        let dir = TempDir::new().unwrap();
+        let path = write(dir.path(), "fake.log", b"log\x00\x01\x02data");
+        let drops = DroppedFiles::default();
+        let now = Instant::now();
+        record_inner(&drops, std::slice::from_ref(&path), now);
+        assert_eq!(
+            read_text_inner(&drops, &path.to_string_lossy(), now).unwrap_err(),
+            AiAttachTextError::Binary
+        );
+    }
+
+    #[test]
+    fn nul_check_only_looks_at_the_first_8k() {
+        // 与前端 readTextFile 同口径：只看前 8 KB——8 KB 纯文本之后才出现 NUL 的放行
+        let dir = TempDir::new().unwrap();
+        let mut bytes = vec![b'a'; 8192];
+        bytes.extend_from_slice(&[0, 1, 2]);
+        let path = write(dir.path(), "late.log", &bytes);
+        let drops = DroppedFiles::default();
+        let now = Instant::now();
+        record_inner(&drops, std::slice::from_ref(&path), now);
+        let file = read_text_inner(&drops, &path.to_string_lossy(), now).unwrap();
+        assert_eq!(file.size, bytes.len() as u64);
+    }
+
+    #[test]
+    fn nul_within_the_first_8k_is_rejected() {
+        // 窗口的另一头：NUL 出现在 4 KB 之后、8 KB 之内也要拒（窗口是 8 KB，不是 4 KB）
+        let dir = TempDir::new().unwrap();
+        let mut bytes = vec![b'a'; 6000];
+        bytes.push(0);
+        let path = write(dir.path(), "mid.log", &bytes);
+        let drops = DroppedFiles::default();
+        let now = Instant::now();
+        record_inner(&drops, std::slice::from_ref(&path), now);
+        assert_eq!(
+            read_text_inner(&drops, &path.to_string_lossy(), now).unwrap_err(),
+            AiAttachTextError::Binary
+        );
+    }
+
+    #[test]
+    fn oversized_text_file_is_rejected_with_its_size() {
+        let dir = TempDir::new().unwrap();
+        let path = write(
+            dir.path(),
+            "big.log",
+            &vec![b'a'; MAX_FILE_BYTES as usize + 1],
+        );
+        let drops = DroppedFiles::default();
+        let now = Instant::now();
+        record_inner(&drops, std::slice::from_ref(&path), now);
+        assert_eq!(
+            read_text_inner(&drops, &path.to_string_lossy(), now).unwrap_err(),
+            AiAttachTextError::TooLarge {
+                size: MAX_FILE_BYTES + 1,
+                limit: MAX_FILE_BYTES
+            }
+        );
+    }
+
+    #[test]
+    fn text_file_at_the_limit_is_accepted() {
+        let dir = TempDir::new().unwrap();
+        let path = write(dir.path(), "edge.log", &vec![b'a'; MAX_FILE_BYTES as usize]);
+        let drops = DroppedFiles::default();
+        let now = Instant::now();
+        record_inner(&drops, std::slice::from_ref(&path), now);
+        assert!(read_text_inner(&drops, &path.to_string_lossy(), now).is_ok());
+    }
+
+    #[test]
+    fn text_file_never_dropped_is_rejected() {
+        let dir = TempDir::new().unwrap();
+        let path = write(dir.path(), "secret.txt", b"token=abc");
+        let drops = DroppedFiles::default();
+        let err = read_text_inner(&drops, &path.to_string_lossy(), Instant::now()).unwrap_err();
+        assert!(
+            matches!(err, AiAttachTextError::Other { message: ref e } if e.contains("not granted")),
+            "{err:?}"
+        );
+    }
+
+    #[test]
+    fn text_and_image_share_one_grant_per_drop() {
+        // 同一次拖放的记账只有一份：图片命令读走之后，文本命令也读不了
+        let dir = TempDir::new().unwrap();
+        let path = write(dir.path(), "shot.png", PNG);
+        let drops = DroppedFiles::default();
+        let now = Instant::now();
+        record_inner(&drops, std::slice::from_ref(&path), now);
+        assert!(read_image_inner(&drops, &path.to_string_lossy(), now).is_ok());
+        let err = read_text_inner(&drops, &path.to_string_lossy(), now).unwrap_err();
+        assert!(
+            matches!(err, AiAttachTextError::Other { message: ref e } if e.contains("not granted")),
+            "{err:?}"
+        );
+    }
+
+    #[test]
+    fn utf8_bom_is_stripped_like_the_browser_decoder() {
+        // 选择 / 粘贴那条路由浏览器解码（TextDecoder 默认去掉 BOM）——两条路读同一个
+        // 文件，发给模型的内容要一样
+        let dir = TempDir::new().unwrap();
+        let path = write(dir.path(), "bom.txt", b"\xEF\xBB\xBFhello");
+        let drops = DroppedFiles::default();
+        let now = Instant::now();
+        record_inner(&drops, std::slice::from_ref(&path), now);
+        let file = read_text_inner(&drops, &path.to_string_lossy(), now).unwrap();
+        assert_eq!(file.content, "hello");
+        assert_eq!(file.size, 8); // 字节数照原始文件算（上限按它判）
+    }
+
+    #[test]
+    fn non_utf8_bytes_are_replaced_not_rejected() {
+        // GBK 日志（此处的 D6 D0 是「中」）：按 UTF-8 解不出 → 替换字符，其余内容照旧
+        let dir = TempDir::new().unwrap();
+        let path = write(dir.path(), "gbk.log", b"abc\xD6\xD0def");
+        let drops = DroppedFiles::default();
+        let now = Instant::now();
+        record_inner(&drops, std::slice::from_ref(&path), now);
+        let content = read_text_inner(&drops, &path.to_string_lossy(), now)
+            .unwrap()
+            .content;
+        assert!(
+            content.starts_with("abc") && content.ends_with("def"),
+            "{content:?}"
+        );
+        assert!(content.contains('\u{FFFD}'), "{content:?}");
+        assert!(
+            !content.contains('\u{4E2D}'),
+            "不该把 GBK 字节当成别的汉字：{content:?}"
+        );
+    }
+
+    #[test]
+    fn text_file_limit_is_512k_like_the_frontend() {
+        // 前端 attachments.ts 的 MAX_FILE_BYTES 同值（那边也有一条同样的断言）——两边
+        // 都钉住绝对值：改任何一边都要同时改另一边，否则「拖入能加、选择却被拦」。
+        assert_eq!(MAX_FILE_BYTES, 512 * 1024);
+    }
+
+    #[test]
+    fn text_error_serializes_as_a_tagged_object() {
+        // 前端按 reason 挑提示（tooLarge → 上限 / binary → 类型 / other → 读取失败）
+        let too_large = serde_json::to_value(AiAttachTextError::TooLarge {
+            size: 600_000,
+            limit: MAX_FILE_BYTES,
+        })
+        .unwrap();
+        assert_eq!(
+            too_large,
+            serde_json::json!({ "reason": "tooLarge", "size": 600_000, "limit": 524_288 })
+        );
+        assert_eq!(
+            serde_json::to_value(AiAttachTextError::Binary).unwrap(),
+            serde_json::json!({ "reason": "binary" })
+        );
+        assert_eq!(
+            serde_json::to_value(AiAttachTextError::Other {
+                message: "boom".to_string()
+            })
+            .unwrap(),
+            serde_json::json!({ "reason": "other", "message": "boom" })
+        );
     }
 }

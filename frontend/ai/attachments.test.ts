@@ -126,12 +126,16 @@ describe("读取文件", () => {
 });
 
 describe("拖入预览（松手前告诉用户哪些会加入、哪些不会）", () => {
-  it("图片计入加入数，其它文件列为不会加入并说明原因", () => {
+  it("图片与文本文件分别计数（2026-12-21 放开拖入文本文件），其它文件列为不会加入", () => {
     expect(summarizeDroppedPaths(["/tmp/a.png", "/tmp/b.jpg", "/tmp/notes.pdf", "/tmp/server.log"])).toEqual({
       images: ["/tmp/a.png", "/tmp/b.jpg"],
       textFiles: ["/tmp/server.log"],
       others: ["/tmp/notes.pdf"],
     });
+  });
+
+  it("单个文本文件的上限是 512 KB（后端 ai_attach.rs 的 MAX_FILE_BYTES 同值，那边也有同样一条）", () => {
+    expect(MAX_FILE_BYTES).toBe(512 * 1024);
   });
 
   it("目录与无扩展名文件不算图片", () => {

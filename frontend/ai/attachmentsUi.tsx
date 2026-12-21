@@ -2,7 +2,7 @@
 //
 // 四块，都只做展示与事件转发（判定 / 上限在 attachments.ts，收尾在 store）：
 //   * AttachmentStrip —— 输入框上方的待发区（图片缩略图 / 文件标签，可移除）与
-//     附件提示条（超限 / 类型不支持 / 读取失败 / 拖入了文本文件）；
+//     附件提示条（超限 / 类型不支持 / 读取失败）；
 //   * AttachmentPicker —— 输入条上的回形针：菜单两项 + 两个隐藏的文件选择框；
 //   * DropOverlay —— 拖到面板上时的悬停层（说明会加入什么、不会加入什么）；
 //   * BubbleAttachments —— 发出的用户气泡里的附件（图片缩略图 / 文件标签，不铺开
@@ -48,8 +48,6 @@ export function attachNoticeText(t: T, notice: AttachNotice): string {
       return t("ai.attach.errType", { name });
     case "read":
       return t("ai.attach.errRead", { name });
-    case "dragText":
-      return t("ai.attach.errDragText", { name });
   }
 }
 
@@ -259,7 +257,23 @@ export function AttachmentPicker({ sessionId, disabled }: { sessionId: string; d
   );
 }
 
-/** 悬停层的内容：标题（会加入几张）+ 不会加入的清单。 */
+/**
+ * 拖入预览的标题：会加入几张图片、几个文本文件（两类分开计数；两类都没有 = 没有
+ * 可加入的）。
+ */
+export function dropHoverTitle(
+  t: T,
+  summary: { images: readonly unknown[]; textFiles: readonly unknown[] },
+): string {
+  const images = summary.images.length;
+  const files = summary.textFiles.length;
+  if (images > 0 && files > 0) return t("ai.attach.dropTitleBoth", { images, files });
+  if (files > 0) return t("ai.attach.dropTitleFiles", { files });
+  if (images > 0) return t("ai.attach.dropTitleImages", { images });
+  return t("ai.attach.dropNone");
+}
+
+/** 悬停层的内容：标题（会加入几张图片、几个文本文件）+ 不会加入的清单。 */
 export interface DropHoverInfo {
   title: string;
   /** 不会加入的文件（已经拼好、本地化）；没有则 null。 */

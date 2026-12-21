@@ -53,6 +53,9 @@
   flex-direction: column;
   gap: 10px;
   background: var(--color-surface);
+  /* 定位上下文（2026-12-18 附件功能）：拖入悬停层铺满整个面板。面板内原有的
+     两处绝对定位（回到底部钮、浮动复制钮）各有自己更近的定位祖先，不受影响。 */
+  position: relative;
 }
 .ai-panel-head {
   display: flex;
@@ -335,6 +338,9 @@
   /* 固定行不参与 flex 收缩（同上「title 跟随滚动」修复）——输入条
      必须永远贴底可达。 */
   flex: none;
+  /* 回形针菜单的定位上下文（2026-12-18 附件功能）：菜单对着**整行**右缘对齐——
+     对着按钮右缘对齐时，窄面板里菜单左缘会伸出面板被裁掉一截。 */
+  position: relative;
 }
 .ai-followup-input {
   flex: 1;
@@ -1290,4 +1296,257 @@
 .ai-copy-float.copied {
   opacity: 1;
   pointer-events: auto;
+}
+
+/* --- 附件（2026-12-18 用户需求「支持粘贴、拖入和选择图片与文本类文件」） -------------
+ * 提示条 / 待发区 / 输入条上的回形针 / 拖入悬停层 / 气泡里的附件。
+ * 提示条与待发区都是固定行（flex:none，同 .ai-input-mode-row）——不参与收缩，
+ * 输入条必须永远贴底可达；没有内容时组件不渲染，不占位。 */
+.ai-attach-notice {
+  flex: none;
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
+  font-size: var(--text-sm);
+}
+.ai-attach-notice-icon {
+  flex: none;
+  display: inline-flex;
+  margin-top: 2px;
+  color: var(--fg-muted);
+}
+.ai-attach-notice-text {
+  flex: 1;
+  min-width: 0;
+  /* 长文件名不许把「知道了」挤出面板。 */
+  overflow-wrap: anywhere;
+}
+.ai-attach-notice-ok {
+  flex: none;
+  padding: 2px var(--space-2);
+  font-size: var(--text-xs);
+}
+.ai-attach-pending {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--space-2);
+  /* 附件多时待发区自己滚（上限 10 张图 + 5 个文件），不把对话流挤没。上限按
+     「一行缩略图 + 一行标签」给：窄面板（约 225px）里标签一行只放得下一个，
+     给高了对话流就只剩两三行（无头布局检查 ai-attach 的窄窗复测抓到过）。 */
+  max-height: 5.5em;
+  overflow-y: auto;
+}
+.ai-attach-item {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+.ai-attach-thumb {
+  display: block;
+  width: 56px;
+  height: 56px;
+  object-fit: cover;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
+}
+.ai-attach-file {
+  min-height: 34px;
+  padding: var(--space-1) var(--space-2);
+  padding-right: 26px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+.ai-attach-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ai-attach-file .ai-attach-name {
+  max-width: 14em;
+}
+.ai-attach-size {
+  flex: none;
+  color: var(--fg-muted);
+}
+/* 移除钮：悬停 / 键盘聚焦才现身（做法同 .ai-copy-float）——平时不接鼠标事件，
+ * 隐形却可命中会误触。 */
+.ai-attach-remove {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 1px solid var(--border-subtle);
+  border-radius: 50%;
+  background: var(--surface-overlay);
+  color: var(--fg-muted);
+  cursor: pointer;
+  box-shadow: var(--shadow-1);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--dur-fast) var(--ease-out);
+}
+.ai-attach-item:hover .ai-attach-remove,
+.ai-attach-remove:focus-visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+.ai-attach-remove:hover {
+  background: var(--color-fg);
+  color: var(--color-bg);
+  border-color: var(--color-fg);
+}
+/* 回形针（输入条上、发送钮左侧）与其菜单。菜单向上弹：下方是面板底边。
+   菜单的定位上下文是 .ai-followup-row（不是本元素），见那边的注释。 */
+.ai-attach-picker {
+  flex: none;
+  display: flex;
+  align-items: flex-end;
+}
+.ai-attach-add {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  margin-bottom: 2px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--fg-muted);
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out);
+}
+.ai-attach-add:hover:not(:disabled),
+.ai-attach-add[aria-expanded="true"] {
+  background: var(--surface-raised);
+  color: var(--color-fg);
+}
+.ai-attach-add:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.ai-attach-menu {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + var(--space-1));
+  /* 面板 overflow:hidden 把菜单裁在面板内；层级取「菜单」一档——盖住对话内容，
+     仍在模态（--z-overlay）之下。 */
+  z-index: var(--z-ctx-menu);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 11em;
+  padding: var(--space-1);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--surface-overlay);
+  box-shadow: var(--shadow-3);
+}
+.ai-attach-menu button {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-2);
+  border: none;
+  border-radius: var(--radius-md);
+  background: none;
+  color: var(--color-fg);
+  font-size: var(--text-base);
+  text-align: left;
+  cursor: pointer;
+}
+.ai-attach-menu button:hover {
+  background: var(--surface-raised);
+}
+/* 拖入悬停层：铺满面板、**不接鼠标事件**（拖放位置判定靠 elementFromPoint，
+ * 它不能挡在自己要量的东西前面）。 */
+.ai-drop-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: var(--z-ctx-menu);
+  display: grid;
+  place-items: center;
+  padding: var(--space-3);
+  pointer-events: none;
+}
+.ai-drop-overlay::before {
+  content: "";
+  position: absolute;
+  inset: var(--space-1);
+  border: 2px dashed var(--color-accent-border);
+  border-radius: var(--radius-xl);
+  background: color-mix(in srgb, var(--color-accent) 5%, transparent);
+}
+.ai-drop-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  max-width: 20em;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--surface-overlay);
+  box-shadow: var(--shadow-3);
+  font-size: var(--text-sm);
+  text-align: center;
+}
+.ai-drop-card b {
+  font-weight: 600;
+}
+.ai-drop-card span {
+  color: var(--fg-muted);
+  overflow-wrap: anywhere;
+}
+.ai-drop-card .ai-drop-hint {
+  font-size: var(--text-xs);
+}
+/* 发出的用户气泡里的附件：排在问题上方；文件全文只发给模型，这里只放标签。 */
+.ai-msg-attachments {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 6px;
+  width: 100%;
+  margin-bottom: var(--space-2);
+}
+.ai-msg-attachment-image {
+  display: block;
+  max-width: 100%;
+  max-height: 11em;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+}
+.ai-msg-attachment-file {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 3px var(--space-2);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-overlay);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
 }

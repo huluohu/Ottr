@@ -210,6 +210,63 @@ describe("provider 列表与 CRUD", () => {
     expect(saves).toHaveLength(1);
   });
 
+  it("模型行「启用」开关的无障碍名称带模型名（2026-12-21 真机走查抓到：占位符写成单花括号，读屏照着念「启用 {name}」）", async () => {
+    render(<AISettings open onClose={() => {}} />);
+    const toggle = await screen.findByTestId("ai-provider-enabled-p1");
+    expect(toggle.getAttribute("aria-label")).toBe("启用 DeepSeek");
+  });
+
+  // 2026-12-18 附件功能：每个模型一个「支持图片」开关（只影响报错的解释，不影响能否加入图片）。
+  it("「支持图片」默认关：不打开时保存不落该字段", async () => {
+    render(<AISettings open onClose={() => {}} />);
+    fireEvent.click(await screen.findByTestId("ai-add-provider"));
+    fireEvent.change(screen.getByTestId("ai-field-name"), { target: { value: "GLM-4.6V" } });
+    fireEvent.click(screen.getByTestId("ai-preset-zhipu"));
+    fireEvent.change(screen.getByTestId("ai-field-model"), { target: { value: "glm-4.6v" } });
+    fireEvent.click(screen.getByTestId("ai-form-save"));
+    await waitFor(() => {
+      const calls = mockedInvoke.mock.calls.filter(([c]) => c === "settings_set");
+      const last = calls[calls.length - 1]?.[1] as { value: Record<string, unknown>[] } | undefined;
+      expect(last?.value[1]).toBeDefined();
+      expect(last?.value[1]).not.toHaveProperty("supportsImages");
+    });
+  });
+
+  it("打开「支持图片」后保存：随 provider 落库", async () => {
+    render(<AISettings open onClose={() => {}} />);
+    fireEvent.click(await screen.findByTestId("ai-add-provider"));
+    fireEvent.change(screen.getByTestId("ai-field-name"), { target: { value: "GLM-4.6V" } });
+    fireEvent.click(screen.getByTestId("ai-preset-zhipu"));
+    fireEvent.change(screen.getByTestId("ai-field-model"), { target: { value: "glm-4.6v" } });
+    expect((screen.getByTestId("ai-field-supports-images") as HTMLInputElement).getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(screen.getByTestId("ai-field-supports-images"));
+    fireEvent.click(screen.getByTestId("ai-form-save"));
+    await waitFor(() => {
+      const calls = mockedInvoke.mock.calls.filter(([c]) => c === "settings_set");
+      const last = calls[calls.length - 1]?.[1] as { value: Record<string, unknown>[] } | undefined;
+      expect(last?.value[1]).toMatchObject({ name: "GLM-4.6V", supportsImages: true });
+    });
+  });
+
+  it("编辑已打开「支持图片」的模型、只改名字：开关状态不丢", async () => {
+    mockedInvoke.mockImplementation((cmd: string, args?: { key?: string }) => {
+      if (cmd === "settings_get" && args?.key === "ai_providers") {
+        return Promise.resolve([{ ...EXISTING[0], supportsImages: true }]);
+      }
+      return backendInvoke(cmd, args);
+    });
+    render(<AISettings open onClose={() => {}} />);
+    fireEvent.click(await screen.findByTestId("ai-provider-edit-p1"));
+    expect((screen.getByTestId("ai-field-supports-images") as HTMLInputElement).getAttribute("aria-checked")).toBe("true");
+    fireEvent.change(screen.getByTestId("ai-field-name"), { target: { value: "DeepSeek Vision" } });
+    fireEvent.click(screen.getByTestId("ai-form-save"));
+    await waitFor(() => {
+      const calls = mockedInvoke.mock.calls.filter(([c]) => c === "settings_set");
+      const last = calls[calls.length - 1]?.[1] as { value: Record<string, unknown>[] } | undefined;
+      expect(last?.value[0]).toMatchObject({ id: "p1", name: "DeepSeek Vision", supportsImages: true });
+    });
+  });
+
   it("删除 provider → 列表移除 + secret_delete（防孤儿密文）", async () => {
     render(<AISettings open onClose={() => {}} />);
     fireEvent.click(await screen.findByTestId("ai-provider-delete-p1"));

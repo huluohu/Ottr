@@ -14,7 +14,7 @@
 // **端点不认 tools**（400/422）→ 自动重发不带 tools 的请求（降级为普通对话，不报错）。
 import i18n from "../i18n";
 import { outboundFetch } from "../notify/channels/outboundFetch";
-import type { ChatMessage, ChatRequest, ChatTool, ToolCall } from "./provider";
+import { IMAGE_ONLY_TEXT, type ChatMessage, type ChatRequest, type ChatTool, type ToolCall } from "./provider";
 /** 设置页存储的 Provider 元数据（settings `ai_providers` JSON 数组；**不含
  * apiKey**——key 走 vault secrets 表按 providerId 密封）。 */
 export interface ProviderMeta {
@@ -38,6 +38,10 @@ export interface ProviderMeta {
    *  巨大——GLM-4.6 128K / DeepSeek 384K，全局一项盖不住）。可选：缺省 =
    *  跟随全局 `ai.max_tokens`（默认 4096 兜底）。 */
   maxTokens?: number;
+  /** 这个模型支持看图（2026-12-18 附件功能）。可选：缺省 = 未确认。只影响报错
+   *  的解释——未确认时端点以 4xx 拒绝带图片的请求，按「模型不支持看图」给提示并
+   *  把那一轮撤回；已确认时同样的报错按原始错误显示（另有原因，不掩盖）。 */
+  supportsImages?: boolean;
 }
 
 /** SSE 行切分缓冲上限（防无换行的病态流无限吃内存）。 */
@@ -134,6 +138,9 @@ export function encodeTool(tool: ChatTool): {
  *
  * * assistant 带工具调用 → `{role:"assistant", content, tool_calls:[{id, type, function}]}`；
  * * tool 轮 → `{role:"tool", tool_call_id, content}`；
+ * * user 轮带图片（2026-12-18 附件功能）→ `content` 从字符串变分段数组
+ *   `[{type:"text"} , {type:"image_url", image_url:{url:"data:<mime>;base64,…"}}…]`
+ *   （OpenAI / DeepSeek / 智谱 / Ollama 的 OpenAI 兼容面同一写法）；
  * * 其余（user/assistant）原样。
  */
 export function encodeOpenAiMessages(messages: ChatMessage[]): unknown[] {
@@ -150,6 +157,18 @@ export function encodeOpenAiMessages(messages: ChatMessage[]): unknown[] {
           type: "function",
           function: { name: tc.name, arguments: tc.arguments },
         })),
+      };
+    }
+    if (m.role === "user" && m.images?.length) {
+      return {
+        role: "user",
+        content: [
+          { type: "text", text: m.content.trim() === "" ? IMAGE_ONLY_TEXT : m.content },
+          ...m.images.map((img) => ({
+            type: "image_url",
+            image_url: { url: `data:${img.mimeType};base64,${img.data}` },
+          })),
+        ],
       };
     }
     return { role: m.role, content: m.content };

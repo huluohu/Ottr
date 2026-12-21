@@ -257,12 +257,40 @@ fn ai_scope_commands_are_registered() {
         "ai_scope_context",
         "ai_scope_insert",
         "ai_scope_revoke",
+        // AI 附件（2026-12-18）：前端 attachApi.ts 按名调用，必须已在宿主注册。
+        "ai_attach_read_image",
+        "ai_attach_clipboard_image",
     ] {
         assert!(
             registered.contains(command),
             "unregistered command: {command}"
         );
     }
+}
+
+/// AI 附件的拖放记账必须挂在**窗口事件**上（2026-12-21 Linux 真机抓到）。
+///
+/// 框架对「整个窗口就是网页」的主窗口，把系统拖放作为窗口事件派发——tauri 自己也是在
+/// `WindowEvent::DragDrop` 里才把它转成网页事件发给前端；`on_webview_event` 只对
+/// 子网页生效。首版把记账挂在 on_webview_event 上，主窗口的拖放从不记账、
+/// `ai_attach_read_image` 一律拒绝（前端只看到「读取失败」）。单测覆盖不到「钩子有没有
+/// 被框架调用」，是真机走查才露出来的。这里按源码钉住：记账调用上方最近的事件钩子
+/// 必须是 on_window_event。
+#[test]
+fn ai_attach_drop_recording_is_hooked_on_window_events() {
+    let lib = std::fs::read_to_string(repo_root().join("desktop/src/lib.rs"))
+        .expect("read desktop/src/lib.rs");
+    let call = lib
+        .find("commands::ai_attach::record(")
+        .unwrap_or_else(|| panic!("lib.rs 未找到 ai_attach::record 调用"));
+    let before = &lib[..call];
+    let last_window = before.rfind(".on_window_event(");
+    let last_webview = before.rfind(".on_webview_event(");
+    assert!(last_window.is_some(), "记账调用上方没有任何窗口事件钩子");
+    assert!(
+        last_webview.is_none() || last_window > last_webview,
+        "ai_attach::record 挂在了 on_webview_event 上：主窗口的拖放是窗口事件，这样记账永远不触发"
+    );
 }
 
 /// 注册名集合快照（防误删）：仅锚定抽样代表，全量对比交给前端 api.test.ts。

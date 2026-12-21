@@ -38,6 +38,17 @@ export interface ToolCall {
   arguments: string;
 }
 
+/** 用户消息里的一张图片（base64；协议面编码在各自 provider 内换算）。 */
+export interface ChatImagePart {
+  /** MIME 类型（image/png | image/jpeg | image/webp | image/gif）。 */
+  mimeType: string;
+  /** base64（不带 data: 前缀）。 */
+  data: string;
+}
+
+/** 用户消息只有图片、没有文字时，text 段用的占位词（空 text 段会被部分端点拒）。 */
+export const IMAGE_ONLY_TEXT = "(image)";
+
 /**
  * 单条消息（system 走 ChatRequest.system 单列——Anthropic 的 system 是顶层参数）。
  *
@@ -47,6 +58,11 @@ export interface ToolCall {
 export interface ChatMessage {
   role: "user" | "assistant" | "tool";
   content: string;
+  /**
+   * user 轮携带的图片（2026-12-18 附件功能）。只在 user 轮出现；不带图片时
+   * 字段缺省，content 仍是字符串——不带图片的消息在两家协议面上的形态零变化。
+   */
+  images?: ChatImagePart[];
   /** assistant 轮：它发起的工具调用（id/name/arguments 齐）。 */
   toolCalls?: ToolCall[];
   /** tool 轮：对应哪次调用（call id）。 */

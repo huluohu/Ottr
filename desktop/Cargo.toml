@@ -109,8 +109,13 @@ tauri-plugin-http = "2"
 tauri-plugin-opener = "2"
 # T11（A7）：剪贴板敏感复制自动清空——arboard（tauri-plugin-clipboard-manager
 # 的同源后端）Rust 侧直用，免插件/Capability 面（前端永不接触明文，见 security.rs）。
-# default-features = false：关 image-data（文本剪贴板够用，少拖 image 依赖树）。
-arboard = { version = "3", default-features = false }
+# image-data（2026-12-18 附件功能）：「问 Ottr」粘贴图片——Linux 的 WebKitGTK 触发
+# paste 事件但不把图片数据交给网页，只能由后端读系统剪贴板（commands/ai_attach.rs）。
+# 代价：连带打开 image 的 tiff 支持，依赖树多 5 个小 crate（tiff / fax / half /
+# crunchy / quick-error），没有任何版本变动。
+arboard = { version = "3", default-features = false, features = ["image-data"] }
+# 剪贴板图片（RGBA 像素）编码成 PNG；同上，本就在依赖树里。
+png = "0.17"
 # 剪贴板明文 String 用后即清（vault 侧裸 key 同源纪律）。
 zeroize = "1"
 # product-ready T4（BL-524 清偿）：同步 WebDAV 通道的 Rust HTTP 代理

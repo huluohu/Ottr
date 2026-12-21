@@ -63,6 +63,8 @@ interface ProviderDraft {
   apiKey: string;
   /** 单次回复上限（tokens）：空串 = 跟随全局 ai.max_tokens。 */
   maxTokens: string;
+  /** 这个模型支持看图（2026-12-18 附件功能）：只影响报错的解释，默认关。 */
+  supportsImages: boolean;
 }
 
 function emptyDraft(): ProviderDraft {
@@ -74,6 +76,7 @@ function emptyDraft(): ProviderDraft {
     model: "",
     apiKey: "",
     maxTokens: "",
+    supportsImages: false,
   };
 }
 
@@ -206,6 +209,8 @@ export function AISettings({ open, onClose, embedded = false }: AISettingsProps)
         ? { maxTokens: Number(maxTokensTrimmed) }
         : {}),
       ...(prev?.enabled !== undefined ? { enabled: prev.enabled } : {}),
+      // 「支持图片」只在打开时落字段（关着 = 缺省，旧数据零迁移）。
+      ...(draft.supportsImages ? { supportsImages: true } : {}),
     };
     try {
       if (draft.apiKey !== "") {
@@ -527,6 +532,7 @@ export function AISettings({ open, onClose, embedded = false }: AISettingsProps)
                         model: p.model,
                         apiKey: "",
                         maxTokens: p.maxTokens != null ? String(p.maxTokens) : "",
+                        supportsImages: p.supportsImages === true,
                       });
                     }}
                   >
@@ -648,6 +654,18 @@ export function AISettings({ open, onClose, embedded = false }: AISettingsProps)
                     value={draft.maxTokens}
                     placeholder={t("ai.settings.maxTokensPlaceholder")}
                     onChange={(e) => setDraft({ ...draft, maxTokens: e.currentTarget.value })}
+                  />
+                </label>
+                {/* 支持图片（2026-12-18 附件功能）：模型能看图时打开——带图片的请求被
+                    端点拒绝时，据此区分「不支持看图」与其它错误。 */}
+                <label className="settings-row">
+                  <span className="settings-label">{t("ai.settings.supportsImages")}</span>
+                  <InfoHint text={t("ai.settings.supportsImagesHint")} />
+                  <Switch
+                    checked={draft.supportsImages}
+                    label={t("ai.settings.supportsImages")}
+                    testid="ai-field-supports-images"
+                    onChange={(e) => setDraft({ ...draft, supportsImages: e.currentTarget.checked })}
                   />
                 </label>
                 <label>

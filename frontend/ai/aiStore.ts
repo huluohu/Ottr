@@ -40,6 +40,13 @@ import i18n from "../i18n";
 import { notify } from "../notify/core";
 import { vaultApi } from "../vault/api";
 import {
+  checkAttachmentLimit,
+  isImageUnsupportedError,
+  type AttachmentDraft,
+  type AttachNotice,
+  type TurnAttachment,
+} from "./attachments";
+import {
   createProvider,
   type ChatMessage,
   type ChatTool,
@@ -149,8 +156,9 @@ export type AiStatus =
   /** 工具调用待用户确认（本轮**暂停**——模型不得自动触发工具）。 */
   | "awaiting_tool_approval";
 
-/** 错误细分（面板引导用）：未配 provider / 未配 key / 端点与网络错误。 */
-export type AiErrorKind = "noProvider" | "noKey" | "request";
+/** 错误细分（面板引导用）：未配 provider / 未配 key / 端点与网络错误 /
+ *  模型不支持看图（2026-12-18 附件功能：那一轮已撤回，文字与附件回到输入区）。 */
+export type AiErrorKind = "noProvider" | "noKey" | "request" | "imageUnsupported";
 
 /**
  * 对话的一轮（2026-11-02 批次二 C 项：多轮追问会话）。
@@ -181,6 +189,9 @@ export interface ChatTurn {
   interrupted?: boolean;
   /** Ask user turn 的已脱敏原问题，用于失败重试时重组首轮上下文。 */
   retryContent?: string;
+  /** user 轮携带的附件（2026-12-18 附件功能）：图片（base64）与文本文件
+   *  （内容已脱敏；出网时并入正文）。缺省 = 没有附件。 */
+  attachments?: TurnAttachment[];
 }
 
 /**
@@ -253,6 +264,12 @@ export interface SessionAiState {
   runId: string | null;
   /** 输入草稿（面板关闭保留；新对话/换代清空；追问提交即清）。 */
   draft: string;
+  /** 待发区的附件（2026-12-18 附件功能）：随下一次提交一起发；生命周期同草稿。
+   *  **可选字段**——缺省视为空（读的一律 `?? []`）。 */
+  pendingAttachments?: AttachmentDraft[];
+  /** 附件相关的提示（超限 / 类型不支持 / 读取失败 / 拖入了文本文件）；面板确认
+   *  即清。**可选字段**——缺省视为没有提示。 */
+  attachNotice?: AttachNotice | null;
   /** 重连换代后旧对话只读（历史可见 + 提示；续问须走新对话）。 */
   conversationReadonly: boolean;
   /** 会话级执行模式（2026-11-04 第一步；**可选字段**——缺省视为 plan）。
@@ -291,6 +308,8 @@ const EMPTY_SLICE: SessionAiState = {
   scope: null,
   runId: null,
   draft: "",
+  pendingAttachments: [],
+  attachNotice: null,
   conversationReadonly: false,
   mode: DEFAULT_AI_EXEC_MODE,
   providerId: null,
@@ -330,6 +349,15 @@ interface AiStore {
   newConversation: (sessionId: string) => void;
   /** 草稿写入（面板输入框；面板关闭时拒收——不留幽灵切片）。 */
   patchDraft: (sessionId: string, text: string) => void;
+  /** 待发区加一条附件（2026-12-18 附件功能）：超限不加、在切片上留原因（面板挑
+   *  文案）。面板关闭时拒收（同 patchDraft）。返回是否加入。 */
+  addAttachment: (sessionId: string, draft: AttachmentDraft) => boolean;
+  /** 从待发区移除一条附件。 */
+  removeAttachment: (sessionId: string, id: string) => void;
+  /** 留一条附件提示（类型不支持 / 读取失败 / 拖入了文本文件——由界面判定后写入）。 */
+  notifyAttachmentIssue: (sessionId: string, notice: AttachNotice) => void;
+  /** 用户确认后清掉附件提示。 */
+  clearAttachNotice: (sessionId: string) => void;
   /** AI 会话生命周期订阅消费面（App 搭 setSessionLifecycleHook 注入）：
    *  closed → dropSession；disconnected/reconnected → scope 全撤；重连后
    *  旧对话（目标已死）标只读。 */
@@ -602,6 +630,21 @@ export function buildUserMessage(
   return `${i18n.t("ai.msg.explainTarget")}:\n${redactedSubject}${targetBlock}${contextBlock}`;
 }
 
+/** 历史封顶时一张图片折算的字符数（各家模型按图像块计 token，量级在千级——
+ *  按 4 字符≈1 token 折成 4000；只为让带图的老轮次按实际分量被裁，不是精确计量）。 */
+const IMAGE_HISTORY_CHARS = 4000;
+
+type Weighted = { content: string; attachments?: { kind: string; content?: string }[] };
+
+/** 一条消息在历史封顶里的分量：正文 + 附件（文本文件按内容长度，图片按固定折算）。 */
+function turnWeight(t: Weighted): number {
+  const attachmentChars = (t.attachments ?? []).reduce(
+    (sum, a) => sum + (a.kind === "file" ? (a.content?.length ?? 0) : IMAGE_HISTORY_CHARS),
+    0,
+  );
+  return t.content.length + attachmentChars;
+}
+
 /**
  * 对话历史封顶（2026-11-02 审计）：历史无上限时，每轮追问都把**全部**历史
  * 重发——token 线性增长、总量平方增长（BYOK 用户自掏腰包），且长会话会把
@@ -638,9 +681,9 @@ export function capHistory<T extends { content: string; role?: string }>(
   let start = turns.length > HISTORY_TURN_CAP ? turns.length - HISTORY_TURN_CAP : 0;
   if (start > maxStart) start = maxStart;
   let total = 0;
-  for (let i = start; i < turns.length; i++) total += turns[i].content.length;
+  for (let i = start; i < turns.length; i++) total += turnWeight(turns[i] as Weighted);
   while (start < maxStart && total > charCap) {
-    total -= turns[start].content.length;
+    total -= turnWeight(turns[start] as Weighted);
     start += 1;
   }
   if (hasRoles && lastUserIdx >= 0) {
@@ -649,6 +692,56 @@ export function capHistory<T extends { content: string; role?: string }>(
     }
   }
   return start > 0 ? turns.slice(start) : turns;
+}
+
+/** 待发区的附件 → 归档到用户轮上的形态（文本文件内容按本轮设置脱敏后存——与正文
+ *  同一契约「内容一律脱敏后存」；图片不脱敏——图片里的文字看不到）。 */
+function toTurnAttachments(drafts: AttachmentDraft[], redactOpts: RedactOptions): TurnAttachment[] {
+  return drafts.map((d): TurnAttachment =>
+    d.kind === "image"
+      ? { kind: "image", mimeType: d.mimeType, data: d.data, name: d.name }
+      : { kind: "file", name: d.name, size: d.size, content: redact(d.content, redactOpts).text },
+  );
+}
+
+/** 归档的附件 → 待发区草稿（「模型不支持看图」撤回时把附件还给输入区）。 */
+function turnAttachmentsToDrafts(attachments: TurnAttachment[]): AttachmentDraft[] {
+  return attachments.map((a): AttachmentDraft => ({
+    id: newAiId("att"),
+    kind: a.kind,
+    name: a.name ?? "",
+    // 图片：base64 长度反推原始字节数（上限校验够用）。
+    size: a.kind === "file" ? a.size : Math.floor((a.data.length * 3) / 4),
+    mimeType: a.kind === "image" ? a.mimeType : "",
+    data: a.kind === "image" ? a.data : "",
+    content: a.kind === "file" ? a.content : "",
+  }));
+}
+
+/**
+ * 一条用户消息出网时的附件面（2026-12-18 附件功能）：文本文件并入正文（文件名
+ * 写在前面让模型知道来源；内容再脱敏一次，幂等），图片单列交给 provider 按协议
+ * 编码。没有附件 = 只返回正文，消息形态与从前完全一样。
+ */
+function wireAttachments(
+  text: string,
+  attachments: TurnAttachment[] | undefined,
+  redactOpts: RedactOptions,
+): Pick<ChatMessage, "content" | "images"> {
+  if (!attachments?.length) return { content: text };
+  const files = attachments.filter((a) => a.kind === "file");
+  const images = attachments
+    .filter((a) => a.kind === "image")
+    .map((a) => ({ mimeType: a.mimeType, data: a.data }));
+  let content = text;
+  if (files.length) {
+    const blocks = files.map(
+      (f) =>
+        `${i18n.t("ai.attach.fileHeader", { name: f.name, size: f.size })}\n${redact(f.content, redactOpts).text}\n${i18n.t("ai.attach.fileFooter", { name: f.name })}`,
+    );
+    content += `${content.trim() === "" ? "" : "\n\n"}${blocks.join("\n\n")}`;
+  }
+  return images.length ? { content, images } : { content };
 }
 
 /**
@@ -660,10 +753,12 @@ export function capHistory<T extends { content: string; role?: string }>(
 export function toProviderMessages(turns: ChatTurn[], redactOpts: RedactOptions): ChatMessage[] {
   return turns.map((m) => {
     const text = redact(m.content, redactOpts).text;
+    const wired = wireAttachments(text, m.attachments, redactOpts);
     const msg: ChatMessage = {
       role: m.role,
       // tool 轮内容不可为空串（部分 OpenAI 兼容端点如智谱 1214 拒空 content）。
-      content: m.role === "tool" && text === "" ? "(empty)" : text,
+      content: m.role === "tool" && wired.content === "" ? "(empty)" : wired.content,
+      ...(wired.images ? { images: wired.images } : {}),
     };
     if (m.toolCalls?.length) msg.toolCalls = m.toolCalls;
     if (m.toolCallId) msg.toolCallId = m.toolCallId;
@@ -1196,6 +1291,40 @@ export const useAiStore = create<AiStore>((set, get) => {
    * 取消器与 runId 由调用方（run/continueChain）在**首个 await 之前**创建并
    * 经 ctx 传入——本函数不再自建（Task 3：运行身份先于一切 await）。
    */
+  /**
+   * 「模型不支持看图」的撤回（2026-12-18 附件功能）：端点以 4xx 拒绝、报错提到
+   * 图片、且历史末尾正是那条带图片的用户轮（= 模型根本没收下这一轮）时——把
+   * 那一轮从历史里摘掉，文字与附件还给输入区，错误种类记为 imageUnsupported
+   * （面板给专门提示）。返回是否已按这条路径收尾。
+   *
+   * 不撤回的情形：用户已在设置里给这个模型打开「支持图片」（同样的报错另有
+   * 原因，按原始错误显示才不掩盖真相）；末尾不是带图的用户轮（图片早已被接受，
+   * 是后续某一轮出的错）。
+   */
+  const rollbackImageUnsupported = (
+    sessionId: string,
+    baseTurns: ChatTurn[],
+    meta: ProviderMeta | undefined,
+    errText: string,
+  ): boolean => {
+    if (meta?.supportsImages === true || !isImageUnsupportedError(errText)) return false;
+    const last = baseTurns[baseTurns.length - 1];
+    const attachments = last?.role === "user" ? last.attachments : undefined;
+    if (!attachments?.some((a) => a.kind === "image")) return false;
+    const cur = slice(sessionId);
+    patch(sessionId, {
+      status: "error",
+      errorKind: "imageUnsupported",
+      error: null,
+      messages: baseTurns.slice(0, -1),
+      // 等待期间用户可能已经打了新草稿——非空就不覆盖（不吞新输入）。
+      ...(cur.draft.trim() === "" && last.retryContent ? { draft: last.retryContent } : {}),
+      pendingAttachments: turnAttachmentsToDrafts(attachments),
+      attachNotice: null,
+    });
+    return true;
+  };
+
   const streamTurn = async (
     sessionId: string,
     ctx: {
@@ -1597,10 +1726,12 @@ export const useAiStore = create<AiStore>((set, get) => {
       }
       // 断流/报错：把**半截** assistant 轮从历史里摘掉——它不完整，下一轮
       // 追问会把它当上下文发出去（模型拿到一段没写完的回答）。
+      const errText = e instanceof Error ? e.message : String(e);
+      if (rollbackImageUnsupported(sessionId, ctx.baseTurns, ctx.meta, errText)) return;
       patch(sessionId, {
         status: "error",
         errorKind: "request",
-        error: e instanceof Error ? e.message : String(e),
+        error: errText,
         messages: ctx.baseTurns,
       });
     } finally {
@@ -1784,6 +1915,8 @@ export const useAiStore = create<AiStore>((set, get) => {
       scope: null,
       runId: null,
       draft: "",
+      pendingAttachments: [],
+      attachNotice: null,
       conversationReadonly: false,
       // 新对话 = 新执行上下文：模式复位到默认档，计划清单清空。
       mode: readDefaultAiExecMode(),
@@ -1833,6 +1966,8 @@ export const useAiStore = create<AiStore>((set, get) => {
           scope: null,
           runId: null,
           draft: "",
+          pendingAttachments: [],
+          attachNotice: null,
           conversationReadonly: false,
           // 新对话 = 新执行上下文：模式复位到默认档，计划清单清空。
           mode: readDefaultAiExecMode(),
@@ -1864,6 +1999,8 @@ export const useAiStore = create<AiStore>((set, get) => {
         scope: null,
         runId: null,
         draft: "",
+        pendingAttachments: [],
+        attachNotice: null,
         conversationReadonly: false,
         // 新对话 = 新执行上下文：模式复位到默认档，计划清单清空。
         mode: readDefaultAiExecMode(),
@@ -1930,8 +2067,12 @@ export const useAiStore = create<AiStore>((set, get) => {
     interrupt: async (sessionId, text, expectedRunId) => {
       const st = slice(sessionId);
       const trimmed = text.trim();
+      // 带附件的插话：没有文字也算一次提交（与空闲态同一口径）。
       if (
-        trimmed === "" || !st.request || st.status !== "running" || !st.runId ||
+        (trimmed === "" && (st.pendingAttachments ?? []).length === 0) ||
+        !st.request ||
+        st.status !== "running" ||
+        !st.runId ||
         st.streamStartedRunId !== st.runId || expectedRunId !== st.runId || st.conversationReadonly ||
         useVaultLockStore.getState().phase === "locked" ||
         (st.target && !isAiTargetLive(st.target, sessionFocusState())) ||
@@ -1988,6 +2129,8 @@ export const useAiStore = create<AiStore>((set, get) => {
         runId: null,
         scope: null,
         draft: "",
+        pendingAttachments: [],
+        attachNotice: null,
         conversationReadonly: false,
         // 新对话 = 新执行上下文：模式复位到默认档，计划清单清空。
         mode: readDefaultAiExecMode(),
@@ -1998,6 +2141,35 @@ export const useAiStore = create<AiStore>((set, get) => {
     patchDraft: (sessionId, text) => {
       if (slice(sessionId).request == null) return; // 面板关闭拒收（无幽灵切片）
       patch(sessionId, { draft: text });
+    },
+
+    addAttachment: (sessionId, draft) => {
+      const cur = slice(sessionId);
+      if (cur.request == null) return false; // 面板关闭拒收（无幽灵切片）
+      const existing = cur.pendingAttachments ?? [];
+      const limit = checkAttachmentLimit(draft.kind, draft.size, existing);
+      if (limit) {
+        patch(sessionId, { attachNotice: { key: limit, name: draft.name } });
+        return false;
+      }
+      // 成功加入不清上一条提示——提示由用户确认（或开始发送 / 新对话）时清。
+      patch(sessionId, { pendingAttachments: [...existing, draft] });
+      return true;
+    },
+
+    removeAttachment: (sessionId, id) => {
+      const cur = slice(sessionId);
+      if (cur.request == null || !cur.pendingAttachments?.length) return;
+      patch(sessionId, { pendingAttachments: cur.pendingAttachments.filter((a) => a.id !== id) });
+    },
+
+    notifyAttachmentIssue: (sessionId, notice) => {
+      if (slice(sessionId).request == null) return;
+      patch(sessionId, { attachNotice: notice });
+    },
+
+    clearAttachNotice: (sessionId) => {
+      if (slice(sessionId).attachNotice != null) patch(sessionId, { attachNotice: null });
     },
 
     handleSessionLifecycle: ({ type, session }) => {
@@ -2033,6 +2205,10 @@ export const useAiStore = create<AiStore>((set, get) => {
       if (awaitingPlanSteps(cur0).length > 0) return;
       // 只读对话（重连换代）：续问须走新对话（openAsk 对新代数目标自动开）。
       if (cur0.conversationReadonly) return;
+      // 待发区里的附件随本次提交一起发（2026-12-18 附件功能）：只有附件、没有
+      // 文字也算一次提交（submittedText=""），否则空文本会被当成「重试」。
+      const pendingAttachments = cur0.pendingAttachments ?? [];
+      const hasAttachments = pendingAttachments.length > 0;
       // 追问轮（followupText 非空）：**不重取输出尾、不重注入主机备注**——
       // 首轮已经把这些发给模型了，追问只带对话历史（省 token、不重复出网）。
       // 「追问轮」的判据 = **带追问文本 且 已有对话历史**。
@@ -2041,7 +2217,9 @@ export const useAiStore = create<AiStore>((set, get) => {
       // （无追问文本）会把首轮上下文**再追加一遍**到历史里。
       const submittedText = typeof followupText === "string" && followupText.trim() !== ""
         ? followupText
-        : null;
+        : hasAttachments
+          ? ""
+          : null;
       // 工具链续跑失败后的「重试」：历史末尾已是 tool 结果轮，直接续发给模型，
       // 不得把前面的 user 轮抽出来挪到末尾（否则破坏首条 user 约束，触发 400）。
       const isRetryingToolChain =
@@ -2105,6 +2283,7 @@ export const useAiStore = create<AiStore>((set, get) => {
         runningHostToolCallId: null,
         runningHostToolRunId: null,
         ...(submittedText != null || retryDraftText != null ? { draft: "" } : {}),
+        ...(hasAttachments ? { pendingAttachments: [], attachNotice: null } : {}),
       });
       // 被 本 run 取代的上一条在途链：其 scope 立即收权
       void revokeInflightScope(sessionId);
@@ -2133,10 +2312,15 @@ export const useAiStore = create<AiStore>((set, get) => {
             hostname: loaded.redaction.hostname,
             custom: loaded.redaction.custom,
           }).text;
+          const archivedAttachments = toTurnAttachments(pendingAttachments, {
+            hostname: loaded.redaction.hostname,
+            custom: loaded.redaction.custom,
+          });
           const turn: ChatTurn = {
             role: "user",
             content: redactedSubmission,
             ...(req.kind === "ask" ? { retryContent: redactedSubmission } : {}),
+            ...(archivedAttachments.length ? { attachments: archivedAttachments } : {}),
           };
           submission.turn = turn;
           patch(sessionId, { messages: [...cur.messages, turn] });
@@ -2156,7 +2340,10 @@ export const useAiStore = create<AiStore>((set, get) => {
             failedSubmissions.set(sessionId, { conversationId, text: archiveText });
             const cur = get().sessions[sessionId];
             if (cur?.conversationId === conversationId && cur.draft === "") {
-              patch(sessionId, { draft: archiveText });
+              patch(sessionId, {
+                draft: archiveText,
+                ...(hasAttachments ? { pendingAttachments } : {}),
+              });
             }
           },
         );
@@ -2353,17 +2540,28 @@ export const useAiStore = create<AiStore>((set, get) => {
           !isFollowup && history.length > 0 && history[history.length - 1].role === "user"
             ? history.slice(0, -1)
             : history;
-        messages = [
-          ...toProviderMessages(baseTurns, { enabled: false }),
-          { role: "user", content: userContent },
-        ];
+        // 本次提交携带的附件：新提交取归档的那一轮；Ask 失败重试取被替换的那一轮。
+        const submittedAttachments =
+          submission.turn?.attachments ??
+          (isRetryingAsk && retryAskTurn ? retryAskTurn.attachments : undefined);
         // 存储面也封顶：否则 store 里的 messages 无限增长（每轮追问又把全部
         // 历史重发）——封顶在「组装请求」与「落库」两处都做。
         const submittedTurn: ChatTurn = {
           role: "user",
           content: userContent,
-          ...(req.kind === "ask" ? { retryContent: subject.text } : {}),
+          ...(req.kind === "ask"
+            ? { retryContent: subject.text }
+            : isFollowup && submittedAttachments?.length
+              ? // 诊断 / 解释面板的追问轮带附件时同样记下原问题（「模型不支持看图」
+                // 撤回时要把文字还给输入区；这些面板平时不读该字段）。
+                { retryContent: subject.text }
+              : {}),
+          ...(submittedAttachments?.length ? { attachments: submittedAttachments } : {}),
         };
+        messages = [
+          ...toProviderMessages(baseTurns, { enabled: false }),
+          ...toProviderMessages([submittedTurn], redactOpts),
+        ];
         turnsSoFar = pruneOrphanToolTurns(
           capHistory([...baseTurns, submittedTurn]),
         );
